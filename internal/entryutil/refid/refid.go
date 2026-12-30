@@ -89,27 +89,58 @@ func SplitTelegramChatThread(id string) (chat, thread string, hasThread bool) {
 	return strings.TrimSpace(id[:at]), strings.TrimSpace(id[at+1:]), true
 }
 
-// ParseSlackChatIDHint parses "slack:<team_id>:<channel_id>" chat hints.
+// ParseSlackChatIDHint parses "slack:<team_id>:<channel_id>" chat hints. A thread's chat,
+// "slack:<team_id>:<channel_id>/<thread_ts>", gives its channel: ParseSlackChatID tells the thread.
 // Empty input returns ("", "", false, nil).
 func ParseSlackChatIDHint(raw string) (string, string, bool, error) {
+	teamID, channelID, _, hasHint, err := ParseSlackChatID(raw)
+	return teamID, channelID, hasHint, err
+}
+
+// ParseSlackChatID parses a Slack chat ID: "slack:<team_id>:<channel_id>" for a direct message or
+// the top level of a channel, and "slack:<team_id>:<channel_id>/<thread_ts>" for a thread of one.
+// threadTS is "" outside a thread. Empty input returns hasHint false and no error.
+func ParseSlackChatID(raw string) (teamID, channelID, threadTS string, hasHint bool, err error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
-		return "", "", false, nil
+		return "", "", "", false, nil
 	}
 	if !strings.HasPrefix(strings.ToLower(value), "slack:") {
-		return "", "", false, nil
+		return "", "", "", false, nil
 	}
+	invalid := fmt.Errorf("invalid chat_id: %s", value)
 	suffix := strings.TrimSpace(value[len("slack:"):])
+	if chat, thread, inThread := strings.Cut(suffix, "/"); inThread {
+		suffix, threadTS = strings.TrimSpace(chat), strings.TrimSpace(thread)
+		if !isSlackTimestamp(threadTS) {
+			return "", "", "", true, invalid
+		}
+	}
 	parts := strings.Split(suffix, ":")
 	if len(parts) != 2 {
-		return "", "", true, fmt.Errorf("invalid chat_id: %s", strings.TrimSpace(raw))
+		return "", "", "", true, invalid
 	}
-	teamID := strings.TrimSpace(parts[0])
-	channelID := strings.TrimSpace(parts[1])
+	teamID = strings.TrimSpace(parts[0])
+	channelID = strings.TrimSpace(parts[1])
 	if teamID == "" || channelID == "" {
-		return "", "", true, fmt.Errorf("invalid chat_id: %s", strings.TrimSpace(raw))
+		return "", "", "", true, invalid
 	}
-	return teamID, channelID, true, nil
+	return teamID, channelID, threadTS, true, nil
+}
+
+// isSlackTimestamp reports whether value is a message timestamp as Slack writes one
+// ("1739500000.123456").
+func isSlackTimestamp(value string) bool {
+	seconds, fraction, ok := strings.Cut(value, ".")
+	if !ok || seconds == "" || fraction == "" {
+		return false
+	}
+	for _, r := range seconds + fraction {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseLineChatIDHint parses "line:<chat_id>" chat hints.

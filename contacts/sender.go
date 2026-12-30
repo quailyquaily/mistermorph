@@ -106,6 +106,32 @@ func (s *Service) ObservePluginChannelSender(ctx context.Context, sender Inbound
 		return Contact{}, fmt.Errorf("nil contacts service")
 	}
 	userID := strings.TrimSpace(sender.UserID)
+	if strings.EqualFold(strings.TrimSpace(sender.Channel), ChannelSlack) {
+		teamID := strings.TrimSpace(sender.TeamID)
+		if teamID == "" {
+			if parsedTeam, parsedUser, ok := strings.Cut(userID, ":"); ok {
+				teamID, userID = strings.TrimSpace(parsedTeam), strings.TrimSpace(parsedUser)
+			}
+		}
+		contactID := slackContactIDFromUser(teamID, userID)
+		if contactID == "" {
+			return Contact{}, fmt.Errorf("slack sender requires team_id and user_id")
+		}
+		now = normalizeNow(now)
+		seen := now
+		if strings.TrimSpace(nickname) == "" {
+			nickname = userID
+		}
+		return s.UpsertContact(ctx, Contact{
+			ContactID:         contactID,
+			Kind:              kind,
+			Channel:           ChannelSlack,
+			ContactNickname:   nickname,
+			SlackTeamID:       teamID,
+			SlackUserID:       userID,
+			LastInteractionAt: &seen,
+		}, now)
+	}
 	ids := PluginChannelSenderContactIDs(sender.Channel, userID, "")
 	if len(ids) == 0 {
 		return Contact{}, fmt.Errorf("%q is not a plugin channel sender", sender.Channel)

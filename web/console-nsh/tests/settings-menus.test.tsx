@@ -27,7 +27,6 @@ function consoleSettings() {
   return {
     config_revision: "rev-1",
     managed_runtimes: [],
-    slack: {},
     guard: { enabled: true },
     secret_fields: {},
     env_managed: {},
@@ -115,8 +114,8 @@ test("Channels: a channel pane's top-right menu opens its advanced settings", as
     location: "/e/default/settings/channels",
     api: { "GET /settings/console": { body: consoleSettings() } },
   });
-  await app.waitFor("id:settings-channel-slack");
-  await app.press("id:settings-channel-slack");
+  await app.waitFor("id:settings-channel-lark");
+  await app.press("id:settings-channel-lark");
   await app.waitFor("id:settings-channel-pane");
   await app.press("id:settings-channel-menu");
   await app.waitFor("role:menuitem[Advanced settings]");

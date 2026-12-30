@@ -215,6 +215,8 @@ export interface SendFileRequest {
   path: string;
   /** The name to show for it. */
   name: string;
+  /** The file's size in bytes, for a service that asks for it before the upload. */
+  size?: number;
   mimeType?: string;
   caption?: string;
   replyTo?: string;

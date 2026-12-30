@@ -54,15 +54,15 @@ morph telegram --log-level info
 
 See [`docs/channels/telegram.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/telegram.md).
 
-## Slack Bot (`morph slack`)
+## Slack Bot (`morph slack` / `morph plugins channel slack`)
 
-Slack Socket Mode runtime for DMs, channels, and threads:
+Built-in JavaScript (`moejs`) Slack Socket Mode runtime (`channel-slack`) for DMs, channels, and threads:
 
 ```bash
-morph slack --log-level info
+SLACK_BOT_TOKEN="xoxb-..." SLACK_APP_TOKEN="xapp-..." morph slack --log-level info
 ```
 
-See [`docs/channels/slack.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/slack.md).
+Configure in Console (**Settings › Channels › Slack**), via `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN`, or via legacy `slack.*` / `MISTER_MORPH_SLACK_*` fallbacks. See [`docs/channels/slack.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/slack.md).
 
 ## LINE Bot (`morph line`)
 

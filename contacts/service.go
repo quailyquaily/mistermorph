@@ -1026,8 +1026,14 @@ func hasSlackTarget(contact Contact) bool {
 		}
 	}
 	if _, userOrChannelID, ok := parseSlackContactID(contact.ContactID); ok {
+		// A channel is posted in, and a person is sent a direct message, which Slack opens for a
+		// user ID: a contact the Slack plugin recorded is a person with nothing but that ID.
 		idUpper := strings.ToUpper(userOrChannelID)
-		return strings.HasPrefix(idUpper, "C") || strings.HasPrefix(idUpper, "G") || strings.HasPrefix(idUpper, "D")
+		for _, prefix := range []string{"C", "G", "D", "U", "W"} {
+			if strings.HasPrefix(idUpper, prefix) {
+				return true
+			}
+		}
 	}
 	return false
 }

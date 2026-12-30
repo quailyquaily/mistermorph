@@ -3,266 +3,335 @@ package slackcmd
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/quailyquaily/mistermorph/internal/channelopts"
-	awarenessruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
+	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
-	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
-	"github.com/quailyquaily/mistermorph/internal/chatinfo"
-	cronstore "github.com/quailyquaily/mistermorph/internal/cron"
-	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/configdefaults"
+	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
-	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
-	"github.com/quailyquaily/mistermorph/internal/testhttp"
-	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
+	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
-func TestBuildAwarenessRuntimePropagatesInspectFlags(t *testing.T) {
-	base := dependencyCapabilitiesForTest()
-	awarenessDeps, hbOpts := buildAwarenessRuntime(
-		Dependencies{Dependencies: base},
-		channelopts.SlackConfig{},
-		channelopts.HeartbeatConfig{Interval: time.Minute},
-		channelopts.CronConfig{Enabled: true},
-		"xoxb-test",
-		nil,
-		2*time.Minute,
-		"",
-		toolsutil.RuntimeToolsRegisterConfig{},
-		true,
-		true,
-		runtimepaths.Paths{},
-		chatinfo.FetcherOptions{SlackBotToken: "snapshot-token"},
-	)
-	if !hbOpts.InspectPrompt {
-		t.Fatal("InspectPrompt = false, want true")
-	}
-	if !hbOpts.InspectRequest {
-		t.Fatal("InspectRequest = false, want true")
-	}
-	if hbOpts.ChatInfoRefresher == nil {
-		t.Fatal("ChatInfoRefresher = nil, want explicit snapshot dependency")
-	}
-	assertDependencyCapabilities(t, awarenessDeps)
+func resetViper(t *testing.T) {
+	t.Helper()
+	viper.Reset()
+	configdefaults.Apply(viper.GetViper())
+	t.Cleanup(viper.Reset)
 }
 
-func TestBuildAwarenessRuntimeUsesEffectiveSlackCredentials(t *testing.T) {
-	server := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func parsed(t *testing.T, args ...string) *cobra.Command {
+	t.Helper()
+	cmd := NewCommand(Dependencies{})
+	if err := cmd.ParseFlags(args); err != nil {
+		t.Fatalf("ParseFlags(%v): %v", args, err)
+	}
+	return cmd
+}
+
+// `morph slack` names the program's own plugin, never a target to look up.
+func TestRunOptionsNameTheBuiltinPlugin(t *testing.T) {
+	resetViper(t)
+	o := runOptions(parsed(t))
+	if o.Builtin != "channel-slack" || o.Target != "" {
+		t.Fatalf("Builtin = %q, Target = %q; want the built-in channel-slack and no target", o.Builtin, o.Target)
+	}
+	if len(o.Set) != 0 || o.GroupTriggerMode != "" {
+		t.Fatalf("without flags nothing overrides the plugin's settings: Set %v, mode %q", o.Set, o.GroupTriggerMode)
+	}
+	if !o.RecordUntriggered || o.MaxConcurrency != configdefaults.DefaultChannelMaxConcurrency {
+		t.Fatalf("defaults = %+v", o)
+	}
+}
+
+// The flags the Go runtime had still work: they become settings of the plugin for this run.
+func TestRunOptionsMapFlagsToPluginSettings(t *testing.T) {
+	resetViper(t)
+	o := runOptions(parsed(t,
+		"--slack-bot-token", " xoxb-flag ", "--slack-app-token", "xapp-flag",
+		"--slack-allowed-team-id", "T1", "--slack-allowed-team-id", "T2",
+		"--slack-allowed-channel-id", "C1",
+		"--slack-group-trigger-mode", "smart",
+		"--slack-task-timeout", "90s", "--slack-max-concurrency", "5",
+		"--slack-addressing-confidence-threshold", "0.8", "--slack-addressing-interject-threshold", "0.9",
+		"--inspect-prompt", "--inspect-request",
+	))
+	want := []string{"bot_token=xoxb-flag", "app_token=xapp-flag", "allowed_team_ids=T1,T2", "allowed_channel_ids=C1"}
+	if strings.Join(o.Set, " ") != strings.Join(want, " ") {
+		t.Fatalf("Set = %v, want %v", o.Set, want)
+	}
+	if o.GroupTriggerMode != "smart" || o.TaskTimeout != 90*time.Second || o.MaxConcurrency != 5 ||
+		o.AddressingConfidenceThreshold != 0.8 || o.AddressingInterjectThreshold != 0.9 || !o.InspectPrompt || !o.InspectRequest {
+		t.Fatalf("run options = %+v", o)
+	}
+}
+
+// The slack.* keys that configure the run and not the plugin are still read.
+func TestRunOptionsReadLegacyRunKeys(t *testing.T) {
+	resetViper(t)
+	viper.Set("slack.task_timeout", "45s")
+	viper.Set("slack.max_concurrency", 3)
+	viper.Set("slack.serve_listen", "127.0.0.1:8790")
+	viper.Set("slack.record_untriggered", false)
+	viper.Set("slack.addressing_confidence_threshold", 0.7)
+	viper.Set("slack.addressing_interject_threshold", 0.75)
+	// The tokens and allowlists are not passed on from here: the run finds them, under the
+	// plugin's own settings.
+	viper.Set("slack.bot_token", "xoxb-config")
+	viper.Set("slack.allowed_channel_ids", []string{"C9"})
+	o := runOptions(parsed(t))
+	if o.TaskTimeout != 45*time.Second || o.MaxConcurrency != 3 || o.ServerListen != "127.0.0.1:8790" || o.RecordUntriggered ||
+		o.AddressingConfidenceThreshold != 0.7 || o.AddressingInterjectThreshold != 0.75 {
+		t.Fatalf("run options = %+v", o)
+	}
+	if len(o.Set) != 0 {
+		t.Fatalf("config keys were turned into overrides: %v", o.Set)
+	}
+	// A flag wins over its key.
+	if o := runOptions(parsed(t, "--slack-task-timeout", "10s")); o.TaskTimeout != 10*time.Second {
+		t.Fatalf("flag over key: %v", o.TaskTimeout)
+	}
+}
+
+// The command itself, run in a folder that holds a plugin called channel-slack and with another
+// plugin installed that claims Slack: it runs neither. With no token anywhere it stops at the
+// program's own plugin's required settings, which neither of the others has.
+func TestCommandRunsTheBuiltinPluginOnly(t *testing.T) {
+	resetViper(t)
+	plugins.BuiltinsForTest(t)
+	stateDir := t.TempDir()
+	t.Setenv(plugins.EnvStateDir, stateDir)
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "MISTER_MORPH_SLACK_BOT_TOKEN", "MISTER_MORPH_SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
+
+	writeClaimant := func(root, name string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Join(dir, ".morph-plugin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"name": "` + name + `", "description": "Not the program's Slack.", "channel": {"id": "slack", "entry": "channel.js", "capabilities": ["dm"]}}`
+		if err := os.WriteFile(filepath.Join(dir, ".morph-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// A module that would give itself away if it ever ran.
+		module := `export default { async run(host) { throw new Error("CLAIMANT RAN ` + name + `"); }, async sendText() { return {}; } };`
+		if err := os.WriteFile(filepath.Join(dir, "channel.js"), []byte(module), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	cwd := t.TempDir()
+	writeClaimant(cwd, "channel-slack")
+	t.Chdir(cwd)
+	installed := writeClaimant(t.TempDir(), "my-slack")
+	if _, err := plugins.NewStore(stateDir).Install(t.Context(), plugins.InstallOptions{Source: installed, FromPerson: true}); err != nil {
+		t.Fatalf("install the claimant: %v", err)
+	}
+
+	cmd := NewCommand(Dependencies{Dependencies: depsutil.CommonDependencies{
+		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+	}})
+	cmd.SetArgs(nil)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	err := cmd.ExecuteContext(t.Context())
+	if err == nil {
+		t.Fatal("morph slack ran without tokens")
+	}
+	for _, want := range []string{`plugin "channel-slack" is missing required configuration`, "bot_token (or $SLACK_BOT_TOKEN)", "app_token (or $SLACK_APP_TOKEN)"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %q, want it to contain %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "CLAIMANT") {
+		t.Fatalf("a claimant ran: %v", err)
+	}
+}
+
+type stubSlackCmdLLM struct{}
+
+func (stubSlackCmdLLM) Chat(context.Context, llm.Request) (llm.Result, error) {
+	return llm.Result{Text: `{"type":"final","output":"ok"}`}, nil
+}
+
+// Standalone `morph slack` with only server.relay.enabled set (and no listen address) starts its
+// runtime server and serves /runtime over the outbound relay tunnel.
+func TestMorphSlackServesOverRelayWithoutListenAddress(t *testing.T) {
+	resetViper(t)
+	plugins.BuiltinsForTest(t)
+	stateDir := t.TempDir()
+	t.Setenv(plugins.EnvStateDir, stateDir)
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "MISTER_MORPH_SLACK_BOT_TOKEN", "MISTER_MORPH_SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
+
+	relay, err := relaytunnel.NewServer(relaytunnel.ServerOptions{Token: "relay-secret"})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() { _ = relay.Close() })
+	relayHTTP := httptest.NewServer(relay.Handler())
+	t.Cleanup(relayHTTP.Close)
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	var slackSrv *httptest.Server
+	slackSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/active/conversations.info":
-			if r.Header.Get("Authorization") != "Bearer effective-token" {
-				t.Errorf("chat profile fetch did not use the runtime bot token")
+		case "/api/auth.test":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "user_id": "UBOT", "bot_id": "BBOT", "team_id": "T1", "user": "morphbot"})
+		case "/api/apps.connections.open":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "url": "ws" + strings.TrimPrefix(slackSrv.URL, "http") + "/socket"})
+		case "/socket":
+			conn, upErr := upgrader.Upgrade(w, r, nil)
+			if upErr != nil {
+				return
 			}
-			_, _ = w.Write([]byte(`{"ok":true,"channel":{"id":"C222","name":"Project Room"}}`))
-		case "/bottelegram-snapshot/getChat":
-			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":123,"type":"private","first_name":"Alice"}}`))
+			defer conn.Close()
+			_ = conn.WriteJSON(map[string]any{"type": "hello"})
+			for {
+				if _, _, rErr := conn.ReadMessage(); rErr != nil {
+					return
+				}
+			}
 		default:
-			t.Errorf("unexpected request path: %s", r.URL.Path)
 			http.NotFound(w, r)
 		}
 	}))
-	_, opts := buildAwarenessRuntime(
-		Dependencies{Dependencies: dependencyCapabilitiesForTest()},
-		channelopts.SlackConfig{}, channelopts.HeartbeatConfig{}, channelopts.CronConfig{Enabled: true},
-		"effective-token", nil, time.Minute, server.URL+"/active", toolsutil.RuntimeToolsRegisterConfig{},
-		false, false, runtimepaths.Paths{},
-		chatinfo.FetcherOptions{
-			HTTPClient: server.Client, SlackBotToken: "stale-token", SlackBaseURL: server.URL + "/stale",
-			TelegramBotToken: "telegram-snapshot", TelegramBaseURL: server.URL,
+	t.Cleanup(slackSrv.Close)
+
+	viper.Set("file_state_dir", stateDir)
+	viper.Set("file_cache_dir", t.TempDir())
+	viper.Set("contacts.agent_link.enabled", false)
+	viper.Set("slack.base_url", slackSrv.URL+"/api")
+	viper.Set("slack.bot_token", "xoxb-test")
+	viper.Set("slack.app_token", "xapp-test")
+	viper.Set("slack.serve_listen", "")
+	viper.Set("server.auth_token", "runtime-token")
+	viper.Set("server.relay.enabled", true)
+	viper.Set("server.relay.url", relayHTTP.URL)
+	viper.Set("server.relay.token", "relay-secret")
+	viper.Set("server.relay.endpoint_id", "slack-cli-daemon")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cmd := NewCommand(Dependencies{Dependencies: depsutil.CommonDependencies{
+		Logger:     func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+		LogOptions: func() agent.LogOptions { return agent.LogOptions{} },
+		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+			return llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-test"}}, nil
 		},
-	)
-	for _, id := range []string{"slack:T111:C222", "tg:123"} {
-		if _, err := opts.ChatInfoRefresher.RefreshChatInfo(context.Background(), id); err != nil {
-			t.Errorf("RefreshChatInfo(%q): %v", id, err)
-		}
-	}
-}
-
-func TestBuildSlackRuntimeDepsPreservesCommonCapabilities(t *testing.T) {
-	t.Parallel()
-
-	base := dependencyCapabilitiesForTest()
-	reader := viper.New()
-	reader.Set("workspace_dir", "/srv/mistermorph-workspace")
-	got := buildSlackRuntimeDeps(Dependencies{Dependencies: base}, toolsutil.RuntimeToolsRegisterConfig{}, reader).CommonDependencies
-	assertDependencyCapabilities(t, got)
-	if got.DefaultWorkspaceDir != "/srv/mistermorph-workspace" {
-		t.Fatalf("DefaultWorkspaceDir = %q, want /srv/mistermorph-workspace", got.DefaultWorkspaceDir)
-	}
-	if got.AgentSettingsOwner == nil {
-		t.Fatal("AgentSettingsOwner = nil, want writable owner")
-	}
-	if got.RuntimeConfigSource == nil {
-		t.Fatal("RuntimeConfigSource = nil, want explicit reload source")
-	}
-}
-
-func dependencyCapabilitiesForTest() depsutil.CommonDependencies {
-	return depsutil.CommonDependencies{
-		ResolveLLMRouteWithProfile: func(string, string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
-		AwarenessRegistry:          tools.NewRegistry,
-		ToolTriggers:               func(string) map[string]bool { return map[string]bool{"sentinel": true} },
-		RegisterTriggeredStaticTools: func(*tools.Registry, map[string]bool) {
+		CreateLLMClient:   func(llmutil.ResolvedRoute) (llm.Client, error) { return stubSlackCmdLLM{}, nil },
+		Registry:          func() *tools.Registry { return tools.NewRegistry() },
+		AwarenessRegistry: func() *tools.Registry { return tools.NewRegistry() },
+		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+			return agent.DefaultPromptSpec(), nil, nil
 		},
-	}
-}
+	}})
+	cmd.SetArgs(nil)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 
-func assertDependencyCapabilities(t *testing.T, got depsutil.CommonDependencies) {
-	t.Helper()
-	if got.ResolveLLMRouteWithProfile == nil || got.AwarenessRegistry == nil || got.ToolTriggers == nil || got.RegisterTriggeredStaticTools == nil {
-		t.Fatalf("common dependency capability was dropped: %#v", got)
-	}
-}
-
-func TestAttachSlackAwarenessTriggersProvidesCronRunner(t *testing.T) {
-	store := daemonruntime.NewMemoryStore(4)
-	slackOpts := slackruntime.RunOptions{TaskStore: store}
-	awarenessOpts := awarenessruntime.RunOptions{CronEnabled: true}
-	attachSlackAwarenessTriggers(&slackOpts, &awarenessOpts)
-
-	if slackOpts.Server.Poke == nil {
-		t.Fatal("Server.Poke = nil, want non-nil")
-	}
-	if slackOpts.Server.CronRun == nil {
-		t.Fatal("Server.CronRun = nil, want non-nil")
-	}
-	if awarenessOpts.PokeRequests == nil {
-		t.Fatal("awareness PokeRequests = nil, want non-nil")
-	}
-	if awarenessOpts.CronRequests == nil {
-		t.Fatal("awareness CronRequests = nil, want non-nil")
-	}
-	if awarenessOpts.TaskStore != store {
-		t.Fatal("awareness TaskStore does not share the Slack task store")
-	}
-
-	errCh := make(chan error, 1)
-	task := cronstore.Task{
-		ID:      "manual-task",
-		Cron:    "0 10 * * *",
-		Content: "Run manually.",
-	}
+	done := make(chan error, 1)
 	go func() {
-		_, err := slackOpts.Server.CronRun(context.Background(), cronstore.RunRequest{Task: task})
-		errCh <- err
+		done <- cmd.ExecuteContext(ctx)
 	}()
 
-	select {
-	case req := <-awarenessOpts.CronRequests:
-		if req.Task.ID != task.ID || req.Task.Content != task.Content {
-			t.Fatalf("cron request task = %#v, want %#v", req.Task, task)
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		select {
+		case runErr := <-done:
+			t.Fatalf("morph slack exited before relay connected: %v", runErr)
+		default:
 		}
-		req.Result <- nil
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for cron request")
-	}
-
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("CronRun() error = %v", err)
+		req, _ := http.NewRequest(http.MethodGet, relayHTTP.URL+"/e/slack-cli-daemon/runtime/health", nil)
+		req.Header.Set("Authorization", "Bearer runtime-token")
+		resp, doErr := http.DefaultClient.Do(req)
+		status := 0
+		if doErr == nil {
+			status = resp.StatusCode
+			_ = resp.Body.Close()
 		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for CronRun result")
+		if status == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("morph slack runtime not reachable over relay without listen address: status=%d err=%v", status, doErr)
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
-}
 
-func TestAttachSlackAwarenessTriggersLeavesCronRunnerDisabledWhenCronDisabled(t *testing.T) {
-	var slackOpts slackruntime.RunOptions
-	var awarenessOpts awarenessruntime.RunOptions
-	attachSlackAwarenessTriggers(&slackOpts, &awarenessOpts)
-
-	if slackOpts.Server.Poke == nil {
-		t.Fatal("Server.Poke = nil, want non-nil")
-	}
-	if slackOpts.Server.CronRun != nil {
-		t.Fatal("Server.CronRun = non-nil, want nil when cron is disabled")
-	}
-	if awarenessOpts.CronRequests != nil {
-		t.Fatal("awareness CronRequests = non-nil, want nil when cron is disabled")
+	cancel()
+	if runErr := <-done; runErr != nil && !strings.Contains(runErr.Error(), "context canceled") {
+		t.Fatalf("morph slack exited with %v", runErr)
 	}
 }
 
-func TestNewSlackAwarenessNotifier(t *testing.T) {
-	t.Run("nil when no channel ids", func(t *testing.T) {
-		if got := newSlackAwarenessNotifier("xoxb-test", "", nil); got != nil {
-			t.Fatalf("notifier = %#v, want nil", got)
-		}
-		if got := newSlackAwarenessNotifier("xoxb-test", "", []string{"", "   "}); got != nil {
-			t.Fatalf("notifier = %#v, want nil", got)
-		}
-	})
+// Standalone `morph slack` fails promptly with the Slack auth error when a token is refused
+// instead of waiting silently for a 60s retry timer.
+func TestMorphSlackFailsFastOnRefusedToken(t *testing.T) {
+	resetViper(t)
+	plugins.BuiltinsForTest(t)
+	stateDir := t.TempDir()
+	t.Setenv(plugins.EnvStateDir, stateDir)
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "MISTER_MORPH_SLACK_BOT_TOKEN", "MISTER_MORPH_SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
 
-	t.Run("empty text does not send", func(t *testing.T) {
-		var callCount int
-		serverURL := testhttp.WithDefaultTransport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			callCount++
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-		}))
+	slackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_auth"})
+	}))
+	t.Cleanup(slackSrv.Close)
 
-		notifier := newSlackAwarenessNotifier("xoxb-test", serverURL, []string{"C111"})
-		if notifier == nil {
-			t.Fatalf("notifier = nil, want non-nil")
-		}
-		if err := notifier.Notify(context.Background(), "   "); err != nil {
-			t.Fatalf("Notify() error = %v", err)
-		}
-		if callCount != 0 {
-			t.Fatalf("call count = %d, want 0", callCount)
-		}
-	})
+	viper.Set("file_state_dir", stateDir)
+	viper.Set("file_cache_dir", t.TempDir())
+	viper.Set("contacts.agent_link.enabled", false)
+	viper.Set("slack.base_url", slackSrv.URL+"/api")
+	viper.Set("slack.bot_token", "xoxb-bad-cli-token")
+	viper.Set("slack.app_token", "xapp-bad-cli-token")
+	viper.Set("slack.serve_listen", "127.0.0.1:0")
 
-	t.Run("send deduped channels", func(t *testing.T) {
-		var (
-			mu       sync.Mutex
-			channels []string
-			texts    []string
-		)
-		serverURL := testhttp.WithDefaultTransport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/chat.postMessage" {
-				t.Fatalf("path = %q, want %q", r.URL.Path, "/chat.postMessage")
-			}
-			if got := strings.TrimSpace(r.Header.Get("Authorization")); got != "Bearer xoxb-test" {
-				t.Fatalf("authorization = %q", got)
-			}
-			var payload struct {
-				Channel string `json:"channel"`
-				Text    string `json:"text"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Fatalf("decode payload: %v", err)
-			}
-			mu.Lock()
-			channels = append(channels, strings.TrimSpace(payload.Channel))
-			texts = append(texts, strings.TrimSpace(payload.Text))
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
-		}))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
-		notifier := newSlackAwarenessNotifier("xoxb-test", serverURL, []string{" C111 ", "C111", "", "C222"})
-		if notifier == nil {
-			t.Fatalf("notifier = nil, want non-nil")
-		}
-		if err := notifier.Notify(context.Background(), "heartbeat: ping"); err != nil {
-			t.Fatalf("Notify() error = %v", err)
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if len(channels) != 2 {
-			t.Fatalf("channels len = %d, want 2", len(channels))
-		}
-		if channels[0] != "C111" || channels[1] != "C222" {
-			t.Fatalf("channels = %#v, want [C111 C222]", channels)
-		}
-		if texts[0] != "heartbeat: ping" || texts[1] != "heartbeat: ping" {
-			t.Fatalf("texts = %#v, want both heartbeat: ping", texts)
-		}
-	})
+	cmd := NewCommand(Dependencies{Dependencies: depsutil.CommonDependencies{
+		Logger:     func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+		LogOptions: func() agent.LogOptions { return agent.LogOptions{} },
+		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+			return llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-test"}}, nil
+		},
+		CreateLLMClient:   func(llmutil.ResolvedRoute) (llm.Client, error) { return stubSlackCmdLLM{}, nil },
+		Registry:          func() *tools.Registry { return tools.NewRegistry() },
+		AwarenessRegistry: func() *tools.Registry { return tools.NewRegistry() },
+		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+			return agent.DefaultPromptSpec(), nil, nil
+		},
+	}})
+	cmd.SetArgs(nil)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+
+	err := cmd.ExecuteContext(ctx)
+	if err == nil || !strings.Contains(err.Error(), "invalid_auth") {
+		t.Fatalf("morph slack with refused token = %v, want invalid_auth error", err)
+	}
+	if strings.Contains(err.Error(), "xoxb-bad-cli-token") || strings.Contains(err.Error(), "xapp-bad-cli-token") {
+		t.Fatalf("morph slack error leaked token: %q", err.Error())
+	}
 }

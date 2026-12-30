@@ -2,7 +2,7 @@
 // drafts of every section, what was loaded (to tell what changed), loading and saving, and the
 // section save bar. One store per page; the page hands it to its sections.
 //
-// Drafts are reactive records (lib/stores/reactive-record.js): `state.slack.bot_token = "x"`
+// Drafts are reactive records (lib/stores/reactive-record.js): `state.line.channel_access_token = "x"`
 // writes a signal, so the copied logic reads as it did. Arrays are replaced, never mutated.
 import { normalizeBenchmarkResults } from "../../lib/core/setup-benchmarks.js";
 import { batch, computed, effect, signal, untracked } from "nsh";
@@ -194,7 +194,6 @@ function buildEmptyLLMForm() {
 }
 
 const EMPTY_CHANNELS = {
-  slack: () => ({ bot_token: "", app_token: "", allowed_team_ids_text: "", allowed_channel_ids_text: "", group_trigger_mode: "talkative" }),
   line: () => ({ channel_access_token: "", channel_secret: "", allowed_group_ids_text: "", group_trigger_mode: "talkative" }),
   lark: () => ({ app_id: "", app_secret: "", allowed_chat_ids_text: "", group_trigger_mode: "talkative" }),
   // WeChat has nothing to edit: the bot comes from QR login (its token never reaches the browser),
@@ -473,7 +472,6 @@ export function createSettingsStore() {
     tools: reactiveRecord({ ...DEFAULT_TOOLS }) as unknown as Record<string, boolean>,
     mcp: reactiveRecord({ servers: [] as any[] }),
     managedRuntimes: reactiveRecord({ ...MANAGED_RUNTIME_DEFAULTS }) as unknown as Record<string, boolean>,
-    slack: reactiveRecord(EMPTY_CHANNELS.slack()) as Record<string, any>,
     line: reactiveRecord(EMPTY_CHANNELS.line()) as Record<string, any>,
     lark: reactiveRecord(EMPTY_CHANNELS.lark()) as Record<string, any>,
     mixin: reactiveRecord(EMPTY_CHANNELS.mixin()) as Record<string, any>,
@@ -488,7 +486,7 @@ export function createSettingsStore() {
   // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
   const avatarNameSetSupported = signal(true);
-  type ChannelKind = "slack" | "line" | "lark" | "mixin" | "wechat" | "guard";
+  type ChannelKind = "line" | "lark" | "mixin" | "wechat" | "guard";
   const channelState = (kind: string) => (state as any)[kind] as Record<string, any> | undefined;
 
   /* --- agent --- */
@@ -678,7 +676,7 @@ export function createSettingsStore() {
   const pluginChannelConfigError = signal("");
   const pluginChannelWorking = signal(false);
   const loadedConsole: Record<string, ReturnType<typeof signal<string>>> = {};
-  for (const scope of ["runtimes", "slack", "line", "lark", "mixin", "guard"]) {
+  for (const scope of ["runtimes", "line", "lark", "mixin", "guard"]) {
     loadedConsole[scope] = signal("");
   }
 
@@ -880,14 +878,6 @@ export function createSettingsStore() {
 
   const CONSOLE_SNAPSHOTS: Record<string, () => string> = {
     runtimes: () => JSON.stringify(enabledManagedRuntimes()),
-    slack: () =>
-      JSON.stringify({
-        bot_token: trimText(state.slack.bot_token),
-        app_token: trimText(state.slack.app_token),
-        allowed_team_ids: parseConfigListText(state.slack.allowed_team_ids_text),
-        allowed_channel_ids: parseConfigListText(state.slack.allowed_channel_ids_text),
-        group_trigger_mode: normalizeConsoleGroupTriggerMode(state.slack.group_trigger_mode),
-      }),
     line: () =>
       JSON.stringify({
         channel_access_token: trimText(state.line.channel_access_token),
@@ -924,7 +914,6 @@ export function createSettingsStore() {
   };
   // Secret fields whose edit alone makes a scope dirty (a stored secret shows no value to compare).
   const CONSOLE_SECRET_KEYS: Record<string, string[]> = {
-    slack: ["slack.bot_token", "slack.app_token"],
     line: ["line.channel_access_token", "line.channel_secret"],
     lark: ["lark.app_secret"],
   };
@@ -1202,7 +1191,6 @@ export function createSettingsStore() {
   /* --- channels --- */
   const CONSOLE_SECTION_TARGETS: Record<string, [string, string][]> = {
     channels: [
-      ["slack", "settings_console_slack_title"],
       ["line", "settings_console_line_title"],
       ["lark", "settings_console_lark_title"],
       ["mixin", "settings_console_mixin_title"],
@@ -3004,7 +2992,6 @@ export function createSettingsStore() {
   // edits in scopes that were not part of the save are captured first and put back afterwards.
   const CONSOLE_DRAFT_SCOPES = [
     { id: "runtimes", slice: () => state.managedRuntimes },
-    { id: "slack", slice: () => state.slack },
     { id: "line", slice: () => state.line },
     { id: "lark", slice: () => state.lark },
     { id: "mixin", slice: () => state.mixin },
@@ -3024,11 +3011,10 @@ export function createSettingsStore() {
     for (const entry of values) {
       if (typeof entry === "string" && isPluginChannelId(entry)) {
         nextPluginRuntimes[entry] = true;
-      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp") {
+      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack") {
         nextPluginRuntimes[`plugin:${entry}`] = true;
       }
     }
-    const slack = obj(data?.slack);
     const line = obj(data?.line);
     const lark = obj(data?.lark);
     const mixin = obj(data?.mixin);
@@ -3052,11 +3038,6 @@ export function createSettingsStore() {
       for (const item of MANAGED_RUNTIME_ITEMS) state.managedRuntimes[item.id] = values.includes(item.id);
       loadedPluginManagedRuntimes.set({ ...nextPluginRuntimes });
       pluginManagedRuntimes.set(preservedPluginMap || { ...nextPluginRuntimes });
-      state.slack.bot_token = str(slack.bot_token);
-      state.slack.app_token = str(slack.app_token);
-      state.slack.allowed_team_ids_text = formatConfigList(slack.allowed_team_ids);
-      state.slack.allowed_channel_ids_text = formatConfigList(slack.allowed_channel_ids);
-      state.slack.group_trigger_mode = normalizeConsoleGroupTriggerMode(slack.group_trigger_mode);
       state.line.channel_access_token = str(line.channel_access_token);
       state.line.channel_secret = str(line.channel_secret);
       state.line.allowed_group_ids_text = formatConfigList(line.allowed_group_ids);
@@ -3511,13 +3492,6 @@ export function createSettingsStore() {
       pickedReference(consoleFieldRawValue(envOf(kind), field), channelState(kind)?.[field]) ||
       includeConsoleSecretValue(kind, field, channelState(kind)?.[field]);
     const managed_runtimes = enabledManagedRuntimes();
-    const slack: Record<string, any> = {
-      allowed_team_ids: parseConfigListText(state.slack.allowed_team_ids_text),
-      allowed_channel_ids: parseConfigListText(state.slack.allowed_channel_ids_text),
-      group_trigger_mode: normalizeConsoleGroupTriggerMode(state.slack.group_trigger_mode),
-    };
-    slack.bot_token = secret("slack", "bot_token");
-    slack.app_token = secret("slack", "app_token");
     const line: Record<string, any> = {
       allowed_group_ids: parseConfigListText(state.line.allowed_group_ids_text),
       group_trigger_mode: normalizeConsoleGroupTriggerMode(state.line.group_trigger_mode),
@@ -3547,7 +3521,7 @@ export function createSettingsStore() {
       redaction: { enabled: !!state.guard.redaction_enabled },
       approvals: { enabled: !!state.guard.approvals_enabled },
     };
-    const all: Record<string, any> = { managed_runtimes, slack, line, lark, mixin, guard };
+    const all: Record<string, any> = { managed_runtimes, line, lark, mixin, guard };
     if (target === "runtimes") return { managed_runtimes };
     if (target in all) return { [target]: all[target] };
     return all;
@@ -3557,7 +3531,7 @@ export function createSettingsStore() {
     target: string | string[] = "all",
     { notify = true, configUpdate = null as ConfigUpdate | null } = {},
   ) {
-    const known = ["runtimes", "slack", "line", "lark", "mixin", "guard"];
+    const known = ["runtimes", "line", "lark", "mixin", "guard"];
     const requested = Array.isArray(target) ? target.map(String) : [String(target)];
     const targets = requested.includes("all") ? ["all"] : requested.filter((item) => known.includes(item));
     if (!untracked(selectedEndpointIsConsole) || targets.length === 0) return false;

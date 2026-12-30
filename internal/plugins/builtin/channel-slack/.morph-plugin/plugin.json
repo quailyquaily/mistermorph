@@ -1,0 +1,89 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-slack",
+  "id": "com.mistermorph.channel-slack",
+  "title": "Slack",
+  "description": "Slack bot over Socket Mode for direct messages, channels, and threads.",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "channel": {
+    "id": "slack",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["slack:"],
+    "max_text_length": 3500,
+    "max_file_bytes": 20971520,
+    "stream_min_interval_ms": 1000,
+    "group_trigger_default": "strict",
+    "capabilities": [
+      "group",
+      "stream",
+      "edit",
+      "delete",
+      "reactions",
+      "files",
+      "approvals",
+      "questions"
+    ]
+  },
+  "config": [
+    {
+      "key": "bot_token",
+      "label": "Bot Token",
+      "type": "secret",
+      "required": true,
+      "env": "SLACK_BOT_TOKEN",
+      "placeholder": "xoxb-...",
+      "description": "Bot User OAuth Token of the Slack app."
+    },
+    {
+      "key": "app_token",
+      "label": "App Token",
+      "type": "secret",
+      "required": true,
+      "env": "SLACK_APP_TOKEN",
+      "placeholder": "xapp-...",
+      "description": "App-level token with the connections:write scope, for Socket Mode."
+    },
+    {
+      "key": "group_trigger_mode",
+      "label": "Group Trigger Mode",
+      "type": "select",
+      "default": "strict",
+      "description": "Strict answers mentions and replies in the bot's threads only. Smart and Talkative read every message of a channel.",
+      "options": [
+        { "value": "strict", "label": "Strict (mentions and replies only)" },
+        { "value": "smart", "label": "Smart (LLM addressing)" },
+        { "value": "talkative", "label": "Talkative (LLM addressing + interjections)" }
+      ]
+    },
+    {
+      "key": "allowed_team_ids",
+      "label": "Allowed Workspace IDs",
+      "type": "string",
+      "placeholder": "T0123ABCD, T0456EFGH",
+      "description": "Workspace (team) IDs, separated by commas or new lines. Leave empty to allow every workspace the app is in."
+    },
+    {
+      "key": "allowed_channel_ids",
+      "label": "Allowed Channel IDs",
+      "type": "string",
+      "placeholder": "C0123ABCD, G0456EFGH, D0789IJKL",
+      "description": "Channel, group and direct message IDs, separated by commas or new lines. A thread is allowed when its channel is. Leave empty to allow all."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner User IDs",
+      "type": "string",
+      "placeholder": "U0123ABCD or T0123ABCD:U0123ABCD",
+      "description": "Slack users who own this agent, separated by commas or new lines. Their direct messages are the owner's, and heartbeat notifications go to them."
+    },
+    {
+      "key": "base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "placeholder": "https://slack.com/api",
+      "description": "Leave empty for the default Slack Web API endpoint."
+    }
+  ]
+}

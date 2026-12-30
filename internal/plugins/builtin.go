@@ -49,11 +49,8 @@ func BuiltinsForTest(t testing.TB) {
 	t.Cleanup(func() { builtinsInTests, selfPath = prevBuiltins, prevSelf })
 }
 
-// builtinNames are the built-in plugins, by name.
-func builtinNames() []string {
-	if testing.Testing() && !builtinsInTests {
-		return nil
-	}
+// embeddedBuiltinNames are the built-in plugins inside builtinFS, by name.
+func embeddedBuiltinNames() []string {
 	entries, _ := fs.ReadDir(builtinFS, "builtin")
 	var names []string
 	for _, entry := range entries {
@@ -65,12 +62,20 @@ func builtinNames() []string {
 	return names
 }
 
+// builtinNames are the built-in plugins listed by default, by name.
+func builtinNames() []string {
+	if testing.Testing() && !builtinsInTests {
+		return nil
+	}
+	return embeddedBuiltinNames()
+}
+
 func canonicalBuiltinName(name string) (string, bool) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return "", false
 	}
-	for _, builtin := range builtinNames() {
+	for _, builtin := range embeddedBuiltinNames() {
 		if strings.EqualFold(builtin, trimmed) {
 			return builtin, true
 		}
@@ -149,6 +154,27 @@ func builtinChannelClaim(spec *ChannelSpec) string {
 			if held[strings.ToLower(strings.TrimSpace(protocol))] {
 				return fmt.Sprintf("channel contact prefix %q is held by the built-in plugin %q", protocol, name)
 			}
+		}
+	}
+	return ""
+}
+
+// BuiltinChannelPlugin is the name of the built-in plugin that provides channelID, or "".
+func BuiltinChannelPlugin(channelID string) string {
+	channelID = strings.ToLower(strings.TrimSpace(channelID))
+	for _, name := range embeddedBuiltinNames() {
+		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
+		if err != nil {
+			continue
+		}
+		var manifest struct {
+			Channel *struct {
+				ID string `json:"id"`
+			} `json:"channel"`
+		}
+		if json.Unmarshal(data, &manifest) == nil && manifest.Channel != nil && channelID != "" &&
+			strings.ToLower(strings.TrimSpace(manifest.Channel.ID)) == channelID {
+			return name
 		}
 	}
 	return ""

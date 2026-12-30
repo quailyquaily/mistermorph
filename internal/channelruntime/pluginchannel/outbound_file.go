@@ -23,7 +23,7 @@ func stageOutboundFile(cacheDir, channelID, filePath, filename string, maxBytes 
 		// The host says what is missing.
 		return filePath, discard, nil
 	}
-	if resolved, resolveErr := filecache.ResolveFile(cacheDir, filePath, 0); resolveErr == nil {
+	if resolved, resolveErr := filecache.ResolveFile(cacheDir, filePath, maxBytes); resolveErr == nil {
 		return resolved, discard, nil
 	}
 
@@ -62,8 +62,11 @@ func stageOutboundFile(cacheDir, channelID, filePath, filename string, maxBytes 
 		discard()
 		return "", func() {}, err
 	}
-	// The file may grow while it is read: no more than the size that was checked is copied.
-	_, copyErr := io.Copy(dst, io.LimitReader(src, info.Size()))
+	// Read one extra byte to detect a file that grew while it was being staged.
+	n, copyErr := io.Copy(dst, io.LimitReader(src, info.Size()+1))
+	if copyErr == nil && n > info.Size() {
+		copyErr = fmt.Errorf("file grew while being copied: %s", filePath)
+	}
 	if closeErr := dst.Close(); copyErr == nil {
 		copyErr = closeErr
 	}
@@ -71,5 +74,10 @@ func stageOutboundFile(cacheDir, channelID, filePath, filename string, maxBytes 
 		discard()
 		return "", func() {}, copyErr
 	}
-	return staged, discard, nil
+	resolved, err := filecache.ResolveFile(cacheDir, staged, maxBytes)
+	if err != nil {
+		discard()
+		return "", func() {}, err
+	}
+	return resolved, discard, nil
 }

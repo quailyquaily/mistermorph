@@ -65,13 +65,6 @@ const HAND_WRITTEN_FIELDS = {
 
 // Each channel pane's own fields, by i18n key.
 const CHANNEL_FIELDS = {
-  slack: [
-    "settings_console_slack_bot_token_label",
-    "settings_console_slack_app_token_label",
-    "settings_console_slack_allowed_team_ids_label",
-    "settings_console_slack_allowed_channel_ids_label",
-    "settings_console_group_trigger_label",
-  ],
   line: [
     "settings_console_line_channel_access_token_label",
     "settings_console_line_channel_secret_label",

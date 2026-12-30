@@ -16,8 +16,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
-	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
+	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
@@ -25,6 +25,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/mixinapi"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
@@ -54,6 +55,8 @@ type TelegramOptions struct {
 	Hooks TelegramHooks
 }
 
+// SlackOptions runs a Slack bot over Socket Mode. Slack is the built-in channel-slack plugin: the
+// bot runs it with these settings, and with the slack.* config keys for what is left empty.
 type SlackOptions struct {
 	BotToken                      string
 	AppToken                      string
@@ -138,9 +141,62 @@ type SlackHooks struct {
 	OnError    func(SlackErrorEvent)
 }
 
-type SlackInboundEvent = slackruntime.InboundEvent
-type SlackOutboundEvent = slackruntime.OutboundEvent
-type SlackErrorEvent = slackruntime.ErrorEvent
+// SlackInboundEvent is a message the Slack bot was handed: every message of an allowed chat
+// that is not somebody else's, before anything decides whether it is answered.
+type SlackInboundEvent struct {
+	// ConversationKey is "slack:<team>:<channel>", with "/<thread_ts>" for a thread of a channel.
+	ConversationKey string
+	TeamID          string
+	ChannelID       string
+	// ChatType is "im", "channel" or "private_channel".
+	ChatType  string
+	MessageTS string
+	ThreadTS  string
+	UserID    string
+	Username  string
+	// DisplayName is the sender's name as Slack shows it.
+	DisplayName string
+	Text        string
+	// MentionUsers is unsupported and always nil/empty: inbound events from the JavaScript
+	// channel-slack plugin bridge do not expose a parsed mention user list.
+	MentionUsers []string
+}
+
+// SlackOutboundEvent is an answer the Slack bot sent.
+type SlackOutboundEvent struct {
+	ConversationKey string
+	TeamID          string
+	ChannelID       string
+	ThreadTS        string
+	Text            string
+	// CorrelationID is the ID of the task that wrote the answer.
+	CorrelationID string
+	// Kind is "message".
+	Kind string
+}
+
+// SlackErrorStage says where a SlackErrorEvent happened.
+type SlackErrorStage string
+
+const (
+	// SlackErrorStageRunTask is a message's task that failed.
+	SlackErrorStageRunTask SlackErrorStage = "run_task"
+	// SlackErrorStagePublishOutbound is an answer that could not be sent.
+	SlackErrorStagePublishOutbound SlackErrorStage = "publish_outbound"
+	// SlackErrorStageSocketConnect is the Socket Mode connection: it could not be opened, or it
+	// broke. The bot connects again by itself.
+	SlackErrorStageSocketConnect SlackErrorStage = "socket_connect"
+)
+
+// SlackErrorEvent is a failure of the Slack bot.
+type SlackErrorEvent struct {
+	Stage           SlackErrorStage
+	ConversationKey string
+	TeamID          string
+	ChannelID       string
+	MessageTS       string
+	Err             error
+}
 
 func (rt *Runtime) NewTelegramBot(opts TelegramOptions) (BotRunner, error) {
 	if rt == nil {
@@ -349,27 +405,101 @@ func (r *slackBotRunner) Run(ctx context.Context) error {
 		defer func() {
 			runErr = errors.Join(runErr, cleanup())
 		}()
-		runOpts := channelopts.BuildSlackRunOptions(snap.Slack, channelopts.SlackInput{
-			BotToken:                      strings.TrimSpace(r.opts.BotToken),
-			AppToken:                      strings.TrimSpace(r.opts.AppToken),
-			AllowedTeamIDs:                append([]string(nil), r.opts.AllowedTeamIDs...),
-			AllowedChannelIDs:             append([]string(nil), r.opts.AllowedChannelIDs...),
-			GroupTriggerMode:              strings.TrimSpace(r.opts.GroupTriggerMode),
-			AddressingConfidenceThreshold: r.opts.AddressingConfidenceThreshold,
-			AddressingInterjectThreshold:  r.opts.AddressingInterjectThreshold,
-			TaskTimeout:                   r.opts.TaskTimeout,
-			MaxConcurrency:                r.opts.MaxConcurrency,
-			Hooks:                         r.runtimeHooks(),
-			InspectPrompt:                 r.rt.inspect.Prompt,
-			InspectRequest:                r.rt.inspect.Request,
-		})
-		runOpts.EngineToolsConfig.SpawnEnabled = runOpts.EngineToolsConfig.SpawnEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinSpawn)
-		runOpts.EngineToolsConfig.CoderEnabled = runOpts.EngineToolsConfig.CoderEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinCoder)
-		runOpts.Server.Poke, runOpts.Server.CronRun, runOpts.JobTriggers = jobs.Poke, jobs.CronRun, jobs.Triggers
+		// The program's own plugin, whatever else the state folder has installed.
+		plugin, err := plugins.NewStore(snap.Paths.StateDir).LoadBuiltin(slacklegacy.PluginName)
+		if err != nil {
+			return fmt.Errorf("slack: %w", err)
+		}
+		if !slacklegacy.IsBuiltin(plugin) || plugin.ChannelProblem != "" {
+			return fmt.Errorf("slack: the built-in %s plugin has no usable channel", slacklegacy.PluginName)
+		}
+		runOpts := r.runOptions(snap, plugin)
+		runOpts.Poke, runOpts.CronRun, runOpts.JobTriggers = jobs.Poke, jobs.CronRun, jobs.Triggers
 		deps := r.rt.slackDependencies(snap)
 		deps.CommonDependencies = common
 		return r.rt.buildDeps.channels.slack(runCtx, deps, runOpts)
 	})
+}
+
+// runOptions are the plugin's run: the bot's options, and the slack.* config keys for what they
+// leave empty. The settings saved for the plugin in the state folder are not read; a program that
+// embeds the runtime says what its bot runs with.
+func (r *slackBotRunner) runOptions(snap runtimeSnapshot, plugin *plugins.Plugin) pluginchannel.RunOptions {
+	botToken, appToken := strings.TrimSpace(r.opts.BotToken), strings.TrimSpace(r.opts.AppToken)
+	values := map[string]any{}
+	for key, value := range snap.Slack.Values {
+		values[key] = value
+	}
+	values[slacklegacy.BotTokenField], values[slacklegacy.AppTokenField] = botToken, appToken
+	list := func(key string, items []string) {
+		var kept []string
+		for _, item := range items {
+			if item = strings.TrimSpace(item); item != "" {
+				kept = append(kept, item)
+			}
+		}
+		if len(kept) > 0 {
+			values[key] = strings.Join(kept, ",")
+		}
+	}
+	list("allowed_team_ids", r.opts.AllowedTeamIDs)
+	list("allowed_channel_ids", r.opts.AllowedChannelIDs)
+	groupTriggerMode := strings.TrimSpace(r.opts.GroupTriggerMode)
+	if groupTriggerMode == "" {
+		groupTriggerMode, _ = values["group_trigger_mode"].(string)
+	}
+	if groupTriggerMode != "" {
+		values["group_trigger_mode"] = groupTriggerMode
+	}
+
+	cfg, legacy := snap.PluginChannel, snap.Slack.Run
+	firstPositive := func(candidates ...float64) float64 {
+		for _, candidate := range candidates {
+			if candidate > 0 {
+				return candidate
+			}
+		}
+		return 0
+	}
+	taskTimeout := r.opts.TaskTimeout
+	if taskTimeout <= 0 {
+		taskTimeout = legacy.TaskTimeout
+	}
+	if taskTimeout <= 0 {
+		taskTimeout = cfg.GlobalTaskTimeout
+	}
+	maxConcurrency := r.opts.MaxConcurrency
+	if maxConcurrency <= 0 {
+		maxConcurrency = legacy.MaxConcurrency
+	}
+	if maxConcurrency <= 0 {
+		maxConcurrency = cfg.MaxConcurrency
+	}
+	engineTools := cfg.EngineToolsConfig
+	engineTools.SpawnEnabled = engineTools.SpawnEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinSpawn)
+	engineTools.CoderEnabled = engineTools.CoderEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinCoder)
+	return pluginchannel.RunOptions{
+		Plugin:                        plugin,
+		Config:                        values,
+		RedactSecrets:                 []string{botToken, appToken},
+		GroupTriggerMode:              groupTriggerMode,
+		RecordUntriggered:             legacy.RecordUntriggered,
+		AddressingConfidenceThreshold: firstPositive(r.opts.AddressingConfidenceThreshold, legacy.AddressingConfidenceThreshold, cfg.DefaultAddressingConfidenceThreshold),
+		AddressingInterjectThreshold:  firstPositive(r.opts.AddressingInterjectThreshold, legacy.AddressingInterjectThreshold, cfg.DefaultAddressingInterjectThreshold),
+		TaskTimeout:                   taskTimeout,
+		MaxConcurrency:                maxConcurrency,
+		FileCacheDir:                  cfg.FileCacheDir,
+		ServerListen:                  legacy.ServerListen,
+		ServerAuthToken:               cfg.ServerAuthToken,
+		ServerMaxQueue:                cfg.ServerMaxQueue,
+		ServerRelay:                   cfg.ServerRelay,
+		BusMaxInFlight:                cfg.BusMaxInFlight,
+		AgentLimits:                   cfg.AgentLimits,
+		EngineToolsConfig:             engineTools,
+		InspectPrompt:                 r.rt.inspect.Prompt,
+		InspectRequest:                r.rt.inspect.Request,
+		Observer:                      r.observer(),
+	}
 }
 
 // runChannelLoop runs one channel bot. With jobs on, the bot is an owner of the runtime's job
@@ -406,7 +536,7 @@ func runChannelLoop(ctx context.Context, state *runState, name string, rt *Runti
 // channelRunners start the channel runtimes; tests replace them with fakes.
 type channelRunners struct {
 	telegram func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
-	slack    func(context.Context, slackruntime.Dependencies, slackruntime.RunOptions) error
+	slack    func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 	mixin    func(context.Context, mixinruntime.Dependencies, mixinruntime.RunOptions) error
 	wechat   func(context.Context, accountdm.Dependencies, wechatruntime.RunOptions) error
 	whatsapp func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
@@ -417,7 +547,7 @@ func normalizeChannelRunners(in channelRunners) channelRunners {
 		in.telegram = runTelegramPlugin
 	}
 	if in.slack == nil {
-		in.slack = slackruntime.Run
+		in.slack = pluginchannel.Run
 	}
 	if in.mixin == nil {
 		in.mixin = mixinruntime.Run
@@ -645,22 +775,85 @@ func (s *runState) close() error {
 	return nil
 }
 
-func mapRuntimeHook[T any](fn func(T)) func(context.Context, T) {
-	if fn == nil {
-		return nil
+// observer turns what the plugin channel reports into the bot's Slack hooks.
+func (r *slackBotRunner) observer() pluginchannel.Observer {
+	h := r.opts.Hooks
+	var out pluginchannel.Observer
+	if h.OnInbound != nil {
+		out.OnInbound = func(_ context.Context, ev pluginchannel.InboundEvent) {
+			chat := parseSlackChat(ev.ChatID)
+			_, userID, _ := strings.Cut(strings.TrimSpace(ev.SenderID), ":")
+			h.OnInbound(SlackInboundEvent{
+				ConversationKey: chat.conversationKey,
+				TeamID:          chat.teamID,
+				ChannelID:       chat.channelID,
+				ChatType:        chat.chatType,
+				MessageTS:       strings.TrimSpace(ev.MessageID),
+				ThreadTS:        chat.threadTS,
+				UserID:          userID,
+				Username:        strings.TrimSpace(ev.SenderUsername),
+				DisplayName:     strings.TrimSpace(ev.SenderName),
+				Text:            ev.Text,
+			})
+		}
 	}
-	return func(_ context.Context, event T) {
-		fn(event)
+	if h.OnOutbound != nil {
+		out.OnReply = func(_ context.Context, ev pluginchannel.ReplyEvent) {
+			chat := parseSlackChat(ev.ChatID)
+			h.OnOutbound(SlackOutboundEvent{
+				ConversationKey: chat.conversationKey,
+				TeamID:          chat.teamID,
+				ChannelID:       chat.channelID,
+				ThreadTS:        chat.threadTS,
+				Text:            ev.Text,
+				CorrelationID:   ev.TaskID,
+				Kind:            "message",
+			})
+		}
 	}
+	if h.OnError != nil {
+		out.OnError = func(_ context.Context, ev pluginchannel.ErrorEvent) {
+			stage := SlackErrorStageRunTask
+			switch ev.Stage {
+			case pluginchannel.ErrorStageSendReply:
+				stage = SlackErrorStagePublishOutbound
+			case pluginchannel.ErrorStageConnect:
+				stage = SlackErrorStageSocketConnect
+			}
+			chat := parseSlackChat(ev.ChatID)
+			h.OnError(SlackErrorEvent{
+				Stage:           stage,
+				ConversationKey: chat.conversationKey,
+				TeamID:          chat.teamID,
+				ChannelID:       chat.channelID,
+				MessageTS:       strings.TrimSpace(ev.MessageID),
+				Err:             ev.Err,
+			})
+		}
+	}
+	return out
 }
 
-func (r *slackBotRunner) runtimeHooks() slackruntime.Hooks {
-	h := r.opts.Hooks
-	return slackruntime.Hooks{
-		OnInbound:  mapRuntimeHook(h.OnInbound),
-		OnOutbound: mapRuntimeHook(h.OnOutbound),
-		OnError:    mapRuntimeHook(h.OnError),
+type slackChat struct {
+	conversationKey, teamID, channelID, threadTS, chatType string
+}
+
+// parseSlackChat reads a chat of the Slack plugin: "<team>:<channel>", with "/<thread_ts>" for a
+// thread. A chat that is not one (the "" of a connection error) gives the zero value.
+func parseSlackChat(chatID string) slackChat {
+	chatID = strings.TrimSpace(chatID)
+	teamID, channelID, threadTS, ok, err := refid.ParseSlackChatID("slack:" + chatID)
+	if chatID == "" || !ok || err != nil {
+		return slackChat{}
 	}
+	chatType := "channel"
+	switch {
+	case strings.HasPrefix(channelID, "D"):
+		chatType = "im"
+	case strings.HasPrefix(channelID, "G"):
+		chatType = "private_channel"
+	}
+	return slackChat{conversationKey: "slack:" + chatID, teamID: teamID, channelID: channelID, threadTS: threadTS, chatType: chatType}
 }
 
 func (rt *Runtime) prepareChannelDependencies(ctx context.Context, snap runtimeSnapshot) (depsutil.CommonDependencies, func() error, error) {
@@ -807,9 +1000,9 @@ func (rt *Runtime) telegramDependencies(snap runtimeSnapshot) pluginchannel.Depe
 	}
 }
 
-func (rt *Runtime) slackDependencies(snap runtimeSnapshot) slackruntime.Dependencies {
+func (rt *Runtime) slackDependencies(snap runtimeSnapshot) pluginchannel.Dependencies {
 	base := rt.sharedDependencies(snap)
-	return slackruntime.Dependencies{
+	return pluginchannel.Dependencies{
 		CommonDependencies: base,
 		HandleModelCommand: func(text string) (string, bool, error) {
 			return llmselect.ExecuteCommandText(snap.LLMValues, rt.selection, text)

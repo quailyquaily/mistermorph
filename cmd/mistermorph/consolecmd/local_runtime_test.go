@@ -679,6 +679,9 @@ func TestConsoleLocalRoutesOptionsOverviewOmitsAwarenessRunning(t *testing.T) {
 		t.Fatalf("heartbeat_running exists, want omitted")
 	}
 	channel, _ := payload["channel"].(map[string]any)
+	if configured, _ := channel["slack_configured"].(bool); !configured {
+		t.Fatalf("slack_configured = %#v, want true", channel["slack_configured"])
+	}
 	if configured, _ := channel["mixin_configured"].(bool); !configured {
 		t.Fatalf("mixin_configured = %#v, want true", channel["mixin_configured"])
 	}

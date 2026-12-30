@@ -30,14 +30,6 @@ const (
 	consoleGroupTriggerTalkative = "talkative"
 )
 
-type consoleSlackSettingsPayload struct {
-	BotToken          string   `json:"bot_token"`
-	AppToken          string   `json:"app_token"`
-	AllowedTeamIDs    []string `json:"allowed_team_ids"`
-	AllowedChannelIDs []string `json:"allowed_channel_ids"`
-	GroupTriggerMode  string   `json:"group_trigger_mode"`
-}
-
 type consoleLineSettingsPayload struct {
 	ChannelAccessToken string   `json:"channel_access_token"`
 	ChannelSecret      string   `json:"channel_secret"`
@@ -92,20 +84,11 @@ type consoleGuardSettingsPayload struct {
 
 type consoleSettingsPayload struct {
 	ManagedRuntimes []string                     `json:"managed_runtimes"`
-	Slack           consoleSlackSettingsPayload  `json:"slack"`
 	Line            consoleLineSettingsPayload   `json:"line"`
 	Lark            consoleLarkSettingsPayload   `json:"lark"`
 	Mixin           consoleMixinSettingsPayload  `json:"mixin"`
 	WeChat          consoleWeChatSettingsPayload `json:"wechat"`
 	Guard           consoleGuardSettingsPayload  `json:"guard"`
-}
-
-type consoleSlackSettingsUpdatePayload struct {
-	BotToken          *string   `json:"bot_token,omitempty"`
-	AppToken          *string   `json:"app_token,omitempty"`
-	AllowedTeamIDs    *[]string `json:"allowed_team_ids,omitempty"`
-	AllowedChannelIDs *[]string `json:"allowed_channel_ids,omitempty"`
-	GroupTriggerMode  *string   `json:"group_trigger_mode,omitempty"`
 }
 
 type consoleLineSettingsUpdatePayload struct {
@@ -158,7 +141,6 @@ type consoleSettingsUpdatePayload struct {
 	ConfigChanges   map[string]json.RawMessage           `json:"config_changes,omitempty"`
 	Reset           []string                             `json:"reset,omitempty"`
 	ManagedRuntimes *[]string                            `json:"managed_runtimes,omitempty"`
-	Slack           *consoleSlackSettingsUpdatePayload   `json:"slack,omitempty"`
 	Line            *consoleLineSettingsUpdatePayload    `json:"line,omitempty"`
 	Lark            *consoleLarkSettingsUpdatePayload    `json:"lark,omitempty"`
 	Mixin           *consoleMixinSettingsUpdatePayload   `json:"mixin,omitempty"`
@@ -170,7 +152,6 @@ type consoleSettingsUpdatePayload struct {
 }
 
 type consoleSettingsEnvManagedPayload struct {
-	Slack  map[string]agentsettings.EnvManagedField `json:"slack,omitempty"`
 	Line   map[string]agentsettings.EnvManagedField `json:"line,omitempty"`
 	Lark   map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
 	Mixin  map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
@@ -178,7 +159,6 @@ type consoleSettingsEnvManagedPayload struct {
 }
 
 type consoleSettingsSecretFieldsPayload struct {
-	Slack  map[string]agentsettings.SecretFieldStatus `json:"slack,omitempty"`
 	Line   map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
 	Lark   map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
 	WeChat map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
@@ -194,12 +174,6 @@ func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdate
 		value **string
 	}
 	fields := make([]secretField, 0, 6)
-	if req.Slack != nil {
-		fields = append(fields,
-			secretField{name: "slack.bot_token", value: &req.Slack.BotToken},
-			secretField{name: "slack.app_token", value: &req.Slack.AppToken},
-		)
-	}
 	if req.Line != nil {
 		fields = append(fields,
 			secretField{name: "line.channel_access_token", value: &req.Line.ChannelAccessToken},
@@ -286,7 +260,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 	configsettings.ApplyRuntimeOverrides(&configView, s.cfg.runtimeOverrides)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"managed_runtimes": settings.ManagedRuntimes,
-		"slack":            settings.Slack,
 		"line":             settings.Line,
 		"lark":             settings.Lark,
 		"mixin":            settings.Mixin,
@@ -407,7 +380,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	next := current
 	serialized := snapshot.Data
-	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Slack != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.Guard != nil
+	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.Guard != nil
 	if hasLegacyUpdate {
 		next, err = normalizeConsoleSettingsUpdatePayload(current, req)
 		if err != nil {
@@ -557,7 +530,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":               true,
 		"managed_runtimes": next.ManagedRuntimes,
-		"slack":            next.Slack,
 		"line":             next.Line,
 		"lark":             next.Lark,
 		"mixin":            next.Mixin,
@@ -621,13 +593,6 @@ func writeConsoleSettings(configPath string, values consoleSettingsPayload) ([]b
 	consoleNode := configbootstrap.EnsureMappingValue(root, consoleSettingsKey)
 	setMappingOrderedStringList(consoleNode, "managed_runtimes", values.ManagedRuntimes)
 
-	slackNode := configbootstrap.EnsureMappingValue(root, "slack")
-	configbootstrap.SetOrDeleteMappingScalar(slackNode, "bot_token", strings.TrimSpace(values.Slack.BotToken))
-	configbootstrap.SetOrDeleteMappingScalar(slackNode, "app_token", strings.TrimSpace(values.Slack.AppToken))
-	setMappingOrderedStringList(slackNode, "allowed_team_ids", normalizeConsoleStringList(values.Slack.AllowedTeamIDs))
-	setMappingOrderedStringList(slackNode, "allowed_channel_ids", normalizeConsoleStringList(values.Slack.AllowedChannelIDs))
-	configbootstrap.SetOrDeleteMappingScalar(slackNode, "group_trigger_mode", strings.TrimSpace(values.Slack.GroupTriggerMode))
-
 	lineNode := configbootstrap.EnsureMappingValue(root, "line")
 	configbootstrap.SetOrDeleteMappingScalar(lineNode, "channel_access_token", strings.TrimSpace(values.Line.ChannelAccessToken))
 	configbootstrap.SetOrDeleteMappingScalar(lineNode, "channel_secret", strings.TrimSpace(values.Line.ChannelSecret))
@@ -679,13 +644,6 @@ func readConsoleSettingsFromReader(r interface {
 	managedKinds, _ := normalizeManagedRuntimeKinds(r.GetStringSlice("console.managed_runtimes"))
 	return consoleSettingsPayload{
 		ManagedRuntimes: managedKinds,
-		Slack: consoleSlackSettingsPayload{
-			BotToken:          strings.TrimSpace(r.GetString("slack.bot_token")),
-			AppToken:          strings.TrimSpace(r.GetString("slack.app_token")),
-			AllowedTeamIDs:    normalizeConsoleStringList(r.GetStringSlice("slack.allowed_team_ids")),
-			AllowedChannelIDs: normalizeConsoleStringList(r.GetStringSlice("slack.allowed_channel_ids")),
-			GroupTriggerMode:  normalizeConsoleGroupTriggerMode(strings.TrimSpace(r.GetString("slack.group_trigger_mode"))),
-		},
 		Line: consoleLineSettingsPayload{
 			ChannelAccessToken: strings.TrimSpace(r.GetString("line.channel_access_token")),
 			ChannelSecret:      strings.TrimSpace(r.GetString("line.channel_secret")),
@@ -733,13 +691,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 	}
 	return consoleSettingsPayload{
 		ManagedRuntimes: managedKinds,
-		Slack: consoleSlackSettingsPayload{
-			BotToken:          strings.TrimSpace(in.Slack.BotToken),
-			AppToken:          strings.TrimSpace(in.Slack.AppToken),
-			AllowedTeamIDs:    normalizeConsoleStringList(in.Slack.AllowedTeamIDs),
-			AllowedChannelIDs: normalizeConsoleStringList(in.Slack.AllowedChannelIDs),
-			GroupTriggerMode:  normalizeConsoleGroupTriggerMode(strings.TrimSpace(in.Slack.GroupTriggerMode)),
-		},
 		Line: consoleLineSettingsPayload{
 			ChannelAccessToken: strings.TrimSpace(in.Line.ChannelAccessToken),
 			ChannelSecret:      strings.TrimSpace(in.Line.ChannelSecret),
@@ -791,23 +742,6 @@ func normalizeConsoleSettingsUpdatePayload(
 			return consoleSettingsPayload{}, err
 		}
 		next.ManagedRuntimes = managedKinds
-	}
-	if in.Slack != nil {
-		if in.Slack.BotToken != nil {
-			next.Slack.BotToken = strings.TrimSpace(*in.Slack.BotToken)
-		}
-		if in.Slack.AppToken != nil {
-			next.Slack.AppToken = strings.TrimSpace(*in.Slack.AppToken)
-		}
-		if in.Slack.AllowedTeamIDs != nil {
-			next.Slack.AllowedTeamIDs = normalizeConsoleStringList(*in.Slack.AllowedTeamIDs)
-		}
-		if in.Slack.AllowedChannelIDs != nil {
-			next.Slack.AllowedChannelIDs = normalizeConsoleStringList(*in.Slack.AllowedChannelIDs)
-		}
-		if in.Slack.GroupTriggerMode != nil {
-			next.Slack.GroupTriggerMode = normalizeConsoleGroupTriggerMode(*in.Slack.GroupTriggerMode)
-		}
 	}
 	if in.Line != nil {
 		if in.Line.ChannelAccessToken != nil {
@@ -914,11 +848,6 @@ func buildConsoleSettingsResponseView(
 ) (consoleSettingsPayload, consoleSettingsEnvManagedPayload, consoleSettingsSecretFieldsPayload) {
 	envManaged := currentConsoleSettingsEnvManaged()
 	root, _ := configbootstrap.DocumentMapping(doc)
-	settings.Slack, envManaged.Slack = buildConsoleSlackSettingsResponseView(
-		settings.Slack,
-		configbootstrap.FindMappingValue(root, "slack"),
-		envManaged.Slack,
-	)
 	settings.Line, envManaged.Line = buildConsoleLineSettingsResponseView(
 		settings.Line,
 		configbootstrap.FindMappingValue(root, "line"),
@@ -934,9 +863,6 @@ func buildConsoleSettingsResponseView(
 		configbootstrap.FindMappingValue(root, "mixin"),
 		envManaged.Mixin,
 	)
-	if len(envManaged.Slack) == 0 {
-		envManaged.Slack = nil
-	}
 	if len(envManaged.Line) == 0 {
 		envManaged.Line = nil
 	}
@@ -948,8 +874,6 @@ func buildConsoleSettingsResponseView(
 	}
 	envManaged.WeChat = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "wechat"), envManaged.WeChat, "bot_token")
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
-	settings.Slack.BotToken = ""
-	settings.Slack.AppToken = ""
 	settings.Line.ChannelAccessToken = ""
 	settings.Line.ChannelSecret = ""
 	settings.Lark.AppSecret = ""
@@ -959,11 +883,6 @@ func buildConsoleSettingsResponseView(
 
 func buildConsoleSettingsSecretFields(root *yaml.Node, envManaged consoleSettingsEnvManagedPayload) consoleSettingsSecretFieldsPayload {
 	return consoleSettingsSecretFieldsPayload{
-		Slack: consoleSettingsSecretStatuses(
-			configbootstrap.FindMappingValue(root, "slack"),
-			envManaged.Slack,
-			"bot_token", "app_token",
-		),
 		Line: consoleSettingsSecretStatuses(
 			configbootstrap.FindMappingValue(root, "line"),
 			envManaged.Line,
@@ -1026,24 +945,6 @@ func consoleSettingsEnvManagedFields(node *yaml.Node, envManaged map[string]agen
 		return nil
 	}
 	return envManaged
-}
-
-func buildConsoleSlackSettingsResponseView(
-	settings consoleSlackSettingsPayload,
-	node *yaml.Node,
-	envManaged map[string]agentsettings.EnvManagedField,
-) (consoleSlackSettingsPayload, map[string]agentsettings.EnvManagedField) {
-	envManaged = applyConsoleSettingsYAMLEnvManaged(node, envManaged, "bot_token", "app_token")
-	if _, ok := envManaged["bot_token"]; ok && consoleSettingsShouldHideSensitiveField(node, "bot_token") {
-		settings.BotToken = ""
-	}
-	if _, ok := envManaged["app_token"]; ok && consoleSettingsShouldHideSensitiveField(node, "app_token") {
-		settings.AppToken = ""
-	}
-	if len(envManaged) == 0 {
-		return settings, nil
-	}
-	return settings, envManaged
 }
 
 func buildConsoleLineSettingsResponseView(
@@ -1172,18 +1073,6 @@ func consoleSettingsShouldHideSensitiveField(node *yaml.Node, field string) bool
 
 func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 	var out consoleSettingsEnvManagedPayload
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_SLACK_BOT_TOKEN"); ok {
-		if out.Slack == nil {
-			out.Slack = map[string]agentsettings.EnvManagedField{}
-		}
-		out.Slack["bot_token"] = field
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_SLACK_APP_TOKEN"); ok {
-		if out.Slack == nil {
-			out.Slack = map[string]agentsettings.EnvManagedField{}
-		}
-		out.Slack["app_token"] = field
-	}
 	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN"); ok {
 		out.Line = map[string]agentsettings.EnvManagedField{"channel_access_token": field}
 	}

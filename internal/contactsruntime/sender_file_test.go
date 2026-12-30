@@ -190,10 +190,14 @@ func TestSendSlackFile(t *testing.T) {
 	platform := &fakePlatform{}
 	var srv *httptest.Server
 	platform.reply = func(path string) (int, string) {
-		if path == "/files.getUploadURLExternal" {
+		switch path {
+		case "/auth.test":
+			return http.StatusOK, `{"ok":true,"team_id":"T1"}`
+		case "/files.getUploadURLExternal":
 			return http.StatusOK, `{"ok":true,"upload_url":"` + srv.URL + `/upload","file_id":"F1"}`
+		default:
+			return http.StatusOK, `{"ok":true}`
 		}
-		return http.StatusOK, `{"ok":true}`
 	}
 	srv = platform.serve(t)
 	sender := newFileSender(t, SenderOptions{SlackBotToken: "xoxb", SlackBaseURL: srv.URL})
@@ -201,14 +205,14 @@ func TestSendSlackFile(t *testing.T) {
 	if _, _, err := sender.Send(context.Background(), contact, fileDecision(contact.ContactID, writeShareFile(t, "slack-bytes"), "report")); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
-	want := []string{"/files.getUploadURLExternal", "/upload", "/files.completeUploadExternal"}
+	want := []string{"/auth.test", "/files.getUploadURLExternal", "/upload", "/files.completeUploadExternal"}
 	if got := platform.paths(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("requests = %v", got)
 	}
-	if platform.requests[0].fields["filename"] != "weekly-report.pdf" || platform.requests[1].file != "slack-bytes" {
-		t.Fatalf("upload requests = %+v", platform.requests[:2])
+	if platform.requests[1].fields["filename"] != "weekly-report.pdf" || platform.requests[2].file != "slack-bytes" {
+		t.Fatalf("upload requests = %+v", platform.requests[1:3])
 	}
-	complete := platform.requests[2].json
+	complete := platform.requests[3].json
 	if complete["channel_id"] != "D1" || complete["initial_comment"] != "report" {
 		t.Fatalf("complete = %v", complete)
 	}

@@ -79,8 +79,9 @@ func (s *RoutingSender) sendTelegramFile(ctx context.Context, target any, decisi
 	return true, false, nil
 }
 
-func (s *RoutingSender) sendSlackFile(ctx context.Context, target slackbus.DeliveryTarget, decision contacts.ShareDecision) (bool, bool, error) {
-	if s.slackPoster == nil {
+func (s *RoutingSender) sendSlackFile(ctx context.Context, target slackbus.DeliveryTarget, threadTS string, decision contacts.ShareDecision) (bool, bool, error) {
+	poster := s.slackClient()
+	if poster == nil {
 		return false, false, fmt.Errorf("slack sender is not configured")
 	}
 	file, caption, err := prepareFileSend(decision, fileMaxBytes)
@@ -91,7 +92,17 @@ func (s *RoutingSender) sendSlackFile(ctx context.Context, target slackbus.Deliv
 	if err != nil {
 		return false, false, err
 	}
-	if err := s.slackPoster.UploadFile(ctx, resolved.ChannelID, "", file.Path, file.Filename, "", caption); err != nil {
+	if err := poster.VerifyTeam(ctx, resolved.TeamID); err != nil {
+		return false, false, err
+	}
+	channelID := resolved.ChannelID
+	if isSlackUserID(channelID) {
+		// A file is shared in a channel: the direct message is opened for its ID.
+		if channelID, err = poster.OpenDirectMessage(ctx, channelID); err != nil {
+			return false, false, err
+		}
+	}
+	if err := poster.UploadFile(ctx, channelID, threadTS, file.Path, file.Filename, "", caption); err != nil {
 		return false, false, err
 	}
 	return true, false, nil

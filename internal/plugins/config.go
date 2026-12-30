@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	maxConfigFields = 32
-	configDirName   = ".config"
+	maxConfigFields      = 32
+	configDirName        = ".config"
+	builtinConfigDirName = ".builtin"
 
 	ConfigTypeString  = "string"
 	ConfigTypeText    = "text"
@@ -423,54 +424,112 @@ func osSecretIDOf(raw string) string {
 	return ""
 }
 
-func (s *Store) configDir() string { return filepath.Join(s.dir, configDirName) }
+func (s *Store) configDir() string        { return filepath.Join(s.dir, configDirName) }
+func (s *Store) builtinConfigDir() string { return filepath.Join(s.configDir(), builtinConfigDirName) }
 
-// ConfigPath is the 0600 file holding user-configured values (and secret references) for plugin
-// name, outside MORPH_PLUGIN_DATA.
+// legacySharedConfigBuiltins are the built-in plugins released before built-in configuration lived
+// under .config/.builtin/. Their unnamespaced .config/<name>.json is read only while no external
+// record of the same name exists in the index, and migrated on the next SetConfig. Built-in plugins
+// introduced later (including channel-slack) never read .config/<name>.json.
+var legacySharedConfigBuiltins = map[string]bool{
+	"channel-discord": true,
+	"channel-x":       true,
+}
+
+// ConfigPath is the 0600 file holding user-configured values (and secret references) for an
+// external (non-built-in) plugin name, outside MORPH_PLUGIN_DATA.
 func (s *Store) ConfigPath(name string) string {
 	return filepath.Join(s.configDir(), name+".json")
 }
 
-func (s *Store) readStoredConfig(name string) (storedPluginConfig, error) {
-	if !ValidName(name) {
-		return storedPluginConfig{}, nil
+func (s *Store) configPath(name string, builtin bool) string {
+	if builtin {
+		return filepath.Join(s.builtinConfigDir(), name+".json")
 	}
-	path := s.ConfigPath(name)
+	return s.ConfigPath(name)
+}
+
+func (s *Store) hasExternalRecord(name string) bool {
+	if s == nil {
+		return false
+	}
+	var idx index
+	ok, err := fsstore.ReadJSON(s.indexPath(), &idx)
+	if err != nil {
+		return true
+	}
+	if !ok {
+		return false
+	}
+	for _, r := range idx.Plugins {
+		if !r.Builtin && strings.EqualFold(r.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func readStoredConfigFile(path string) (storedPluginConfig, bool, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return storedPluginConfig{}, nil
+		return storedPluginConfig{}, false, nil
 	}
 	if err != nil {
-		return storedPluginConfig{}, err
+		return storedPluginConfig{}, false, err
 	}
 	var out storedPluginConfig
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if err := dec.Decode(&out); err != nil {
-		return storedPluginConfig{}, err
+		return storedPluginConfig{}, false, err
 	}
-	return out, nil
+	return out, true, nil
 }
 
-func (s *Store) writeStoredConfig(name string, cfg storedPluginConfig) error {
-	if len(cfg.Values) == 0 {
-		err := os.Remove(s.ConfigPath(name))
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
+func (s *Store) readStoredConfigFor(name string, builtin bool) (storedPluginConfig, error) {
+	if !ValidName(name) {
+		return storedPluginConfig{}, nil
 	}
-	return fsstore.WriteJSONAtomic(s.ConfigPath(name), cfg, fsstore.FileOptions{
-		FilePerm: 0o600,
-		DirPerm:  0o700,
-	})
+	if !builtin {
+		cfg, _, err := readStoredConfigFile(s.ConfigPath(name))
+		return cfg, err
+	}
+	cfg, found, err := readStoredConfigFile(s.configPath(name, true))
+	if err != nil || found {
+		return cfg, err
+	}
+	if legacySharedConfigBuiltins[name] && !s.hasExternalRecord(name) {
+		cfg, _, err := readStoredConfigFile(s.ConfigPath(name))
+		return cfg, err
+	}
+	return storedPluginConfig{}, nil
+}
+
+func (s *Store) writeStoredConfigFor(name string, builtin bool, cfg storedPluginConfig) error {
+	target := s.configPath(name, builtin)
+	if len(cfg.Values) == 0 {
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	} else {
+		if err := fsstore.WriteJSONAtomic(target, cfg, fsstore.FileOptions{
+			FilePerm: 0o600,
+			DirPerm:  0o700,
+		}); err != nil {
+			return err
+		}
+	}
+	if builtin && legacySharedConfigBuiltins[name] && !s.hasExternalRecord(name) {
+		_ = os.Remove(s.ConfigPath(name))
+	}
+	return nil
 }
 
 func (s *Store) deleteStoredPluginConfig(ctx context.Context, name string) {
 	if !ValidName(name) {
 		return
 	}
-	cfg, err := s.readStoredConfig(name)
+	cfg, err := s.readStoredConfigFor(name, false)
 	if err == nil && len(cfg.Values) > 0 {
 		var secretIDs []string
 		for _, v := range cfg.Values {
@@ -488,27 +547,38 @@ func (s *Store) deleteStoredPluginConfig(ctx context.Context, name string) {
 }
 
 func (s *Store) configStamp() string {
-	entries, err := os.ReadDir(s.configDir())
-	if err != nil || len(entries) == 0 {
-		return ""
+	type stampedFile struct {
+		label string
+		path  string
 	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
-			names = append(names, entry.Name())
+	var files []stampedFile
+	collect := func(dir, prefix string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+				files = append(files, stampedFile{
+					label: prefix + entry.Name(),
+					path:  filepath.Join(dir, entry.Name()),
+				})
+			}
 		}
 	}
-	if len(names) == 0 {
+	collect(s.configDir(), "")
+	collect(s.builtinConfigDir(), builtinConfigDirName+"/")
+	if len(files) == 0 {
 		return ""
 	}
-	sort.Strings(names)
+	sort.Slice(files, func(i, j int) bool { return files[i].label < files[j].label })
 	var b strings.Builder
-	for _, name := range names {
-		info, err := os.Stat(filepath.Join(s.configDir(), name))
+	for _, f := range files {
+		info, err := os.Stat(f.path)
 		if err != nil {
 			continue
 		}
-		fmt.Fprintf(&b, "|%s:%d/%d", name, info.ModTime().UnixNano(), info.Size())
+		fmt.Fprintf(&b, "|%s:%d/%d", f.label, info.ModTime().UnixNano(), info.Size())
 	}
 	return b.String()
 }
@@ -533,7 +603,7 @@ func (s *Store) readStoredConfigForPlugin(p *Plugin) (storedPluginConfig, error)
 			return storedPluginConfig{}, nil
 		}
 	}
-	return s.readStoredConfig(p.Name)
+	return s.readStoredConfigFor(p.Name, p.Builtin)
 }
 
 // ConfigSnapshotOf computes the current non-secret values, secret storage tags, and missing
@@ -733,7 +803,7 @@ func (s *Store) SetConfig(ctx context.Context, name string, update ConfigUpdate)
 			fieldsByKey[f.Key] = f
 		}
 
-		stored, err := s.readStoredConfig(record.Name)
+		stored, err := s.readStoredConfigFor(record.Name, record.Builtin)
 		if err != nil {
 			return err
 		}
@@ -829,6 +899,9 @@ func (s *Store) SetConfig(ctx context.Context, name string, update ConfigUpdate)
 					return fmt.Errorf("%s: %w", key, err)
 				}
 				labelKey := "plugins." + record.Name + "." + key
+				if record.Builtin {
+					labelKey = "plugins.builtin." + record.Name + "." + key
+				}
 				if err := osStore.Put(ctx, id, labelKey, []byte(val)); err != nil {
 					if !errors.Is(err, secref.ErrOSStoreUnavailable) {
 						secref.DeleteOSSecrets(ctx, osStore, createdSecretIDs)
@@ -848,7 +921,7 @@ func (s *Store) SetConfig(ctx context.Context, name string, update ConfigUpdate)
 			}
 		}
 
-		if err := s.writeStoredConfig(record.Name, stored); err != nil {
+		if err := s.writeStoredConfigFor(record.Name, record.Builtin, stored); err != nil {
 			secref.DeleteOSSecrets(ctx, osStore, createdSecretIDs)
 			return err
 		}

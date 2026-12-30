@@ -1,13 +1,6 @@
 package slackcmd
 
-import (
-	awarenessruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
-	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
-)
+import "github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 
-// Dependencies defines runtime wiring hooks for slack + awareness mode.
-type Dependencies struct {
-	awarenessruntime.Dependencies
-	HandleModelCommand slackruntime.HandleModelCommandFunc
-	HandleSkillCommand slackruntime.HandleSkillCommandFunc
-}
+// Dependencies are those of `morph plugins channel`.
+type Dependencies = pluginscmd.ChannelDependencies

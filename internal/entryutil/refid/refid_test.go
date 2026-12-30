@@ -200,3 +200,23 @@ func TestParseTelegramChatIDHintForumTopic(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSlackChatIDTellsAThread(t *testing.T) {
+	team, channel, thread, hasHint, err := ParseSlackChatID("slack:T001:C002/1739500000.123456")
+	if err != nil || !hasHint || team != "T001" || channel != "C002" || thread != "1739500000.123456" {
+		t.Fatalf("thread chat: team=%q channel=%q thread=%q has_hint=%v err=%v", team, channel, thread, hasHint, err)
+	}
+	team, channel, thread, hasHint, err = ParseSlackChatID("slack:T001:D002")
+	if err != nil || !hasHint || team != "T001" || channel != "D002" || thread != "" {
+		t.Fatalf("direct chat: team=%q channel=%q thread=%q has_hint=%v err=%v", team, channel, thread, hasHint, err)
+	}
+	// The older function gives the thread's channel, so that what reads a channel still does.
+	if _, channel, _, err := ParseSlackChatIDHint("slack:T001:C002/1739500000.123456"); err != nil || channel != "C002" {
+		t.Fatalf("hint of a thread chat: channel=%q err=%v", channel, err)
+	}
+	for _, bad := range []string{"slack:T001:C002/", "slack:T001:C002/abc", "slack:T001:C002/17395.1/2", "slack:T001/1.2"} {
+		if _, _, _, hasHint, err := ParseSlackChatID(bad); err == nil || !hasHint {
+			t.Fatalf("ParseSlackChatID(%q) = has_hint %v, err %v; want an error", bad, hasHint, err)
+		}
+	}
+}

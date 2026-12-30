@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"log/slog"
 	"net"
 	"net/http"
@@ -153,6 +154,8 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 		FileCacheDir:                  baseCfg.FileCacheDir,
 		ServerListen:                  strings.TrimSpace(in.ServerListen),
 		ServerAuthToken:               baseCfg.ServerAuthToken,
+		ServerRelay:                   baseCfg.ServerRelay,
+		FailFastOffline:               true,
 		ServerMaxQueue:                baseCfg.ServerMaxQueue,
 		BusMaxInFlight:                baseCfg.BusMaxInFlight,
 		AgentLimits:                   baseCfg.AgentLimits,
@@ -171,6 +174,9 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 
 	awarenessEnabled := (hbCfg.Enabled && hbCfg.Interval > 0) || cronCfg.Enabled
 	if !awarenessEnabled {
+		if in.Builtin == slacklegacy.PluginName && runOpts.ServerListen == "" && !runOpts.ServerRelay.Enabled {
+			runOpts.ServerListen = "127.0.0.1:8788"
+		}
 		return runPluginChannel(ctx, deps, runOpts)
 	}
 
@@ -189,6 +195,15 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 	awarenessDeps.RuntimeToolsConfig = runtimeToolsConfig
 	awarenessDeps.RuntimePaths = deps.RuntimePaths
 	awarenessDeps.DefaultWorkspaceDir = deps.DefaultWorkspaceDir
+	chatInfoOptions := chatinfo.FetcherOptionsFromReader(viper.GetViper())
+	if slacklegacy.IsBuiltin(plugin) {
+		// Chat names are read with the token the channel runs with.
+		chatInfoOptions.SlackBotToken = configString(values, slacklegacy.BotTokenField)
+		chatInfoOptions.SlackStateDir = ""
+		if baseURL := configString(values, "base_url"); baseURL != "" {
+			chatInfoOptions.SlackBaseURL = baseURL
+		}
+	}
 	awarenessOpts := awarenessruntime.RunOptions{
 		Interval:           hbCfg.Interval,
 		TaskTimeout:        runOpts.TaskTimeout,
@@ -204,7 +219,7 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 		CronEnabled:        cronCfg.Enabled,
 		CronMaxConcurrency: cronCfg.MaxConcurrency,
 		CronPath:           deps.RuntimePaths.CronPath,
-		ChatInfoRefresher:  chatinfo.NewFetcher(chatinfo.FetcherOptionsFromReader(viper.GetViper())),
+		ChatInfoRefresher:  chatinfo.NewFetcher(chatInfoOptions),
 		TaskStore:          taskStore,
 	}
 	triggers := awarenessruntime.AttachTriggers(&awarenessOpts)
@@ -253,6 +268,7 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 		secrets, _ = blueskylegacy.Apply(viper.GetViper(), values, secrets, nil, store.OwnConfigKeys(plugin))
 	}
 	secrets, _ = whatsapplegacy.Apply(viper.GetViper(), plugin, values, secrets, nil)
+	secrets, _ = slacklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	if err := applyCLIConfigOverrides(plugin, values, &secrets, overrides); err != nil {
 		return nil, nil, err
 	}
@@ -433,4 +449,12 @@ func applyCLIConfigOverrides(p *plugins.Plugin, values map[string]any, secrets *
 		}
 	}
 	return nil
+}
+
+func configString(values map[string]any, key string) string {
+	v, ok := values[key]
+	if !ok || v == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(v))
 }

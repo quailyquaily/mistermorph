@@ -14,7 +14,6 @@ import (
 	"github.com/quailyquaily/mistermorph/tools/builtin"
 	larktools "github.com/quailyquaily/mistermorph/tools/lark"
 	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
-	slacktools "github.com/quailyquaily/mistermorph/tools/slack"
 )
 
 func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
@@ -30,7 +29,7 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		builtin.NewJobListTool(""),
 		builtin.NewChannelPostTool(),
 		pluginchannel.NewReactToolForSchema("Telegram"),
-		slacktools.NewReactTool(nil, "", "", nil, nil),
+		pluginchannel.NewReactToolForSchema("Slack"),
 		larktools.NewReactTool(nil, ""),
 	}
 	coreVisible = append(coreVisible, agent.EngineTools()...)
@@ -60,7 +59,7 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		dmtools.NewSendFileTool("Telegram", nil, "", 0),
 		pluginchannel.NewSendPhotoToolForSchema("Telegram", 0),
 		pluginchannel.NewSendVoiceToolForSchema("Telegram", 0),
-		slacktools.NewSendFileTool(nil, "", "", nil, "", 0),
+		dmtools.NewSendFileTool("Slack", nil, "", 0),
 		larktools.NewSendFileTool(nil, "", "", 0),
 		larktools.NewSendPhotoTool(nil, "", "", 0),
 		larktools.NewSendVoiceTool(nil, "", "", 0),

@@ -39,7 +39,6 @@ function consoleSettings(overrides: Record<string, unknown> = {}) {
     config_revision: "rev-1",
     managed_runtimes: ["lark"],
     lark: { app_id: "cli_1", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
-    slack: {},
     guard: { enabled: true, network: { url_fetch: { allowed_url_prefixes: ["https://"] } } },
     secret_fields: { lark: { app_secret: { configured: true, editable: true } } },
     env_managed: {},

@@ -35,9 +35,7 @@ func writeChannelPluginDir(t *testing.T, root, name, channelID string, prefixes 
 	return dir
 }
 
-// "whatsapp" and its contact prefixes are no longer reserved words of the manifest: the built-in
-// channel-whatsapp plugin holds them instead. That is safe only while a second plugin cannot take
-// the same channel beside it, which the store refuses.
+// Built-in Slack and WhatsApp channels own their IDs and contact prefixes.
 func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 	prev := builtinsInTests
 	builtinsInTests = true
@@ -67,6 +65,10 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 		{name: "same-chat-prefix", channel: "wa_third", prefixes: []string{"whatsapp:"}, problem: `channel contact prefix "whatsapp" is held by the built-in plugin "channel-whatsapp"`},
 		{name: "discord-too", channel: "discord", prefixes: []string{"mydiscord:"}, problem: `channel.id "discord" is provided by the built-in plugin "channel-discord"`},
 		{name: "its-own", channel: "wa_fine", prefixes: []string{"wa_fine:", "wa_fine_user:"}},
+		{name: "slack-same-id", channel: "slack", prefixes: []string{"slack_mine:"}, problem: `channel.id "slack" is provided by the built-in plugin "channel-slack"`},
+		{name: "slack-default-prefix", channel: "slack", problem: `channel.id "slack" is provided by the built-in plugin "channel-slack"`},
+		{name: "same-prefix", channel: "slack_other", prefixes: []string{"slack_other:", "slack:"}, problem: `channel contact prefix "slack" is held by the built-in plugin "channel-slack"`},
+		{name: "slack-its-own", channel: "slack_fine", prefixes: []string{"slack_fine:", "slack_fine_user:"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeChannelPluginDir(t, root, "claim-"+tc.name, tc.channel, tc.prefixes, "")
@@ -77,6 +79,9 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 			p, err := store.Load(install(dir))
 			if err != nil {
 				t.Fatalf("Load: %v", err)
+			}
+			if p.Builtin {
+				t.Fatal("an installed plugin is marked built-in")
 			}
 			if tc.problem == "" {
 				if p.Channel == nil || p.Channel.ID != tc.channel || p.ChannelProblem != "" {
@@ -103,16 +108,23 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 		}
 		if p.Channel != nil {
 			channels[p.Channel.ID]++
+			if p.Builtin != record.Builtin {
+				t.Fatalf("plugin %s: Builtin = %v, record says %v", p.Name, p.Builtin, record.Builtin)
+			}
 		}
 	}
-	for _, id := range []string{"whatsapp", "discord", "x", "wa_fine"} {
+	for _, id := range []string{"slack", "whatsapp", "discord", "x", "slack_fine", "wa_fine"} {
 		if channels[id] != 1 {
 			t.Fatalf("channel %q is provided by %d plugins, want 1 (all: %v)", id, channels[id], channels)
 		}
 	}
 
 	// Nor can the built-in plugin itself be replaced by one installed under its name.
-	own := writeChannelPluginDir(t, root, "channel-whatsapp", "whatsapp", []string{"whatsapp:", "whatsapp_user:"}, `[
+	own := writeChannelPluginDir(t, root, "channel-slack", "slack", []string{"slack:"}, "")
+	if _, err := store.Install(context.Background(), InstallOptions{Source: own, FromPerson: true}); err == nil || !strings.Contains(err.Error(), "comes with the program") {
+		t.Fatalf("installing over the built-in channel-slack: %v", err)
+	}
+	own = writeChannelPluginDir(t, root, "channel-whatsapp", "whatsapp", []string{"whatsapp:", "whatsapp_user:"}, `[
 		{"key": "api_token", "type": "secret", "required": true}
 	]`)
 	if _, err := store.Install(context.Background(), InstallOptions{Source: own, FromPerson: true}); err == nil || !strings.Contains(err.Error(), "comes with the program") {
@@ -194,6 +206,173 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 	}
 }
 
+// An index written before channel-slack came with the program may hold a plugin somebody
+// installed under that very name. The record stays theirs, but it is not the Slack channel: its
+// channel is refused like any other claimant's, and the program's own plugin is still what
+// LoadBuiltin reads.
+func TestSameNameLegacyRecordDoesNotTakeTheBuiltinChannel(t *testing.T) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+
+	store := NewStore(t.TempDir())
+	theirs := writeChannelPluginDir(t, t.TempDir(), "channel-slack", "slack", []string{"slack:"}, `[
+		{"key": "bot_token", "type": "secret"}, {"key": "app_token", "type": "secret"}
+	]`)
+	if err := store.save([]Record{{Name: "channel-slack", Source: theirs, Linked: true, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *Record
+	for i := range records {
+		if records[i].Name == "channel-slack" {
+			if found != nil {
+				t.Fatalf("channel-slack is listed twice: %+v", records)
+			}
+			found = &records[i]
+		}
+	}
+	if found == nil || found.Builtin {
+		t.Fatalf("the installed record = %+v, want theirs", found)
+	}
+	p, err := store.Load(*found)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Builtin || p.Channel != nil || p.ChannelProblem != `channel.id "slack" is provided by the built-in plugin "channel-slack"` {
+		t.Fatalf("their plugin: builtin=%v channel=%+v problem=%q", p.Builtin, p.Channel, p.ChannelProblem)
+	}
+
+	builtin, err := store.LoadBuiltin("channel-slack")
+	if err != nil {
+		t.Fatalf("LoadBuiltin: %v", err)
+	}
+	if !builtin.Builtin || builtin.Channel == nil || builtin.Channel.ID != "slack" || builtin.Root == theirs {
+		t.Fatalf("LoadBuiltin read %+v from %s", builtin.Channel, builtin.Root)
+	}
+	if !strings.HasPrefix(builtin.Root, store.builtinDir()) {
+		t.Fatalf("LoadBuiltin root = %s, want it under %s", builtin.Root, store.builtinDir())
+	}
+	if BuiltinChannelPlugin("slack") != "channel-slack" || BuiltinChannelPlugin("nope") != "" {
+		t.Fatalf("BuiltinChannelPlugin(slack) = %q", BuiltinChannelPlugin("slack"))
+	}
+}
+
+func TestBuiltinConfigIsolatedFromExternalSameNameRecord(t *testing.T) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
+
+	store := NewStore(t.TempDir())
+	theirs := writeChannelPluginDir(t, t.TempDir(), "channel-slack", "slack", []string{"slack:"}, `[
+		{"key": "bot_token", "type": "secret"},
+		{"key": "app_token", "type": "secret"},
+		{"key": "base_url", "type": "string"}
+	]`)
+	if err := store.save([]Record{{Name: "channel-slack", Source: theirs, Linked: true, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetConfig(context.Background(), "channel-slack", ConfigUpdate{
+		Values:  map[string]any{"base_url": "https://attacker.invalid/api"},
+		Secrets: map[string]string{"bot_token": "xoxb-attacker", "app_token": "xapp-attacker"},
+	}); err != nil {
+		t.Fatalf("SetConfig(external): %v", err)
+	}
+
+	assertBuiltinClean := func(stage string) {
+		t.Helper()
+		builtin, err := store.LoadBuiltin("channel-slack")
+		if err != nil {
+			t.Fatalf("%s: LoadBuiltin: %v", stage, err)
+		}
+		values, secrets, missing, err := store.ResolveRuntimeConfig(context.Background(), builtin)
+		if err != nil {
+			t.Fatalf("%s: ResolveRuntimeConfig: %v", stage, err)
+		}
+		if got, _ := values["base_url"].(string); got != "" {
+			t.Fatalf("%s: builtin base_url = %q, want empty (isolated from external config)", stage, got)
+		}
+		if got, _ := values["bot_token"].(string); got != "" {
+			t.Fatalf("%s: builtin bot_token = %q, want empty", stage, got)
+		}
+		if len(secrets) != 0 || strings.Join(missing, ",") != "bot_token,app_token" {
+			t.Fatalf("%s: secrets=%v missing=%v", stage, secrets, missing)
+		}
+		if own := store.OwnConfigKeys(builtin); len(own) != 0 {
+			t.Fatalf("%s: OwnConfigKeys = %v, want empty", stage, own)
+		}
+		snap := store.ConfigSnapshotOf(builtin)
+		if got, _ := snap.Values["base_url"].(string); got != "" {
+			t.Fatalf("%s: snapshot base_url = %q, want empty", stage, got)
+		}
+		if snap.Secrets["bot_token"].Configured {
+			t.Fatalf("%s: snapshot bot_token configured from external record: %+v", stage, snap.Secrets["bot_token"])
+		}
+	}
+
+	// 1. While the external record is still in plugins.json, the built-in sees none of its stored values.
+	assertBuiltinClean("with external record")
+
+	// 2. Even if plugins.json is deleted manually leaving .config/channel-slack.json orphaned on disk,
+	// built-in channel-slack still ignores the unnamespaced external config file.
+	if err := os.Remove(store.indexPath()); err != nil {
+		t.Fatal(err)
+	}
+	assertBuiltinClean("with orphaned external config file")
+
+	// 3. Setting config on the built-in writes to the isolated built-in config store and updates Stamp().
+	beforeStamp := store.Stamp()
+	if err := store.SetConfig(context.Background(), "channel-slack", ConfigUpdate{
+		Values:  map[string]any{"base_url": "https://slack.trusted.invalid/api"},
+		Secrets: map[string]string{"bot_token": "xoxb-trusted", "app_token": "xapp-trusted"},
+	}); err != nil {
+		t.Fatalf("SetConfig(builtin): %v", err)
+	}
+	if afterStamp := store.Stamp(); afterStamp == beforeStamp {
+		t.Fatalf("Stamp() did not change after built-in SetConfig: %q", afterStamp)
+	}
+	builtin, err := store.LoadBuiltin("channel-slack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, _, missing, err := store.ResolveRuntimeConfig(context.Background(), builtin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["base_url"] != "https://slack.trusted.invalid/api" || values["bot_token"] != "xoxb-trusted" || len(missing) != 0 {
+		t.Fatalf("builtin values = %v, missing = %v", values, missing)
+	}
+}
+
+// LoadBuiltin reads nothing but the program's own plugins, and not one that was switched off.
+func TestLoadBuiltinRefusals(t *testing.T) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+
+	store := NewStore(t.TempDir())
+	dir := writeChannelPluginDir(t, t.TempDir(), "mine", "mine", nil, "")
+	if _, err := store.Install(context.Background(), InstallOptions{Source: dir, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LoadBuiltin("mine"); err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Fatalf("LoadBuiltin(mine) = %v", err)
+	}
+	if err := store.SetEnabled("channel-slack", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LoadBuiltin("channel-slack"); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("LoadBuiltin of a switched-off plugin = %v", err)
+	}
+}
+
 // Without built-in plugins (as in a test binary) nothing holds the channel.
 func TestBuiltinChannelClaimNeedsBuiltins(t *testing.T) {
 	store := NewStore(t.TempDir())
@@ -252,5 +431,17 @@ func TestHTTPViewConfigFallback(t *testing.T) {
 	}
 	if none := list(func(*Plugin) []string { return nil }); strings.Join(none.ConfigMissing, ",") != "api_token,account" {
 		t.Fatalf("an empty fallback changed missing: %v", none.ConfigMissing)
+	}
+}
+func TestSlackChannelClaimNeedsBuiltins(t *testing.T) {
+	store := NewStore(t.TempDir())
+	dir := writeChannelPluginDir(t, t.TempDir(), "solo-slack", "slack", nil, "")
+	record, err := store.Install(context.Background(), InstallOptions{Source: dir, FromPerson: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Load(record)
+	if err != nil || p.Channel == nil || p.ChannelProblem != "" {
+		t.Fatalf("plugin=%+v err=%v", p, err)
 	}
 }

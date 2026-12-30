@@ -204,17 +204,25 @@ func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A legacy plugin installed as channel-slack must not hide the embedded Slack
+	// transport. Other channels report a shadowed install until it is removed.
 	for _, rec := range records {
 		if !strings.EqualFold(rec.Name, canon) {
 			continue
 		}
 		if !rec.Builtin {
-			return nil, fmt.Errorf("built-in plugin %q is shadowed by an installed plugin of the same name (remove it with `morph plugins remove %s`)", canon, rec.Name)
+			if canon == "channel-slack" {
+				continue
+			}
+			return nil, fmt.Errorf("built-in plugin %q is shadowed by an installed plugin of the same name (remove it with 'morph plugins remove %s')", canon, rec.Name)
 		}
 		if !rec.Enabled {
-			return nil, fmt.Errorf("plugin %q is disabled (enable it with `morph plugins enable %s`)", rec.Name, rec.Name)
+			return nil, fmt.Errorf("plugin %q is disabled (enable it with 'morph plugins enable %s')", rec.Name, rec.Name)
 		}
 		return s.Load(rec)
+	}
+	if canon == "channel-slack" {
+		return s.Load(Record{Name: canon, Source: BuiltinSource, Builtin: true, Enabled: true})
 	}
 	return nil, fmt.Errorf("the built-in %s plugin is not available", canon)
 }

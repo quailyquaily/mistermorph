@@ -480,6 +480,13 @@ func misterMorphEnvironmentOverride(path []string) (string, bool) {
 	if len(path) == 0 {
 		return "", false
 	}
+	// Legacy slack.bot_token and slack.app_token config values take precedence over
+	// MISTER_MORPH_SLACK_BOT_TOKEN / MISTER_MORPH_SLACK_APP_TOKEN (see internal/slacklegacy),
+	// so keep the config file's own scalar intact instead of overwriting it during expansion.
+	if len(path) == 2 && strings.EqualFold(path[0], "slack") &&
+		(strings.EqualFold(path[1], "bot_token") || strings.EqualFold(path[1], "app_token")) {
+		return "", false
+	}
 	name := "MISTER_MORPH_" + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(strings.Join(path, "_")))
 	return os.LookupEnv(name)
 }

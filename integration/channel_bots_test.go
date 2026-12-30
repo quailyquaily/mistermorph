@@ -17,7 +17,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelopts"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
-	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
@@ -215,56 +214,58 @@ func TestTelegramBotRunOptions(t *testing.T) {
 func TestSlackRuntimeHooksBridge(t *testing.T) {
 	var inbound SlackInboundEvent
 	var outbound SlackOutboundEvent
-	var errEvent SlackErrorEvent
+	var errEvents []SlackErrorEvent
 
 	r := &slackBotRunner{
 		opts: SlackOptions{
 			Hooks: SlackHooks{
-				OnInbound: func(event SlackInboundEvent) { inbound = event },
-				OnOutbound: func(event SlackOutboundEvent) {
-					outbound = event
-				},
-				OnError: func(event SlackErrorEvent) { errEvent = event },
+				OnInbound:  func(event SlackInboundEvent) { inbound = event },
+				OnOutbound: func(event SlackOutboundEvent) { outbound = event },
+				OnError:    func(event SlackErrorEvent) { errEvents = append(errEvents, event) },
 			},
 		},
 	}
-	hooks := r.runtimeHooks()
+	obs := r.observer()
 	expectedErr := errors.New("boom")
 
-	hooks.OnInbound(context.Background(), slackruntime.InboundEvent{
-		ConversationKey: "slack:t:c",
-		TeamID:          "T",
-		ChannelID:       "C",
-		MessageTS:       "1.0",
-		UserID:          "U",
-		Text:            "hello",
+	obs.OnInbound(context.Background(), pluginchannel.InboundEvent{
+		ChatID:         "T1:C1/1700000000.000100",
+		MessageID:      "1700000000.000200",
+		SenderID:       "T1:U1",
+		SenderUsername: "alice",
+		SenderName:     "Alice",
+		Text:           "hello",
 	})
-	hooks.OnOutbound(context.Background(), slackruntime.OutboundEvent{
-		ConversationKey: "slack:t:c",
-		TeamID:          "T",
-		ChannelID:       "C",
-		ThreadTS:        "1.0",
-		Text:            "ok",
-		CorrelationID:   "c1",
-		Kind:            "message",
+	obs.OnReply(context.Background(), pluginchannel.ReplyEvent{
+		ChatID:    "T1:C1/1700000000.000100",
+		MessageID: "1700000000.000200",
+		TaskID:    "c1",
+		Text:      "ok",
 	})
-	hooks.OnError(context.Background(), slackruntime.ErrorEvent{
-		Stage:           "test_stage",
-		ConversationKey: "slack:t:c",
-		TeamID:          "T",
-		ChannelID:       "C",
-		MessageTS:       "1.0",
-		Err:             expectedErr,
+	obs.OnError(context.Background(), pluginchannel.ErrorEvent{
+		Stage:     pluginchannel.ErrorStageSendReply,
+		ChatID:    "T1:D9",
+		MessageID: "1700000000.000300",
+		TaskID:    "c2",
+		Err:       expectedErr,
+	})
+	obs.OnError(context.Background(), pluginchannel.ErrorEvent{
+		Stage: pluginchannel.ErrorStageConnect,
+		Err:   expectedErr,
 	})
 
-	if inbound.ConversationKey != "slack:t:c" || inbound.TeamID != "T" || inbound.Text != "hello" {
+	if inbound.ConversationKey != "slack:T1:C1/1700000000.000100" || inbound.TeamID != "T1" || inbound.ChannelID != "C1" ||
+		inbound.ThreadTS != "1700000000.000100" || inbound.ChatType != "channel" || inbound.UserID != "U1" ||
+		inbound.Username != "alice" || inbound.DisplayName != "Alice" || inbound.Text != "hello" {
 		t.Fatalf("unexpected inbound event: %#v", inbound)
 	}
-	if outbound.ConversationKey != "slack:t:c" || outbound.CorrelationID != "c1" || outbound.Kind != "message" {
+	if outbound.ConversationKey != "slack:T1:C1/1700000000.000100" || outbound.ThreadTS != "1700000000.000100" ||
+		outbound.CorrelationID != "c1" || outbound.Kind != "message" || outbound.Text != "ok" {
 		t.Fatalf("unexpected outbound event: %#v", outbound)
 	}
-	if errEvent.Stage != "test_stage" || errEvent.Err != expectedErr {
-		t.Fatalf("unexpected error event: %#v", errEvent)
+	if len(errEvents) != 2 || errEvents[0].Stage != SlackErrorStagePublishOutbound || errEvents[0].ConversationKey != "slack:T1:D9" ||
+		errEvents[0].Err != expectedErr || errEvents[1].Stage != SlackErrorStageSocketConnect || errEvents[1].ConversationKey != "" {
+		t.Fatalf("unexpected error events: %#v", errEvents)
 	}
 }
 

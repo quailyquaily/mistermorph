@@ -198,3 +198,52 @@ func TestPluginChannelSenderRecordsTelegramChats(t *testing.T) {
 		t.Fatalf("a sender of another channel: %+v, %v", other, err)
 	}
 }
+
+func TestSlackPluginSenderPreservesLegacyContactIdentity(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+	service := NewService(store)
+	now := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+
+	// Pre-existing Go-runtime Slack owner contact keyed as slack:<team>:<user>.
+	if _, err := service.UpsertContact(ctx, Contact{
+		ContactID:        "slack:T1:U42",
+		Kind:             KindHuman,
+		Channel:          ChannelSlack,
+		ContactNickname:  "Owner Alice",
+		SlackTeamID:      "T1",
+		SlackUserID:      "U42",
+		SlackDMChannelID: "D42",
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.SetOwner(ctx, "slack:T1:U42", true); err != nil || !ok {
+		t.Fatalf("SetOwner = %v, %v", ok, err)
+	}
+
+	sender := InboundSender{Channel: ChannelSlack, TeamID: "T1", UserID: "U42", Username: "alice"}
+	if ids := SenderContactIDs(sender); !reflect.DeepEqual(ids, []string{"slack:T1:U42"}) {
+		t.Fatalf("SenderContactIDs = %v, want [slack:T1:U42]", ids)
+	}
+	found, ok, err := service.LookupSender(ctx, sender)
+	if err != nil || !ok || found.ContactID != "slack:T1:U42" || !found.Owner {
+		t.Fatalf("LookupSender = %+v, %v, %v; want owner slack:T1:U42", found, ok, err)
+	}
+	observed, err := service.ObservePluginChannelSender(ctx, sender, KindHuman, "Alice Updated", now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("ObservePluginChannelSender: %v", err)
+	}
+	if observed.ContactID != "slack:T1:U42" || !observed.Owner || observed.SlackTeamID != "T1" || observed.SlackUserID != "U42" || observed.SlackDMChannelID != "D42" {
+		t.Fatalf("observed existing owner = %+v", observed)
+	}
+
+	// New Slack sender observed via plugin creates canonical slack:<team>:<user> with SlackTeamID/SlackUserID.
+	newSender := InboundSender{Channel: ChannelSlack, TeamID: "T1", UserID: "U99", Username: "bob"}
+	created, err := service.ObservePluginChannelSender(ctx, newSender, KindHuman, "Bob", now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("ObservePluginChannelSender(new): %v", err)
+	}
+	if created.ContactID != "slack:T1:U99" || created.SlackTeamID != "T1" || created.SlackUserID != "U99" {
+		t.Fatalf("created Slack contact = %+v", created)
+	}
+}

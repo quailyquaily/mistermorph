@@ -95,7 +95,6 @@ var validChannelCapabilities = map[string]bool{
 
 var reservedBuiltInChannelIDs = map[string]bool{
 	"console":   true,
-	"slack":     true,
 	"line":      true,
 	"lark":      true,
 	"mixin":     true,
@@ -105,7 +104,6 @@ var reservedBuiltInChannelIDs = map[string]bool{
 }
 
 var reservedBuiltInProtocols = map[string]bool{
-	"slack":       true,
 	"line":        true,
 	"line_user":   true,
 	"lark":        true,
@@ -533,7 +531,11 @@ func (s *Store) StoredConfig(ctx context.Context, name string, secretKeys ...str
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	stored, _ := s.readStoredConfig(name)
+	canon, builtin := canonicalBuiltinName(name)
+	if builtin {
+		name = canon
+	}
+	stored, _ := s.readStoredConfigFor(name, builtin)
 	secret := map[string]bool{}
 	for _, key := range secretKeys {
 		secret[key] = true

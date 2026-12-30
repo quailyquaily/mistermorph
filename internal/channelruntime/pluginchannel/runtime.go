@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -182,6 +183,21 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		DirectOnly: !spec.HasCapability(plugins.ChannelCapGroup),
 	})
 	defer unregisterContacts()
+
+	var untriggeredRecorder *runtimecore.UntriggeredRecorder
+	if opts.RecordUntriggered {
+		journalDir := strings.TrimSpace(d.RuntimePaths.JournalDir)
+		if journalDir == "" && strings.TrimSpace(d.RuntimePaths.StateDir) != "" {
+			journalDir = filepath.Join(d.RuntimePaths.StateDir, "journal")
+		}
+		if journalDir != "" {
+			untriggeredRecorder, err = runtimecore.NewUntriggeredRecorder(journalDir)
+			if err != nil {
+				return fmt.Errorf("%s untriggered journal: %w", channelID, err)
+			}
+			defer untriggeredRecorder.Close()
+		}
+	}
 
 	daemonStore := opts.TaskStore
 	if daemonStore == nil {
@@ -515,6 +531,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				displayErr = "stopped by user"
 			}
 			markPluginTaskFailed(daemonStore, j.TaskID, displayErr, userStopped)
+			if !userStopped {
+				opts.Observer.failure(workerCtx, logger, ErrorEvent{Stage: ErrorStageRunTask, ChatID: j.ChatID, MessageID: j.MessageID, TaskID: j.TaskID, Err: runErr})
+			}
 			if !isMention && !userStopped && workerCtx.Err() == nil {
 				_, _ = sendSplitText(workerCtx, j.ChatID, "error: "+displayErr, j.MessageID, j.InteractionToken)
 			}
@@ -548,6 +567,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		}
 
 		output := strings.TrimSpace(outputfmt.FormatFinalOutput(result.Final))
+		replyFailed := func(err error) {
+			opts.Observer.failure(workerCtx, logger, ErrorEvent{Stage: ErrorStageSendReply, ChatID: j.ChatID, MessageID: j.MessageID, TaskID: j.TaskID, Err: err})
+		}
 		if output != "" {
 			if isMention && hasReplyMention {
 				if err := host.CallHook(workerCtx, "replyMention", MentionReplyRequest{
@@ -556,19 +578,23 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 					Text:    output,
 				}, nil); err != nil {
 					markPluginTaskFailed(daemonStore, j.TaskID, "reply mention: "+err.Error(), false)
+					replyFailed(err)
 					return
 				}
 			} else if streamSink != nil && streamSink.started() {
 				if err := streamSink.Finalize(workerCtx, output); err != nil {
 					markPluginTaskFailed(daemonStore, j.TaskID, "finalize stream: "+err.Error(), false)
+					replyFailed(err)
 					return
 				}
 			} else {
 				if _, err := sendSplitText(workerCtx, j.ChatID, output, j.MessageID, j.InteractionToken); err != nil {
 					markPluginTaskFailed(daemonStore, j.TaskID, "send response: "+err.Error(), false)
+					replyFailed(err)
 					return
 				}
 			}
+			opts.Observer.reply(workerCtx, logger, ReplyEvent{ChatID: j.ChatID, MessageID: j.MessageID, TaskID: j.TaskID, Text: output})
 		}
 		_ = runtimecore.MarkTaskDone(daemonStore, j.TaskID, output)
 
@@ -604,6 +630,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	approvals.runner = runner
 
 	processInbound := func(deliverCtx context.Context, ev InboundEvent) error {
+		opts.Observer.inbound(deliverCtx, logger, ev)
 		sentAt := time.Now().UTC()
 		if strings.TrimSpace(ev.SentAt) != "" {
 			if parsed, pErr := time.Parse(time.RFC3339, strings.TrimSpace(ev.SentAt)); pErr == nil {
@@ -624,7 +651,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			senderKind = contacts.KindAgent
 		}
 		ev.SenderUsername = contacts.NormalizePluginChannelUsername(ev.SenderUsername)
-		sender := contacts.InboundSender{Channel: channelID, UserID: ev.SenderID, Username: ev.SenderUsername, ChatID: ev.ChatID, ChatType: ev.ChatType}
+		sender := buildInboundSender(channelID, ev)
 		_, _ = contactsService.ObservePluginChannelSender(deliverCtx, sender, senderKind, firstNonEmpty(ev.SenderName, ev.SenderUsername, ev.SenderID), sentAt)
 
 		text := strings.TrimSpace(ev.Text)
@@ -665,19 +692,38 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 						},
 					)
 					if reacted || !accepted {
-						if opts.RecordUntriggered && text != "" {
-							stateMu.Lock()
-							history[conversationKey] = chathistory.AppendStored(history[conversationKey], chathistory.ChatHistoryItem{
-								Channel:   channelID,
-								Kind:      chathistory.KindInboundUser,
-								ChatID:    conversationKey,
-								ChatType:  "group",
-								MessageID: ev.MessageID,
-								SentAt:    sentAt,
-								Sender:    chathistory.ChatHistorySender{UserID: ev.SenderID, Nickname: firstNonEmpty(ev.SenderName, ev.SenderID)},
-								Text:      text,
-							})
-							stateMu.Unlock()
+						if opts.RecordUntriggered {
+							if text != "" {
+								stateMu.Lock()
+								history[conversationKey] = chathistory.AppendStored(history[conversationKey], chathistory.ChatHistoryItem{
+									Channel:   channelID,
+									Kind:      chathistory.KindInboundUser,
+									ChatID:    conversationKey,
+									ChatType:  "group",
+									MessageID: ev.MessageID,
+									SentAt:    sentAt,
+									Sender:    chathistory.ChatHistorySender{UserID: ev.SenderID, Nickname: firstNonEmpty(ev.SenderName, ev.SenderID)},
+									Text:      text,
+								})
+								stateMu.Unlock()
+							}
+							if untriggeredRecorder != nil && !ev.SenderIsBot {
+								if recordErr := untriggeredRecorder.Record(runtimecore.UntriggeredMessage{
+									Channel:         channelID,
+									ConversationKey: conversationKey,
+									MessageID:       ev.MessageID,
+									SenderID:        firstNonEmpty(sender.UserID, ev.SenderID),
+									SentAt:          sentAt,
+									Text:            text,
+									HasAttachment:   len(ev.Media) > 0,
+								}); recordErr != nil {
+									logger.Error("plugin_channel_untriggered_journal_append_error",
+										"chat_id", ev.ChatID,
+										"message_id", ev.MessageID,
+										"error", recordErr.Error(),
+									)
+								}
+							}
 						}
 						return nil
 					}
@@ -1038,14 +1084,20 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		return fmt.Errorf("%s must export a run(host) or an onWebhook(host, req) function", spec.Entry)
 	}
 
-	// Optional daemon /runtime server.
+	// Optional daemon /runtime server (on a listen address, over an outbound relay tunnel, or both).
 	var daemonServer *http.Server
+	var cancelDaemon context.CancelFunc
 	var stopAgentLink func()
-	if strings.TrimSpace(opts.ServerListen) != "" {
-		daemonCtx, cancelDaemon := context.WithCancel(context.WithoutCancel(ctx))
-		defer cancelDaemon()
+	serverListen := strings.TrimSpace(opts.ServerListen)
+	if serverListen != "" || opts.ServerRelay.Enabled {
+		if strings.TrimSpace(opts.ServerAuthToken) == "" {
+			logger.Warn("plugin_channel_daemon_server_auth_empty", "hint", "set server.auth_token so console can read /runtime/tasks")
+		}
+		var daemonCtx context.Context
+		daemonCtx, cancelDaemon = context.WithCancel(context.WithoutCancel(ctx))
 		daemonServer, err = daemonruntime.StartServer(daemonCtx, logger, daemonruntime.ServerOptions{
-			Listen: opts.ServerListen,
+			Listen: serverListen,
+			Relay:  opts.ServerRelay,
 			Routes: daemonruntime.RoutesOptions{
 				Mode:          channelID,
 				RuntimePaths:  d.RuntimePaths,
@@ -1070,6 +1122,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 							"account": st.Account,
 							"detail":  st.Detail,
 						},
+						"poke_enabled":     opts.Poke != nil,
+						"cron_run_enabled": opts.CronRun != nil,
 					}
 					for k, v := range st.Extra {
 						ov[k] = v
@@ -1085,9 +1139,13 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			},
 		})
 		if err != nil {
-			logger.Warn("plugin_channel_daemon_server_error", "addr", opts.ServerListen, "error", err.Error())
+			cancelDaemon()
+			cancelDaemon = nil
+			daemonServer = nil
+			logger.Warn("plugin_channel_daemon_server_error", "addr", serverListen, "error", err.Error())
 		} else {
 			stopAgentLink = agentlinkruntime.StartForChannel(daemonCtx, d.CommonDependencies, agentlinkruntime.Options{
+				JobTriggers:       opts.JobTriggers,
 				TaskTimeout:       taskTimeout,
 				MaxConcurrency:    maxConcurrency,
 				AgentLimits:       opts.AgentLimits,
@@ -1104,6 +1162,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		}
 		if daemonServer != nil {
 			_ = daemonServer.Shutdown(context.Background())
+		}
+		if cancelDaemon != nil {
+			cancelDaemon()
 		}
 	}()
 
@@ -1136,10 +1197,14 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			wait = delay
 		}
 		if runErr != nil {
-			logger.Warn("plugin_channel_run_stopped", "retry_in", wait, "error", runErr.Error())
+			opts.Observer.failure(ctx, logger, ErrorEvent{Stage: ErrorStageConnect, Err: runErr})
 			statusMu.RLock()
 			cur := currentStatus
 			statusMu.RUnlock()
+			if opts.FailFastOffline && cur.State == "offline" {
+				return runErr
+			}
+			logger.Warn("plugin_channel_run_stopped", "retry_in", wait, "error", runErr.Error())
 			if cur.State == "online" || cur.State == "connecting" {
 				setStatus(StatusReport{State: "reconnecting", Account: cur.Account, Detail: runErr.Error(), Extra: cur.Extra})
 			}
@@ -1311,6 +1376,7 @@ func executePluginTask(
 					ChatID:  j.ChatID,
 					Path:    filePath,
 					Name:    fileName,
+					Size:    fileSize(filePath),
 					Caption: caption,
 					As:      as,
 				}, nil)
@@ -1374,8 +1440,10 @@ func executePluginTask(
 				})
 			}
 		},
-		PlanStepUpdate:         planStepUpdate,
-		SteerSource:            steerSource,
+		PlanStepUpdate: planStepUpdate,
+		SteerSource:    steerSource,
+		// A chat with other people in it sends to a contact only when the message asks for it.
+		ContactsSendOptIn:      chatKind == "group",
 		ImageToolScope:         j.ConversationKey,
 		ImageToolRetention:     toolsutil.ImageToolRetentionCountdown,
 		ContextCheckpointStore: checkpoint.Store,
@@ -1628,9 +1696,19 @@ func (l *pluginLiveSender) SendFile(ctx context.Context, target, filePath, filen
 		PeerID:   peer,
 		Path:     sendPath,
 		Name:     filename,
+		Size:     fileSize(sendPath),
 		Caption:  caption,
 		As:       SendAsFile,
 	}, nil)
+}
+
+// fileSize is the size of the file at path, or 0 when it cannot be read.
+func fileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	return info.Size()
 }
 
 func (l *pluginLiveSender) NotifyTargets() []string {
@@ -1732,7 +1810,7 @@ func evaluatePluginGroupTrigger(
 	if err != nil {
 		return false, false
 	}
-	if !ok && strings.TrimSpace(decision.Addressing.Reaction) != "" {
+	if decision.ReactionHandled {
 		return false, true
 	}
 	return ok, false
@@ -1788,9 +1866,8 @@ func dispatchPluginCommand(
 }
 
 // jobTriggerMessage is a message as a job's message trigger sees it. The chat is named as a job's
-// chat_id names one: "<protocol>:<chat>". A chat within a chat ("<chat>/<thread>", a Telegram
-// forum topic) is also its parent, and the name it had before Telegram was a plugin channel
-// ("<chat>_<thread>").
+// chat_id names one: "<protocol>:<chat>". Threads also match their parent chat. Telegram
+// forum topics additionally match the legacy "<chat>_<thread>" form.
 func jobTriggerMessage(channelID, chatProto, userProto string, ev InboundEvent, sentAt time.Time) jobtriggers.Message {
 	msg := jobtriggers.Message{
 		Channel:     channelID,
@@ -1803,7 +1880,10 @@ func jobTriggerMessage(channelID, chatProto, userProto string, ev InboundEvent, 
 		Text:        strings.TrimSpace(ev.Text),
 	}
 	if parent, thread, ok := strings.Cut(ev.ChatID, "/"); ok && parent != "" && thread != "" {
-		msg.ChatIDs = append(msg.ChatIDs, chatProto+":"+parent, chatProto+":"+parent+"_"+thread)
+		msg.ChatIDs = append(msg.ChatIDs, chatProto+":"+parent)
+		if channelID == "telegram" {
+			msg.ChatIDs = append(msg.ChatIDs, chatProto+":"+parent+"_"+thread)
+		}
 	}
 	return msg
 }
@@ -1888,6 +1968,32 @@ func markPluginTaskFailed(store daemonruntime.TaskView, taskID, errText string, 
 		info.Error = strings.TrimSpace(errText)
 		info.FinishedAt = &now
 	})
+}
+
+// buildInboundSender converts a plugin channel's inbound event into the sender identity used by
+// contacts.SenderContactIDs, LookupSender, and ObservePluginChannelSender. Slack contacts are
+// keyed by separate TeamID and bare UserID ("slack:<team>:<user>").
+func buildInboundSender(channelID string, ev InboundEvent) contacts.InboundSender {
+	sender := contacts.InboundSender{
+		Channel:  channelID,
+		UserID:   strings.TrimSpace(ev.SenderID),
+		Username: ev.SenderUsername,
+		ChatID:   ev.ChatID,
+		ChatType: ev.ChatType,
+	}
+	if strings.EqualFold(strings.TrimSpace(channelID), contacts.ChannelSlack) {
+		if teamID, userID, ok := strings.Cut(sender.UserID, ":"); ok &&
+			strings.TrimSpace(teamID) != "" && strings.TrimSpace(userID) != "" {
+			sender.TeamID = strings.TrimSpace(teamID)
+			sender.UserID = strings.TrimSpace(userID)
+		} else if guildID := strings.TrimSpace(ev.GuildID); guildID != "" && sender.UserID != "" {
+			sender.TeamID = guildID
+		} else if chatTeam, _, ok := strings.Cut(strings.TrimSpace(ev.ChatID), ":"); ok &&
+			strings.TrimSpace(chatTeam) != "" && sender.UserID != "" {
+			sender.TeamID = strings.TrimSpace(chatTeam)
+		}
+	}
+	return sender
 }
 
 func firstNonEmpty(vals ...string) string {

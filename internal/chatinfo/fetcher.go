@@ -13,6 +13,8 @@ import (
 
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 	"github.com/quailyquaily/mistermorph/internal/larkapi"
+	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/quailyquaily/mistermorph/internal/telegramapi"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 )
@@ -28,8 +30,11 @@ type FetcherOptions struct {
 	HTTPClient       *http.Client
 	TelegramBotToken string
 	TelegramBaseURL  string
+	// SlackBotToken and SlackBaseURL are what a Slack chat is looked up with. When SlackStateDir is
+	// set, the built-in Slack plugin's own token and address in that state folder come first.
 	SlackBotToken    string
 	SlackBaseURL     string
+	SlackStateDir    string
 	LineChannelToken string
 	LineBaseURL      string
 	LarkAppID        string
@@ -47,11 +52,17 @@ func FetcherOptionsFromReader(reader FetcherOptionsReader) FetcherOptions {
 	}
 	// The Telegram bot's token is the channel-telegram plugin's, else the legacy telegram.bot_token.
 	telegramToken, telegramBaseURL := telegramlegacy.Credentials(context.Background(), reader)
+	// The legacy Slack token: slack.bot_token as the config has it, then the environment variable.
+	slackBotToken := strings.TrimSpace(reader.GetString("slack.bot_token"))
+	if full, ok := reader.(slacklegacy.TokenReader); ok {
+		slackBotToken = slacklegacy.BotToken(full)
+	}
 	return FetcherOptions{
 		TelegramBotToken: telegramToken,
 		TelegramBaseURL:  telegramBaseURL,
-		SlackBotToken:    strings.TrimSpace(reader.GetString("slack.bot_token")),
+		SlackBotToken:    slackBotToken,
 		SlackBaseURL:     strings.TrimSpace(reader.GetString("slack.base_url")),
+		SlackStateDir:    pathutil.ResolveStateDir(reader.GetString("file_state_dir")),
 		LineChannelToken: strings.TrimSpace(reader.GetString("line.channel_access_token")),
 		LineBaseURL:      strings.TrimSpace(reader.GetString("line.base_url")),
 		LarkAppID:        strings.TrimSpace(reader.GetString("lark.app_id")),
@@ -66,6 +77,7 @@ type Fetcher struct {
 	telegramBaseURL  string
 	slackBotToken    string
 	slackBaseURL     string
+	slackStateDir    string
 	lineChannelToken string
 	lineBaseURL      string
 	larkBaseURL      string
@@ -84,6 +96,7 @@ func NewFetcher(opts FetcherOptions) *Fetcher {
 		telegramBaseURL:  baseURLOrDefault(opts.TelegramBaseURL, defaultTelegramBaseURL),
 		slackBotToken:    strings.TrimSpace(opts.SlackBotToken),
 		slackBaseURL:     baseURLOrDefault(opts.SlackBaseURL, defaultSlackBaseURL),
+		slackStateDir:    strings.TrimSpace(opts.SlackStateDir),
 		lineChannelToken: strings.TrimSpace(opts.LineChannelToken),
 		lineBaseURL:      baseURLOrDefault(opts.LineBaseURL, defaultLineBaseURL),
 		larkBaseURL:      larkBaseURL,
@@ -160,14 +173,28 @@ func (f *Fetcher) fetchTelegram(ctx context.Context, chatID string) (Info, error
 }
 
 func (f *Fetcher) fetchSlack(ctx context.Context, chatID string) (Info, error) {
-	if f == nil || f.slackBotToken == "" {
+	if f == nil {
+		return Info{}, fmt.Errorf("slack bot token is required")
+	}
+	botToken, baseURL := f.slackBotToken, f.slackBaseURL
+	if f.slackStateDir != "" {
+		// The Slack plugin's settings may have been saved since this fetcher was made.
+		ownToken, ownBaseURL := slacklegacy.OwnSendCredentials(f.slackStateDir)
+		if ownToken != "" {
+			botToken = ownToken
+		}
+		if ownBaseURL != "" {
+			baseURL = baseURLOrDefault(ownBaseURL, defaultSlackBaseURL)
+		}
+	}
+	if botToken == "" {
 		return Info{}, fmt.Errorf("slack bot token is required")
 	}
 	_, channelID, _, err := refid.ParseSlackChatIDHint(chatID)
 	if err != nil {
 		return Info{}, err
 	}
-	reqURL, err := url.Parse(joinURL(f.slackBaseURL, "/conversations.info"))
+	reqURL, err := url.Parse(joinURL(baseURL, "/conversations.info"))
 	if err != nil {
 		return Info{}, err
 	}
@@ -187,7 +214,7 @@ func (f *Fetcher) fetchSlack(ctx context.Context, chatID string) (Info, error) {
 			IsMPIM    bool   `json:"is_mpim"`
 		} `json:"channel"`
 	}
-	if err := f.doJSON(ctx, http.MethodGet, reqURL.String(), "Bearer "+f.slackBotToken, nil, &resp); err != nil {
+	if err := f.doJSON(ctx, http.MethodGet, reqURL.String(), "Bearer "+botToken, nil, &resp); err != nil {
 		return Info{}, err
 	}
 	if !resp.OK {
@@ -195,7 +222,7 @@ func (f *Fetcher) fetchSlack(ctx context.Context, chatID string) (Info, error) {
 	}
 	name := strings.TrimSpace(resp.Channel.Name)
 	if resp.Channel.IsIM && strings.TrimSpace(resp.Channel.User) != "" {
-		userURL, err := url.Parse(joinURL(f.slackBaseURL, "/users.info"))
+		userURL, err := url.Parse(joinURL(baseURL, "/users.info"))
 		if err != nil {
 			return Info{}, err
 		}
@@ -213,7 +240,7 @@ func (f *Fetcher) fetchSlack(ctx context.Context, chatID string) (Info, error) {
 				} `json:"profile"`
 			} `json:"user"`
 		}
-		if err := f.doJSON(ctx, http.MethodGet, userURL.String(), "Bearer "+f.slackBotToken, nil, &userResp); err == nil && userResp.OK {
+		if err := f.doJSON(ctx, http.MethodGet, userURL.String(), "Bearer "+botToken, nil, &userResp); err == nil && userResp.OK {
 			for _, candidate := range []string{userResp.User.Profile.DisplayName, userResp.User.Profile.RealName, userResp.User.RealName, userResp.User.Name} {
 				if candidate = strings.TrimSpace(candidate); candidate != "" {
 					name = candidate

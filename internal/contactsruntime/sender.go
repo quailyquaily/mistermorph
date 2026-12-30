@@ -37,10 +37,14 @@ const defaultLineBaseURL = "https://api.line.me"
 const defaultLarkBaseURL = "https://open.feishu.cn/open-apis"
 
 type SenderOptions struct {
-	TelegramBotToken  string
-	TelegramBaseURL   string
+	TelegramBotToken string
+	TelegramBaseURL  string
+	// SlackBotToken and SlackBaseURL are what a Slack message is sent with when no Slack channel
+	// runs in this process. SlackCredentials, when set, is asked first, at the first such send:
+	// the token and address it gives come before these, each when it is not empty.
 	SlackBotToken     string
 	SlackBaseURL      string
+	SlackCredentials  func() (botToken, baseURL string)
 	LineChannelToken  string
 	LineBaseURL       string
 	LarkAppID         string
@@ -62,6 +66,10 @@ type RoutingSender struct {
 	telegramClient    *http.Client
 	lineClient        *http.Client
 	slackPoster       *slackclient.Client
+	slackPosterOnce   sync.Once
+	slackBotToken     string
+	slackBaseURL      string
+	slackCredentials  func() (string, string)
 	telegramBaseURL   string
 	telegramBotToken  string
 	lineBaseURL       string
@@ -153,7 +161,9 @@ func NewRoutingSender(ctx context.Context, opts SenderOptions) (*RoutingSender, 
 		telegramBotToken:  strings.TrimSpace(opts.TelegramBotToken),
 		lineBaseURL:       lineBaseURL,
 		lineToken:         strings.TrimSpace(opts.LineChannelToken),
-		slackPoster:       slackclient.New(&http.Client{Timeout: 30 * time.Second}, slackBaseURL, strings.TrimSpace(opts.SlackBotToken)),
+		slackBotToken:     strings.TrimSpace(opts.SlackBotToken),
+		slackBaseURL:      slackBaseURL,
+		slackCredentials:  opts.SlackCredentials,
 		logger:            logger,
 		pending:           make(map[string]chan deliveryResult),
 		mixinKeystoreFile: strings.TrimSpace(opts.MixinKeystoreFile),
@@ -273,14 +283,24 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 	}
 	switch channel {
 	case contacts.ChannelSlack:
-		target, _, _, resolveErr := ResolveSlackTargetWithChatID(contact, decision.ChatID)
+		target, threadTS, resolveErr := ResolveSlackSendTarget(contact, decision.ChatID)
 		if resolveErr != nil {
 			return false, false, resolveErr
 		}
-		if decision.File != nil {
-			return s.sendSlackFile(ctx, target, decision)
+		if livesend.Running(channel) {
+			// The Slack channel runs in this process: it sends, as it does its own replies.
+			peer := SlackLiveTarget(target, threadTS)
+			if decision.File != nil {
+				return s.sendAccountDMFile(ctx, channel, peer, decision)
+			}
+			return s.publishAccountDM(ctx, channel, peer, decision)
 		}
-		return s.publishSlack(ctx, target, decision)
+		// No Slack channel runs here (a one-shot `morph run`, a Console without Slack switched
+		// on): the Web API is called with the bot token directly.
+		if decision.File != nil {
+			return s.sendSlackFile(ctx, target, threadTS, decision)
+		}
+		return s.publishSlack(ctx, target, threadTS, decision)
 	case contacts.ChannelTelegram:
 		var target any
 		decisionContactID := strings.TrimSpace(decision.ContactID)
@@ -485,7 +505,7 @@ func (s *RoutingSender) publishTelegram(ctx context.Context, target any, decisio
 	return s.publishAndAwait(ctx, msg)
 }
 
-func (s *RoutingSender) publishSlack(ctx context.Context, target any, decision contacts.ShareDecision) (bool, bool, error) {
+func (s *RoutingSender) publishSlack(ctx context.Context, target any, threadTS string, decision contacts.ShareDecision) (bool, bool, error) {
 	if s == nil || s.bus == nil {
 		return false, false, fmt.Errorf("sender bus is not configured")
 	}
@@ -518,6 +538,7 @@ func (s *RoutingSender) publishSlack(ctx context.Context, target any, decision c
 		Extensions: busruntime.MessageExtensions{
 			TeamID:    strings.TrimSpace(resolvedTarget.TeamID),
 			ChannelID: strings.TrimSpace(resolvedTarget.ChannelID),
+			ThreadTS:  strings.TrimSpace(threadTS),
 		},
 	}
 	return s.publishAndAwait(ctx, msg)
@@ -1123,7 +1144,8 @@ func (s *RoutingSender) sendSlackTarget(ctx context.Context, target any, text st
 	if ctx == nil {
 		return fmt.Errorf("context is required")
 	}
-	if s.slackPoster == nil {
+	poster := s.slackClient()
+	if poster == nil {
 		return fmt.Errorf("slack sender is not configured")
 	}
 	text = strings.TrimSpace(text)
@@ -1135,7 +1157,38 @@ func (s *RoutingSender) sendSlackTarget(ctx context.Context, target any, text st
 	if err != nil {
 		return err
 	}
-	return s.slackPoster.PostMessage(ctx, resolvedTarget.ChannelID, text, strings.TrimSpace(opts.ThreadTS))
+	if err := poster.VerifyTeam(ctx, resolvedTarget.TeamID); err != nil {
+		return err
+	}
+	channelID := resolvedTarget.ChannelID
+	if isSlackUserID(channelID) {
+		if channelID, err = poster.OpenDirectMessage(ctx, channelID); err != nil {
+			return err
+		}
+	}
+	return poster.PostMessage(ctx, channelID, text, strings.TrimSpace(opts.ThreadTS))
+}
+
+// slackClient is the Web API client of the sends made without a running Slack channel, with the
+// credentials read when the first of them is made.
+func (s *RoutingSender) slackClient() *slackclient.Client {
+	s.slackPosterOnce.Do(func() {
+		if s.slackPoster != nil {
+			return
+		}
+		token, baseURL := s.slackBotToken, s.slackBaseURL
+		if s.slackCredentials != nil {
+			ownToken, ownBaseURL := s.slackCredentials()
+			if ownToken = strings.TrimSpace(ownToken); ownToken != "" {
+				token = ownToken
+			}
+			if ownBaseURL = strings.TrimSpace(ownBaseURL); ownBaseURL != "" {
+				baseURL = ownBaseURL
+			}
+		}
+		s.slackPoster = slackclient.New(&http.Client{Timeout: 30 * time.Second}, baseURL, token)
+	})
+	return s.slackPoster
 }
 
 func (s *RoutingSender) sendMixinTarget(ctx context.Context, target mixinbus.DeliveryTarget, text string, opts mixinbus.SendTextOptions) error {
@@ -1468,12 +1521,25 @@ func ResolveMixinTargetWithChatID(contact contacts.Contact, chatIDHint string) (
 	return mixinSendTarget{}, fmt.Errorf("mixin chat_id %q not found in mixin_chat_ids and no mixin_user_id fallback", chatID)
 }
 
+// ResolveSlackTarget is where a message to contact goes when no chat is named: the contact's
+// direct message, and a channel only for a contact that is a channel or is known from channels
+// alone. ChannelID is a user ID when the direct message is not open yet; Slack opens it.
 func ResolveSlackTarget(contact contacts.Contact) (slackbus.DeliveryTarget, string, error) {
 	teamID := strings.TrimSpace(contact.SlackTeamID)
 	if teamID != "" {
 		if channelID := strings.TrimSpace(contact.SlackDMChannelID); channelID != "" {
 			return slackbus.DeliveryTarget{TeamID: teamID, ChannelID: channelID}, "im", nil
 		}
+	}
+	contactIDTeam, userOrChannelID, hasContactID := parseSlackContactID(contact.ContactID)
+	// A person is sent a direct message, never a channel they were seen in.
+	if hasContactID && isSlackUserID(userOrChannelID) {
+		return slackbus.DeliveryTarget{TeamID: contactIDTeam, ChannelID: userOrChannelID}, "im", nil
+	}
+	if userID := strings.TrimSpace(contact.SlackUserID); teamID != "" && isSlackUserID(userID) {
+		return slackbus.DeliveryTarget{TeamID: teamID, ChannelID: userID}, "im", nil
+	}
+	if teamID != "" {
 		channelIDs := append([]string(nil), contact.SlackChannelIDs...)
 		sort.Slice(channelIDs, func(i, j int) bool { return channelIDs[i] < channelIDs[j] })
 		for _, raw := range channelIDs {
@@ -1487,7 +1553,7 @@ func ResolveSlackTarget(contact contacts.Contact) (slackbus.DeliveryTarget, stri
 			}, slackChatTypeFromChannelID(channelID), nil
 		}
 	}
-	if contactIDTeam, userOrChannelID, ok := parseSlackContactID(contact.ContactID); ok {
+	if hasContactID {
 		idUpper := strings.ToUpper(userOrChannelID)
 		if strings.HasPrefix(idUpper, "C") || strings.HasPrefix(idUpper, "G") || strings.HasPrefix(idUpper, "D") {
 			return slackbus.DeliveryTarget{
@@ -1500,18 +1566,45 @@ func ResolveSlackTarget(contact contacts.Contact) (slackbus.DeliveryTarget, stri
 }
 
 func ResolveSlackTargetWithChatID(contact contacts.Contact, chatIDHint string) (slackbus.DeliveryTarget, string, bool, error) {
-	teamID, channelID, hasHint, err := refid.ParseSlackChatIDHint(chatIDHint)
+	target, _, chatType, hasHint, err := resolveSlackTarget(contact, chatIDHint)
+	return target, chatType, hasHint, err
+}
+
+// ResolveSlackSendTarget is where a message to contact goes: the chat chatIDHint names, with its
+// thread when it is a thread's chat, else the contact's own (ResolveSlackTarget).
+func ResolveSlackSendTarget(contact contacts.Contact, chatIDHint string) (target slackbus.DeliveryTarget, threadTS string, err error) {
+	target, threadTS, _, _, err = resolveSlackTarget(contact, chatIDHint)
+	return target, threadTS, err
+}
+
+func resolveSlackTarget(contact contacts.Contact, chatIDHint string) (slackbus.DeliveryTarget, string, string, bool, error) {
+	teamID, channelID, threadTS, hasHint, err := refid.ParseSlackChatID(chatIDHint)
 	if err != nil {
-		return slackbus.DeliveryTarget{}, "", hasHint, err
+		return slackbus.DeliveryTarget{}, "", "", hasHint, err
 	}
 	if hasHint {
 		return slackbus.DeliveryTarget{
 			TeamID:    teamID,
 			ChannelID: channelID,
-		}, slackChatTypeFromChannelID(channelID), true, nil
+		}, threadTS, slackChatTypeFromChannelID(channelID), true, nil
 	}
 	target, chatType, err := ResolveSlackTarget(contact)
-	return target, chatType, false, err
+	return target, "", chatType, false, err
+}
+
+// SlackLiveTarget is target as the running Slack channel reads one: "slack:<team>:<channel or
+// user>", with "/<thread_ts>" for a thread.
+func SlackLiveTarget(target slackbus.DeliveryTarget, threadTS string) string {
+	out := "slack:" + strings.TrimSpace(target.TeamID) + ":" + strings.TrimSpace(target.ChannelID)
+	if threadTS = strings.TrimSpace(threadTS); threadTS != "" {
+		out += "/" + threadTS
+	}
+	return out
+}
+
+func isSlackUserID(id string) bool {
+	id = strings.ToUpper(strings.TrimSpace(id))
+	return strings.HasPrefix(id, "U") || strings.HasPrefix(id, "W")
 }
 
 func parseSlackContactID(raw string) (string, string, bool) {
@@ -1549,7 +1642,7 @@ func contactTelegramChatMatch(contact contacts.Contact, chatID int64) (int64, st
 func slackChatTypeFromChannelID(channelID string) string {
 	channelID = strings.ToUpper(strings.TrimSpace(channelID))
 	switch {
-	case strings.HasPrefix(channelID, "D"):
+	case strings.HasPrefix(channelID, "D"), strings.HasPrefix(channelID, "U"), strings.HasPrefix(channelID, "W"):
 		return "im"
 	case strings.HasPrefix(channelID, "G"):
 		return "private_channel"

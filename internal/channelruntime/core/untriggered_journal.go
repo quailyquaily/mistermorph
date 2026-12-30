@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/quailyquaily/mistermorph/internal/audience"
-	"github.com/quailyquaily/mistermorph/internal/channels"
 	"github.com/quailyquaily/mistermorph/internal/domainjournal"
 )
 
@@ -57,9 +56,7 @@ func (r *UntriggeredRecorder) Record(message UntriggeredMessage) error {
 		return fmt.Errorf("untriggered recorder is required")
 	}
 	channel := strings.TrimSpace(message.Channel)
-	switch channel {
-	case channels.Telegram, channels.Slack, channels.Line, channels.Lark:
-	default:
+	if !isValidUntriggeredChannel(channel) {
 		return fmt.Errorf("unsupported channel %q", channel)
 	}
 	conversationKey := strings.TrimSpace(message.ConversationKey)
@@ -115,6 +112,19 @@ func (r *UntriggeredRecorder) Close() error {
 		return nil
 	}
 	return r.journal.Close()
+}
+
+func isValidUntriggeredChannel(channel string) bool {
+	if len(channel) == 0 || len(channel) > 32 {
+		return false
+	}
+	for i := 0; i < len(channel); i++ {
+		c := channel[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func compactUntriggeredText(text string) (string, bool) {

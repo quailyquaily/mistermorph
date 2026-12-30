@@ -16,7 +16,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
-	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	cronstore "github.com/quailyquaily/mistermorph/internal/cron"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
@@ -87,8 +86,8 @@ func newJobsHarness(t *testing.T, cfg Config) *jobsHarness {
 			telegram: func(ctx context.Context, _ pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
 				return h.fakeBot(ctx, "telegram", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun, Triggers: opts.JobTriggers})
 			},
-			slack: func(ctx context.Context, _ slackruntime.Dependencies, opts slackruntime.RunOptions) error {
-				return h.fakeBot(ctx, "slack", jobHooks{Poke: opts.Server.Poke, CronRun: opts.Server.CronRun, Triggers: opts.JobTriggers})
+			slack: func(ctx context.Context, _ pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
+				return h.fakeBot(ctx, "slack", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun, Triggers: opts.JobTriggers})
 			},
 			mixin: func(ctx context.Context, _ mixinruntime.Dependencies, _ mixinruntime.RunOptions) error {
 				return h.fakeBot(ctx, "mixin", jobHooks{})

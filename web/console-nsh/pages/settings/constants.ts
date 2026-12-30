@@ -128,7 +128,6 @@ export const TOOL_CONSOLE_ITEMS: ReadonlyToolItem[] = [
 ];
 
 export const MANAGED_RUNTIME_ITEMS = [
-  { id: "slack", titleKey: "settings_console_runtime_slack", noteKey: "settings_console_runtime_note_slack" },
   { id: "lark", titleKey: "settings_console_runtime_lark", noteKey: "settings_console_runtime_note_lark" },
   { id: "mixin", titleKey: "settings_console_runtime_mixin", noteKey: "settings_console_runtime_note_mixin" },
   { id: "wecom", titleKey: "settings_wecom_title", noteKey: "settings_wecom_note" },
@@ -138,7 +137,6 @@ export const MANAGED_RUNTIME_ITEMS = [
 // The channels on the Channels page. A channel counts as configured when every credential it needs
 // is set, in config or by an environment variable.
 export const CHANNEL_ITEMS = [
-  { id: "slack", titleKey: "settings_console_slack_title", required: ["bot_token", "app_token"] },
   { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
   { id: "wechat", titleKey: "settings_console_wechat_title", required: ["bot_token"] },
   { id: "lark", titleKey: "settings_console_lark_title", required: ["app_id", "app_secret"] },

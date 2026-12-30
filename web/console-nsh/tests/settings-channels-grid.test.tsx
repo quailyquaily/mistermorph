@@ -15,7 +15,7 @@ type Frame = { x: number; y: number; width: number; height: number };
 /** The gap between tiles (`gap-3`) and the phone page's side padding (`px-3`). */
 const GAP = 12;
 const SIDE = 12;
-const CONFIGURED = ["slack", "lark"];
+const CONFIGURED = ["lark"];
 const UNCONFIGURED = CHANNEL_ITEMS.map((item) => item.id).filter((id) => !CONFIGURED.includes(id));
 const THEME = { light: "aojashin", dark: "bunko" };
 
@@ -31,10 +31,8 @@ function consoleSettings() {
     config_revision: "rev-1",
     managed_runtimes: ["lark"],
     lark: { app_id: "cli_1", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
-    slack: {},
     secret_fields: {
       lark: { app_secret: { configured: true, editable: true } },
-      slack: { bot_token: { configured: true, editable: true }, app_token: { configured: true, editable: true } },
     },
     env_managed: {},
     config_values: {},
