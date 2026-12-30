@@ -153,10 +153,12 @@ func (r *consoleLocalRuntime) createManagedWorktree(ctx context.Context, req dae
 		return daemonruntime.ManagedWorktree{}, daemonruntime.BadRequest(strings.TrimSpace(err.Error()))
 	}
 	created, err := store.CreateWorktree(ctx, workspace.CreateWorktreeOptions{
-		SourceDir:   dir,
-		BaseRef:     req.BaseRef,
-		OriginScope: "runtime:http",
-		Title:       req.Title,
+		SourceDir:       dir,
+		BaseRef:         req.BaseRef,
+		OriginScope:     "runtime:http",
+		Title:           req.Title,
+		Untrusted:       req.Untrusted,
+		UntrustedSource: req.UntrustedSource,
 	})
 	if err != nil {
 		if isClientWorktreeCreateError(err) {
@@ -165,6 +167,25 @@ func (r *consoleLocalRuntime) createManagedWorktree(ctx context.Context, req dae
 		return daemonruntime.ManagedWorktree{}, err
 	}
 	return daemonruntimeManagedWorktree(created), nil
+}
+
+func (r *consoleLocalRuntime) trustManagedWorktree(ctx context.Context, id string) (daemonruntime.ManagedWorktree, error) {
+	store := r.currentWorkspaceStore()
+	if store == nil {
+		return daemonruntime.ManagedWorktree{}, fmt.Errorf("workspace store is not configured")
+	}
+	updated, err := store.TrustWorktree(ctx, id)
+	if err != nil {
+		var blockerErr *workspace.WorktreeBlockerError
+		if errors.As(err, &blockerErr) {
+			if blockerErr.NotFound {
+				return daemonruntime.ManagedWorktree{}, daemonruntime.NotFound(strings.TrimSpace(blockerErr.Error()))
+			}
+			return daemonruntime.ManagedWorktree{}, fmt.Errorf("%w: %s", daemonruntime.ErrWorktreeBlocked, strings.TrimSpace(blockerErr.Error()))
+		}
+		return daemonruntime.ManagedWorktree{}, err
+	}
+	return daemonruntimeManagedWorktree(updated), nil
 }
 
 func (r *consoleLocalRuntime) removeManagedWorktree(ctx context.Context, id string, force bool) error {
@@ -213,18 +234,20 @@ func daemonruntimeManagedWorktree(wt workspace.ManagedWorktree) daemonruntime.Ma
 		warnings = append([]string(nil), wt.Warnings...)
 	}
 	return daemonruntime.ManagedWorktree{
-		ID:           wt.ID,
-		RepoRoot:     wt.RepoRoot,
-		WorktreeDir:  wt.WorktreeDir,
-		WorkspaceDir: wt.WorkspaceDir,
-		RelSubdir:    wt.RelSubdir,
-		Branch:       wt.Branch,
-		BaseRef:      wt.BaseRef,
-		BaseSHA:      wt.BaseSHA,
-		OriginScope:  wt.OriginScope,
-		CreatedAt:    formatTS(wt.CreatedAt),
-		LastUsedAt:   formatTS(wt.LastUsedAt),
-		Warnings:     warnings,
+		ID:              wt.ID,
+		RepoRoot:        wt.RepoRoot,
+		WorktreeDir:     wt.WorktreeDir,
+		WorkspaceDir:    wt.WorkspaceDir,
+		RelSubdir:       wt.RelSubdir,
+		Branch:          wt.Branch,
+		BaseRef:         wt.BaseRef,
+		BaseSHA:         wt.BaseSHA,
+		OriginScope:     wt.OriginScope,
+		Untrusted:       wt.Untrusted,
+		UntrustedSource: wt.UntrustedSource,
+		CreatedAt:       formatTS(wt.CreatedAt),
+		LastUsedAt:      formatTS(wt.LastUsedAt),
+		Warnings:        warnings,
 	}
 }
 
@@ -249,6 +272,8 @@ func daemonruntimeWorktreeInspection(insp workspace.WorktreeInspection) daemonru
 		BaseRef:         insp.BaseRef,
 		BaseSHA:         insp.BaseSHA,
 		OriginScope:     insp.OriginScope,
+		Untrusted:       insp.Untrusted,
+		UntrustedSource: insp.UntrustedSource,
 		DirtyFiles:      nonNil(insp.DirtyFiles),
 		DirtyCount:      insp.DirtyCount,
 		UnpushedCount:   insp.UnpushedCount,

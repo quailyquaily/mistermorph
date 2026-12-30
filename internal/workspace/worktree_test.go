@@ -9,6 +9,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/quailyquaily/mistermorph/internal/agentdb"
+	"github.com/quailyquaily/mistermorph/internal/sqlitedb"
 )
 
 func initTestGitRepo(t *testing.T) string {
@@ -1359,4 +1362,230 @@ func TestWorktreeIncludeDirectorySymlinkContract(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func TestWorktreeLegacyMigrationDefaultsTrusted(t *testing.T) {
+	repo := initTestGitRepo(t)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(stateDir, "agent.db")
+	all := agentdb.Migrations()
+	raw, err := sqlitedb.OpenWithOptions(context.Background(), dbPath, all[:len(all)-1], sqlitedb.Options{Durable: true})
+	if err != nil {
+		t.Fatalf("open legacy schema: %v", err)
+	}
+	wtDir := filepath.Join(stateDir, "worktrees", "repo-legacy99")
+	if _, err := raw.Exec(`INSERT INTO managed_worktrees (
+		id, repo_root, worktree_dir, branch, base_ref, base_sha, origin_scope, rel_subdir, created_at, last_used_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"repo-legacy99", repo, wtDir, "morph/legacy-99", "HEAD", "deadbeef", "console:_solo", "", "2026-12-30T00:00:00Z", "2026-12-30T00:00:00Z",
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewStore(filepath.Join(stateDir, "workspace_attachments.json"))
+	list, err := store.ListWorktrees()
+	if err != nil {
+		t.Fatalf("ListWorktrees after migration: %v", err)
+	}
+	if len(list) != 1 || list[0].Untrusted || list[0].UntrustedSource != "" {
+		t.Fatalf("migrated row = %+v, want Untrusted=false UntrustedSource=\"\"", list)
+	}
+}
+
+func TestUntrustedWorktreeGateInheritanceAndTrust(t *testing.T) {
+	repo := initTestGitRepo(t)
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), ".env\n.env.extra\ncache/\n", 0o644)
+	mustWriteFile(t, filepath.Join(repo, ".worktreeinclude"), ".env\n.env.extra\ncache/\n", 0o644)
+	mustWriteFile(t, filepath.Join(repo, "sub", "app.go"), "package sub\n", 0o644)
+	mustGit(t, repo, "add", ".gitignore", ".worktreeinclude", "sub/app.go")
+	mustGit(t, repo, "commit", "-qm", "add worktreeinclude and sub")
+
+	mustWriteFile(t, filepath.Join(repo, ".env"), "SECRET=from-repo\n", 0o600)
+	mustWriteFile(t, filepath.Join(repo, ".env.extra"), "EXTRA=from-repo\n", 0o600)
+	mustWriteFile(t, filepath.Join(repo, "cache", "existing.txt"), "repo-existing\n", 0o644)
+	mustWriteFile(t, filepath.Join(repo, "cache", "missing.txt"), "repo-missing\n", 0o644)
+
+	store, stateDir := newTestWorkspaceStore(t)
+	ctx := context.Background()
+
+	// 1. Create untrusted worktree: skips .worktreeinclude, persists, emits warning on create & inspect.
+	wt, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir:       repo,
+		Title:           "Untrusted PR",
+		Untrusted:       true,
+		UntrustedSource: "github:pr/42",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree untrusted: %v", err)
+	}
+	if !wt.Untrusted || wt.UntrustedSource != "github:pr/42" {
+		t.Fatalf("created wt = %+v, want Untrusted=true UntrustedSource=github:pr/42", wt)
+	}
+	if !strings.Contains(strings.Join(wt.Warnings, "\n"), "untrusted") {
+		t.Fatalf("expected untrusted skip warning on create, got %v", wt.Warnings)
+	}
+	for _, rel := range []string{".env", ".env.extra", "cache"} {
+		if _, lerr := os.Lstat(filepath.Join(wt.WorktreeDir, rel)); !os.IsNotExist(lerr) {
+			t.Fatalf("expected %s not materialized while untrusted, got err=%v", rel, lerr)
+		}
+	}
+
+	// Verify persistence across a fresh Store instance.
+	reloaded := NewStore(filepath.Join(stateDir, "workspace_attachments.json"))
+	persisted, found, err := reloaded.GetWorktree(wt.ID)
+	if err != nil || !found || !persisted.Untrusted || persisted.UntrustedSource != "github:pr/42" {
+		t.Fatalf("reloaded GetWorktree = %+v, found=%v, err=%v", persisted, found, err)
+	}
+	insp, err := reloaded.InspectWorktree(ctx, wt.ID)
+	if err != nil {
+		t.Fatalf("InspectWorktree untrusted: %v", err)
+	}
+	if !insp.Untrusted || insp.UntrustedSource != "github:pr/42" {
+		t.Fatalf("InspectWorktree = %+v, want Untrusted=true UntrustedSource=github:pr/42", insp)
+	}
+	if !strings.Contains(strings.Join(insp.Warnings, "\n"), "untrusted") {
+		t.Fatalf("expected untrusted warning on InspectWorktree, got %v", insp.Warnings)
+	}
+
+	// 2. Sibling created from trusted main checkout (even at same commit SHA) stays trusted.
+	trustedSibling, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: repo,
+		Title:     "Trusted Sibling",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree trusted sibling: %v", err)
+	}
+	if trustedSibling.Untrusted || trustedSibling.UntrustedSource != "" {
+		t.Fatalf("trustedSibling unexpectedly inherited untrusted: %+v", trustedSibling)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(trustedSibling.WorktreeDir, ".env")); rerr != nil || string(data) != "SECRET=from-repo\n" {
+		t.Fatalf("trustedSibling .env = %q, %v", string(data), rerr)
+	}
+
+	// 3. Child created with SourceDir inside untrusted worktree inherits Untrusted and source.
+	mustWriteFile(t, filepath.Join(wt.WorktreeDir, ".env"), "LOCAL_UNTRUSTED=keep\n", 0o600)
+	childByDir, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: filepath.Join(wt.WorktreeDir, "sub"),
+		Title:     "Child By Dir",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree childByDir: %v", err)
+	}
+	if !childByDir.Untrusted || childByDir.UntrustedSource != "github:pr/42" {
+		t.Fatalf("childByDir = %+v, want inherited Untrusted=true UntrustedSource=github:pr/42", childByDir)
+	}
+	if _, lerr := os.Lstat(filepath.Join(childByDir.WorktreeDir, ".env")); !os.IsNotExist(lerr) {
+		t.Fatalf("childByDir materialized .env while untrusted: %v", lerr)
+	}
+
+	// 4. Child created from trusted SourceDir but BaseRef resolving to untrusted worktree branch inherits Untrusted.
+	childByBranch, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: repo,
+		BaseRef:   wt.Branch,
+		Title:     "Child By Branch",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree childByBranch: %v", err)
+	}
+	if !childByBranch.Untrusted || childByBranch.UntrustedSource != "github:pr/42" {
+		t.Fatalf("childByBranch = %+v, want inherited Untrusted=true UntrustedSource=github:pr/42", childByBranch)
+	}
+	if _, lerr := os.Lstat(filepath.Join(childByBranch.WorktreeDir, ".env")); !os.IsNotExist(lerr) {
+		t.Fatalf("childByBranch materialized .env while untrusted: %v", lerr)
+	}
+
+	// Also verify fallback source format when parent has empty UntrustedSource.
+	sourcelessParent, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: repo,
+		Untrusted: true,
+		Title:     "Sourceless Parent",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree sourcelessParent: %v", err)
+	}
+	childFromSourceless, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: repo,
+		BaseRef:   "refs/heads/" + sourcelessParent.Branch,
+		Title:     "Child From Sourceless",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree childFromSourceless: %v", err)
+	}
+	if !childFromSourceless.Untrusted || childFromSourceless.UntrustedSource != "worktree:"+sourcelessParent.ID {
+		t.Fatalf("childFromSourceless = %+v, want Untrusted=true UntrustedSource=worktree:%s", childFromSourceless, sourcelessParent.ID)
+	}
+
+	// 5. TrustWorktree unknown ID returns *WorktreeBlockerError with BlockerNotManaged & NotFound.
+	if _, err := store.TrustWorktree(ctx, "nonexistent-wt"); err == nil {
+		t.Fatal("expected error trusting nonexistent worktree")
+	} else {
+		var blocker *WorktreeBlockerError
+		if !errors.As(err, &blocker) || blocker.Code != BlockerNotManaged || !blocker.NotFound {
+			t.Fatalf("TrustWorktree nonexistent err = %#v, want BlockerNotManaged NotFound=true", err)
+		}
+	}
+
+	// 6. TrustWorktree clears untrusted state, materializes missing .worktreeinclude entries without
+	// overwriting existing files or directories, and is idempotent.
+	mustWriteFile(t, filepath.Join(wt.WorktreeDir, "cache", "existing.txt"), "wt-existing-keep\n", 0o644)
+	trusted, err := store.TrustWorktree(ctx, wt.ID)
+	if err != nil {
+		t.Fatalf("TrustWorktree: %v", err)
+	}
+	if trusted.Untrusted || trusted.UntrustedSource != "" {
+		t.Fatalf("TrustWorktree returned %+v, want Untrusted=false UntrustedSource=\"\"", trusted)
+	}
+	if strings.Contains(strings.Join(trusted.Warnings, "\n"), "while worktree is untrusted") {
+		t.Fatalf("unexpected untrusted warning after trust: %v", trusted.Warnings)
+	}
+
+	// Existing files were NOT overwritten; missing files WERE materialized.
+	if data, rerr := os.ReadFile(filepath.Join(wt.WorktreeDir, ".env")); rerr != nil || string(data) != "LOCAL_UNTRUSTED=keep\n" {
+		t.Fatalf(".env after trust = %q, %v; want preserved existing file", string(data), rerr)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(wt.WorktreeDir, ".env.extra")); rerr != nil || string(data) != "EXTRA=from-repo\n" {
+		t.Fatalf(".env.extra after trust = %q, %v; want materialized missing file", string(data), rerr)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(wt.WorktreeDir, "cache", "existing.txt")); rerr != nil || string(data) != "wt-existing-keep\n" {
+		t.Fatalf("cache/existing.txt after trust = %q, %v; want preserved existing file in dir", string(data), rerr)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(wt.WorktreeDir, "cache", "missing.txt")); rerr != nil || string(data) != "repo-missing\n" {
+		t.Fatalf("cache/missing.txt after trust = %q, %v; want materialized missing file in dir", string(data), rerr)
+	}
+
+	// DB state and InspectWorktree reflect trusted status.
+	afterGet, found, err := reloaded.GetWorktree(wt.ID)
+	if err != nil || !found || afterGet.Untrusted || afterGet.UntrustedSource != "" {
+		t.Fatalf("GetWorktree after trust = %+v, found=%v, err=%v", afterGet, found, err)
+	}
+	afterInsp, err := reloaded.InspectWorktree(ctx, wt.ID)
+	if err != nil || afterInsp.Untrusted || afterInsp.UntrustedSource != "" {
+		t.Fatalf("InspectWorktree after trust = %+v, %v", afterInsp, err)
+	}
+	if strings.Contains(strings.Join(afterInsp.Warnings, "\n"), "while worktree is untrusted") {
+		t.Fatalf("unexpected untrusted warning on InspectWorktree after trust: %v", afterInsp.Warnings)
+	}
+
+	// Second TrustWorktree call is idempotent and does not re-materialize updated repo files.
+	mustWriteFile(t, filepath.Join(repo, ".env.extra"), "EXTRA=changed-later\n", 0o600)
+	if err := os.Remove(filepath.Join(wt.WorktreeDir, ".env.extra")); err != nil {
+		t.Fatal(err)
+	}
+	trustedAgain, err := store.TrustWorktree(ctx, wt.WorktreeDir)
+	if err != nil {
+		t.Fatalf("idempotent TrustWorktree: %v", err)
+	}
+	if trustedAgain.Untrusted || trustedAgain.UntrustedSource != "" {
+		t.Fatalf("idempotent TrustWorktree = %+v", trustedAgain)
+	}
+	if _, lerr := os.Lstat(filepath.Join(wt.WorktreeDir, ".env.extra")); !os.IsNotExist(lerr) {
+		t.Fatalf("idempotent TrustWorktree re-materialized .env.extra on already-trusted worktree")
+	}
 }

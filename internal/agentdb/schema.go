@@ -35,6 +35,7 @@ func migrations() []sqlitedb.Migration {
 		{Name: "create topic recaps", SQL: topicRecapsSQL},
 		{Name: "create skill suggestions and extraction state", SQL: skillSuggestionsSQL},
 		{Name: "create managed worktrees", SQL: managedWorktreesSQL},
+		{Name: "gate untrusted managed worktrees", SQL: managedWorktreeTrustSQL},
 	}
 }
 
@@ -615,4 +616,11 @@ CREATE TABLE managed_worktrees (
 );
 CREATE INDEX managed_worktrees_by_created ON managed_worktrees (created_at, id);
 CREATE INDEX managed_worktrees_by_dir ON managed_worktrees (worktree_dir);
+`
+
+// managedWorktreeTrustSQL: untrusted gate metadata on managed_worktrees so checkouts from untrusted
+// refs or parent worktrees skip .worktreeinclude until explicitly trusted.
+const managedWorktreeTrustSQL = `
+ALTER TABLE managed_worktrees ADD COLUMN untrusted INTEGER NOT NULL DEFAULT 0 CHECK (untrusted IN (0, 1));
+ALTER TABLE managed_worktrees ADD COLUMN untrusted_source TEXT NOT NULL DEFAULT '';
 `

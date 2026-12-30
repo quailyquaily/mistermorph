@@ -31,6 +31,8 @@ const (
 	BlockerDirty           = "dirty"
 	BlockerUnpushedCommits = "unpushed_commits"
 	BlockerGitUnknown      = "git_unknown"
+
+	untrustedWorktreeIncludeWarning = ".worktreeinclude: skipped materializing include files while worktree is untrusted"
 )
 
 var branchSuffixRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,60}$`)
@@ -41,17 +43,19 @@ type ManagedWorktree struct {
 	// RepoRoot is the repository's main working tree (or the bare repository), where git runs for
 	// inspection and cleanup. When the worktree was made from another linked worktree, it is that
 	// worktree's repository, not the worktree, so it stays valid after the source is removed.
-	RepoRoot     string    `json:"repo_root"`
-	WorktreeDir  string    `json:"worktree_dir"`
-	WorkspaceDir string    `json:"workspace_dir"`
-	RelSubdir    string    `json:"rel_subdir,omitempty"`
-	Branch       string    `json:"branch"`
-	BaseRef      string    `json:"base_ref"`
-	BaseSHA      string    `json:"base_sha"`
-	OriginScope  string    `json:"origin_scope,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	LastUsedAt   time.Time `json:"last_used_at"`
-	Warnings     []string  `json:"warnings,omitempty"`
+	RepoRoot        string    `json:"repo_root"`
+	WorktreeDir     string    `json:"worktree_dir"`
+	WorkspaceDir    string    `json:"workspace_dir"`
+	RelSubdir       string    `json:"rel_subdir,omitempty"`
+	Branch          string    `json:"branch"`
+	BaseRef         string    `json:"base_ref"`
+	BaseSHA         string    `json:"base_sha"`
+	OriginScope     string    `json:"origin_scope,omitempty"`
+	Untrusted       bool      `json:"untrusted,omitempty"`
+	UntrustedSource string    `json:"untrusted_source,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	LastUsedAt      time.Time `json:"last_used_at"`
+	Warnings        []string  `json:"warnings,omitempty"`
 }
 
 // CreateWorktreeOptions configures Store.CreateWorktree.
@@ -61,6 +65,8 @@ type CreateWorktreeOptions struct {
 	BranchSuffix    string
 	OriginScope     string
 	Title           string
+	Untrusted       bool   `json:"untrusted,omitempty"`
+	UntrustedSource string `json:"untrusted_source,omitempty"`
 	CopyBudgetBytes int64
 	CopyMaxEntries  int
 
@@ -83,6 +89,8 @@ type WorktreeInspection struct {
 	BaseRef         string   `json:"base_ref"`
 	BaseSHA         string   `json:"base_sha"`
 	OriginScope     string   `json:"origin_scope,omitempty"`
+	Untrusted       bool     `json:"untrusted,omitempty"`
+	UntrustedSource string   `json:"untrusted_source,omitempty"`
 	DirtyFiles      []string `json:"dirty_files"`
 	DirtyCount      int      `json:"dirty_count"`
 	UnpushedCount   int      `json:"unpushed_count"`
@@ -199,10 +207,16 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 	}
 	baseSHA := strings.TrimSpace(baseSHARaw)
 
+	rawBaseRef := baseRef
+
 	// repoRoot is the path recorded for later inspection and cleanup, where git runs once the
 	// source may be gone: the repository's main working tree (or the bare repository). It equals
 	// sourceRoot unless the source is a linked worktree.
 	repoRoot := resolvePersistentRepoRoot(ctx, sourceRoot, gitCommonDir)
+	untrusted, untrustedSource, err := s.resolveUntrustedWorktreeState(ctx, opts, sourceDir, sourceReal, sourceRoot, repoRoot, rawBaseRef)
+	if err != nil {
+		return ManagedWorktree{}, err
+	}
 	if repoRoot != sourceRoot {
 		// git runs in repoRoot from here on, where per-checkout names such as "HEAD" mean another
 		// checkout. Record what the source's HEAD stands for (its branch), and fall back to the
@@ -272,9 +286,14 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 		return ManagedWorktree{}, fmt.Errorf("git worktree add: %w", err)
 	}
 
-	warnings, err := materializeWorktreeInclude(ctx, sourceRoot, worktreeDir, worktreesRoot, opts)
-	if err != nil {
-		return ManagedWorktree{}, err
+	var warnings []string
+	if untrusted {
+		warnings = []string{untrustedWorktreeIncludeWarning}
+	} else {
+		warnings, err = materializeWorktreeInclude(ctx, sourceRoot, worktreeDir, worktreesRoot, opts)
+		if err != nil {
+			return ManagedWorktree{}, err
+		}
 	}
 
 	workspaceDir := worktreeDir
@@ -290,9 +309,9 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 	originScope := strings.TrimSpace(opts.OriginScope)
 
 	if _, err := db.ExecContext(ctx, `INSERT INTO managed_worktrees (
-		id, repo_root, worktree_dir, branch, base_ref, base_sha, origin_scope, rel_subdir, created_at, last_used_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, repoRoot, worktreeDir, branch, baseRef, baseSHA, originScope, relSubdir, nowStr, nowStr,
+		id, repo_root, worktree_dir, branch, base_ref, base_sha, origin_scope, rel_subdir, untrusted, untrusted_source, created_at, last_used_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, repoRoot, worktreeDir, branch, baseRef, baseSHA, originScope, relSubdir, agentdb.Bool(untrusted), untrustedSource, nowStr, nowStr,
 	); err != nil {
 		return ManagedWorktree{}, fmt.Errorf("persist managed worktree: %w", err)
 	}
@@ -304,19 +323,198 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 
 	committed = true
 	return ManagedWorktree{
-		ID:           id,
-		RepoRoot:     repoRoot,
-		WorktreeDir:  worktreeDir,
-		WorkspaceDir: workspaceDir,
-		RelSubdir:    relSubdir,
-		Branch:       branch,
-		BaseRef:      baseRef,
-		BaseSHA:      baseSHA,
-		OriginScope:  originScope,
-		CreatedAt:    now,
-		LastUsedAt:   now,
-		Warnings:     warnings,
+		ID:              id,
+		RepoRoot:        repoRoot,
+		WorktreeDir:     worktreeDir,
+		WorkspaceDir:    workspaceDir,
+		RelSubdir:       relSubdir,
+		Branch:          branch,
+		BaseRef:         baseRef,
+		BaseSHA:         baseSHA,
+		OriginScope:     originScope,
+		Untrusted:       untrusted,
+		UntrustedSource: untrustedSource,
+		CreatedAt:       now,
+		LastUsedAt:      now,
+		Warnings:        warnings,
 	}, nil
+}
+
+// TrustWorktree promotes an untrusted managed worktree to trusted, materializing missing
+// .worktreeinclude entries from RepoRoot into WorktreeDir without overwriting existing files or
+// directories, and clearing the untrusted flags in agent.db. Already-trusted worktrees return
+// idempotently.
+func (s *Store) TrustWorktree(ctx context.Context, idOrDir string) (ManagedWorktree, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx = gitexec.WithPriority(ctx, gitexec.PriorityHigh)
+	if s == nil || strings.TrimSpace(s.stateDir) == "" || s.db == nil {
+		return ManagedWorktree{}, fmt.Errorf("workspace store is not configured")
+	}
+	db, err := s.db.Get(ctx)
+	if err != nil {
+		return ManagedWorktree{}, err
+	}
+
+	wt, found, err := s.GetWorktree(idOrDir)
+	if err != nil {
+		return ManagedWorktree{}, err
+	}
+	if !found {
+		return ManagedWorktree{}, &WorktreeBlockerError{
+			Code:     BlockerNotManaged,
+			Message:  fmt.Sprintf("worktree %q is not a managed worktree", strings.TrimSpace(idOrDir)),
+			Blockers: []string{BlockerNotManaged},
+			NotFound: true,
+		}
+	}
+	if safetyErr := s.verifyManagedSafety(wt); safetyErr != nil {
+		return ManagedWorktree{}, &WorktreeBlockerError{
+			Code:     BlockerNotManaged,
+			Message:  safetyErr.Error(),
+			Blockers: []string{BlockerNotManaged},
+		}
+	}
+	if !wt.Untrusted {
+		return wt, nil
+	}
+
+	if info, lerr := os.Lstat(wt.WorktreeDir); lerr != nil {
+		return ManagedWorktree{}, fmt.Errorf("stat worktree dir %s: %w", wt.WorktreeDir, lerr)
+	} else if !info.IsDir() {
+		return ManagedWorktree{}, fmt.Errorf("worktree dir %s is not a directory", wt.WorktreeDir)
+	}
+
+	warnings, err := materializeWorktreeInclude(ctx, wt.RepoRoot, wt.WorktreeDir, s.worktreesRoot(), CreateWorktreeOptions{})
+	if err != nil {
+		return ManagedWorktree{}, err
+	}
+
+	now := time.Now().UTC()
+	nowStr := agentdb.FormatTime(now)
+	res, err := db.ExecContext(ctx,
+		`UPDATE managed_worktrees SET untrusted = 0, untrusted_source = '', last_used_at = ? WHERE id = ?`,
+		nowStr, wt.ID,
+	)
+	if err != nil {
+		return ManagedWorktree{}, fmt.Errorf("trust managed worktree %s: %w", wt.ID, err)
+	}
+	if n, nErr := res.RowsAffected(); nErr == nil && n == 0 {
+		return ManagedWorktree{}, &WorktreeBlockerError{
+			Code:     BlockerNotManaged,
+			Message:  fmt.Sprintf("worktree %q is not a managed worktree", wt.ID),
+			Blockers: []string{BlockerNotManaged},
+			NotFound: true,
+		}
+	}
+
+	wt.Untrusted = false
+	wt.UntrustedSource = ""
+	wt.LastUsedAt = now
+	wt.Warnings = warnings
+	return wt, nil
+}
+
+func (s *Store) resolveUntrustedWorktreeState(
+	ctx context.Context,
+	opts CreateWorktreeOptions,
+	sourceDir, sourceReal, sourceRoot, repoRoot, rawBaseRef string,
+) (bool, string, error) {
+	untrusted := opts.Untrusted
+	untrustedSource := strings.TrimSpace(opts.UntrustedSource)
+
+	existing, err := s.ListWorktrees()
+	if err != nil {
+		return false, "", err
+	}
+
+	var inheritedFrom *ManagedWorktree
+	sourceClean := filepath.Clean(sourceDir)
+	for i := range existing {
+		wt := &existing[i]
+		if !wt.Untrusted {
+			continue
+		}
+		if isDirInsideManagedWorktree(sourceClean, sourceReal, wt.WorktreeDir) {
+			inheritedFrom = wt
+			break
+		}
+	}
+	if inheritedFrom == nil {
+		resolvedBranch := resolveLocalBranchName(ctx, sourceRoot, repoRoot, rawBaseRef)
+		for i := range existing {
+			wt := &existing[i]
+			if !wt.Untrusted || strings.TrimSpace(wt.Branch) == "" {
+				continue
+			}
+			if !sameRealPath(wt.RepoRoot, repoRoot) {
+				continue
+			}
+			if rawBaseRef == wt.Branch || rawBaseRef == "refs/heads/"+wt.Branch ||
+				(resolvedBranch != "" && resolvedBranch == wt.Branch) {
+				inheritedFrom = wt
+				break
+			}
+		}
+	}
+
+	if inheritedFrom != nil {
+		untrusted = true
+		if untrustedSource == "" {
+			if inheritedSrc := strings.TrimSpace(inheritedFrom.UntrustedSource); inheritedSrc != "" {
+				untrustedSource = inheritedSrc
+			} else {
+				untrustedSource = "worktree:" + inheritedFrom.ID
+			}
+		}
+	}
+	if !untrusted {
+		untrustedSource = ""
+	}
+	return untrusted, untrustedSource, nil
+}
+
+func isDirInsideManagedWorktree(sourceClean, sourceReal, worktreeDir string) bool {
+	wtClean := filepath.Clean(strings.TrimSpace(worktreeDir))
+	if wtClean == "" || wtClean == "." {
+		return false
+	}
+	wtReal := wtClean
+	if resolved, err := filepath.EvalSymlinks(wtClean); err == nil {
+		wtReal = filepath.Clean(resolved)
+	}
+	if sourceReal != "" {
+		return sourceReal == wtReal || pathutil.IsWithinDir(wtReal, sourceReal)
+	}
+	return sourceClean == wtClean || pathutil.IsWithinDir(wtClean, sourceClean)
+}
+
+func resolveLocalBranchName(ctx context.Context, sourceRoot, repoRoot, ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "-") {
+		return ""
+	}
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && branch != "" {
+		return branch
+	}
+	dirs := []string{sourceRoot}
+	if repoRoot != "" && repoRoot != sourceRoot {
+		dirs = append(dirs, repoRoot)
+	}
+	for _, dir := range dirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		out, err := runGit(ctx, dir, defaultGitTimeout, "rev-parse", "--symbolic-full-name", ref)
+		if err != nil {
+			continue
+		}
+		if branch, ok := strings.CutPrefix(strings.TrimSpace(out), "refs/heads/"); ok && branch != "" {
+			return branch
+		}
+	}
+	return ""
 }
 
 // ListWorktrees lists all recorded managed worktrees ordered by created_at, id.
@@ -330,7 +528,7 @@ func (s *Store) ListWorktrees() ([]ManagedWorktree, error) {
 		return nil, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT
-		id, repo_root, worktree_dir, branch, base_ref, base_sha, origin_scope, rel_subdir, created_at, last_used_at
+		id, repo_root, worktree_dir, branch, base_ref, base_sha, origin_scope, rel_subdir, untrusted, untrusted_source, created_at, last_used_at
 		FROM managed_worktrees ORDER BY created_at ASC, id ASC`)
 	if err != nil {
 		return nil, err
@@ -531,10 +729,15 @@ func (s *Store) inspectWorktreeWithCheck(ctx context.Context, idOrDir string, ac
 		BaseRef:         wt.BaseRef,
 		BaseSHA:         wt.BaseSHA,
 		OriginScope:     wt.OriginScope,
+		Untrusted:       wt.Untrusted,
+		UntrustedSource: wt.UntrustedSource,
 		DirtyFiles:      []string{},
 		UnpushedCommits: []string{},
 		BaseSubjects:    []string{},
 		Blockers:        []string{},
+	}
+	if wt.Untrusted {
+		insp.Warnings = append(insp.Warnings, untrustedWorktreeIncludeWarning)
 	}
 
 	if err := s.verifyManagedSafety(wt); err != nil {
@@ -1213,6 +1416,7 @@ type rowScanner interface {
 func scanManagedWorktree(scanner rowScanner) (ManagedWorktree, error) {
 	var (
 		wt                  ManagedWorktree
+		untrustedInt        int
 		createdAt, lastUsed string
 	)
 	if err := scanner.Scan(
@@ -1224,10 +1428,17 @@ func scanManagedWorktree(scanner rowScanner) (ManagedWorktree, error) {
 		&wt.BaseSHA,
 		&wt.OriginScope,
 		&wt.RelSubdir,
+		&untrustedInt,
+		&wt.UntrustedSource,
 		&createdAt,
 		&lastUsed,
 	); err != nil {
 		return ManagedWorktree{}, err
+	}
+	wt.Untrusted = untrustedInt != 0
+	wt.UntrustedSource = strings.TrimSpace(wt.UntrustedSource)
+	if !wt.Untrusted {
+		wt.UntrustedSource = ""
 	}
 	wt.RepoRoot = filepath.Clean(strings.TrimSpace(wt.RepoRoot))
 	wt.WorktreeDir = filepath.Clean(strings.TrimSpace(wt.WorktreeDir))
