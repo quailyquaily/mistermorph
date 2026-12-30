@@ -1,53 +1,55 @@
 mistermorph - factory board
 ===========================
-4 at your gates | 0 with the agent | 377 done | 111 sent back
-Drawn Dec 30, 18:34 | https://github.com/quailyquaily/mistermorph
+2 at your gates | 1 with the agent | 381 done | 112 sent back
+Drawn Dec 30, 22:01 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (7)                                 never built
+BACKLOG (10)                                never built
     FT351    4d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
     FT352    4d  iOS share extension: receive URLs and text into a new topic or
                  Solo
-    FT359    3d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
+    FT359    4d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
-    FT400    8h  Replace native Go Lark/Feishu runtime with built-in
+    FT400   12h  Replace native Go Lark/Feishu runtime with built-in
                  channel-lark JS plugin and drop oapi-sdk-go
-    FT401    8h  Replace native Go LINE runtime with built-in channel-line JS
+    FT401   12h  Replace native Go LINE runtime with built-in channel-line JS
                  webhook plugin
-    FT402    8h  Replace native Go WeChat runtime and login endpoints with
+    FT402   12h  Replace native Go WeChat runtime and login endpoints with
                  built-in channel-wechat JS plugin
-    FT403    8h  Replace native Go Mixin runtime with built-in channel-mixin JS
+    FT403   12h  Replace native Go Mixin runtime with built-in channel-mixin JS
                  plugin
+    FT405    1h  Remove stale WebP wrapper dependencies from Go demos after
+                 FT391
+    FT406    1h  Recheck YAML and WebSocket dependencies after upstream uniai
+                 changes
+    FT407    1h  Evaluate optional terminal syntax highlighting for headless
+                 builds
 
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (1) [!]                              avg stay 31m
-  * FT399    1m  Replace native Go Slack runtime with built-in channel-slack JS
-                 plugin (round 3)
-                 > Decide: fix or take it
+REVIEW (1)                                  avg stay 31m
+    FT409    1m  Harden server-side Git execution and gate untrusted managed
+                 worktrees
 
-READY (3) [!]                               avg stay 5h
-  * FT398    3h  Replace native Go WhatsApp runtime with built-in
-                 channel-whatsapp JS plugin (round 2)
+READY (2) [!]                               avg stay 5h
+  * FT404    1h  Remove goutils from provider options while preserving caller
+                 data
                  > Check, then ship
-  * FT391    2h  Replace native Go Telegram runtime with built-in
+  * FT408   30m  Passive Claude quota stream refresh and non-destructive window
+                 merging
+                 > Check, then ship
+
+DONE (381)
+    FT391   50m  Replace native Go Telegram runtime with built-in
                  channel-telegram JS plugin (round 3)
-                 > Check, then ship
-  * FT397    2h  Replace native Go Bluesky runtime with built-in channel-bluesky
+    FT397   50m  Replace native Go Bluesky runtime with built-in channel-bluesky
                  JS plugin (round 3)
-                 > Check, then ship
-
-DONE (377)
-    FT388    9h  Console Canvas tabs: remove the selected blue ring and render
-                 unselected plugin logos in grayscale
-    FT389    9h  Console desktop sidebar: render plugin nav items flat without a
-                 Plugins header or collapse
-    FT390    9h  Upgrade pluginchannel with voice transcription, photo/voice
-                 media tools, interactive questions, and sender usernames
-    FT392    9h  Remove legacy /pair command, admins pairing config, and
-                 internal/agentpair
-    ... 373 more in .factory/done/
+    FT398   50m  Replace native Go WhatsApp runtime with built-in
+                 channel-whatsapp JS plugin (round 2)
+    FT399   50m  Replace native Go Slack runtime with built-in channel-slack JS
+                 plugin (round 4)
+    ... 377 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
