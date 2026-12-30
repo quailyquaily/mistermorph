@@ -109,7 +109,7 @@ func TestConsoleSettingsKeepWeChatAndLegacyWhatsAppKey(t *testing.T) {
 	configPath := useConsoleTestConfig(t, "wechat:\n  bot_token: "+secref.OSSecretRef(tokenID)+"\n  bot_id: bot@im.bot\nwhatsapp:\n  api_token: legacy-token\n")
 	store := &consoleSettingsTestOSStore{values: map[string]string{tokenID: "wechat-token"}}
 	srv := &server{secretStore: store}
-	body := `{"lark":{"app_id":"cli_app","app_secret":"lark-secret"},"whatsapp":{"api_token":"ignored-token"}}`
+	body := `{"line":{"channel_secret":"line-secret"},"whatsapp":{"api_token":"ignored-token"}}`
 	rec := httptest.NewRecorder()
 	srv.handleConsoleSettings(rec, httptest.NewRequest(http.MethodPut, "/api/settings/console", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -123,8 +123,8 @@ func TestConsoleSettingsKeepWeChatAndLegacyWhatsAppKey(t *testing.T) {
 	if !strings.Contains(text, "api_token: legacy-token") || strings.Contains(text, "ignored-token") {
 		t.Fatalf("the older whatsapp.api_token was not left as it was:\n%s", text)
 	}
-	if strings.Contains(text, "lark-secret") || len(store.puts) != 1 || store.labels[store.puts[0]] != "lark.app_secret" {
-		t.Fatalf("lark secret not stored as the one OS secret (labels %v):\n%s", store.labels, text)
+	if strings.Contains(text, "line-secret") || len(store.puts) != 1 || store.labels[store.puts[0]] != "line.channel_secret" {
+		t.Fatalf("line secret not stored as the one OS secret (labels %v):\n%s", store.labels, text)
 	}
 	var payload struct {
 		WeChat       consoleWeChatSettingsPayload       `json:"wechat"`

@@ -96,7 +96,7 @@ export const TOOL_CHANNELS: ToolChannel[] = [
   },
   { id: "telegram", title: "Telegram", logo: telegramLogo, tools: ["send_file", "send_photo", "send_voice", "message_react", "ask_user"] },
   { id: "slack", title: "Slack", logo: slackLogo, tools: ["send_file", "message_react", "ask_user"] },
-  { id: "lark", title: "Lark", logo: larkLogo, tools: ["send_file", "send_photo", "send_voice", "message_react"] },
+  { id: "lark", title: "Lark", logo: larkLogo, tools: ["send_file", "send_photo", "send_voice", "message_react", "ask_user"] },
   { id: "mixin", title: "Mixin", logo: mixinLogo, tools: ["send_file", "send_photo", "send_voice"] },
   { id: "discord", title: "Discord", logo: discordLogo, tools: ["send_file", "message_react"] },
   { id: "wechat", title: "WeChat", logo: wechatLogo, tools: ["send_file"] },
@@ -128,7 +128,6 @@ export const TOOL_CONSOLE_ITEMS: ReadonlyToolItem[] = [
 ];
 
 export const MANAGED_RUNTIME_ITEMS = [
-  { id: "lark", titleKey: "settings_console_runtime_lark", noteKey: "settings_console_runtime_note_lark" },
   { id: "mixin", titleKey: "settings_console_runtime_mixin", noteKey: "settings_console_runtime_note_mixin" },
   { id: "wecom", titleKey: "settings_wecom_title", noteKey: "settings_wecom_note" },
   { id: "wechat", titleKey: "settings_console_runtime_wechat", noteKey: "settings_console_runtime_note_wechat" },
@@ -139,7 +138,6 @@ export const MANAGED_RUNTIME_ITEMS = [
 export const CHANNEL_ITEMS = [
   { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
   { id: "wechat", titleKey: "settings_console_wechat_title", required: ["bot_token"] },
-  { id: "lark", titleKey: "settings_console_lark_title", required: ["app_id", "app_secret"] },
   { id: "line", titleKey: "settings_console_line_title", required: ["channel_access_token", "channel_secret"] },
   { id: "mixin", titleKey: "settings_console_mixin_title", required: ["keystore_file"] },
 ];

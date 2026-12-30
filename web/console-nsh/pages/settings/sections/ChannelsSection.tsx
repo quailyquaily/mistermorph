@@ -54,15 +54,6 @@ const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
       { kind: "trigger" },
     ],
   },
-  lark: {
-    metaKey: "settings_console_lark_token_note",
-    fields: [
-      { kind: "envText", field: "app_id", key: "settings_console_lark_app_id" },
-      { kind: "secret", field: "app_secret", key: "settings_console_lark_app_secret" },
-      { kind: "list", field: "allowed_chat_ids_text", key: "settings_console_lark_allowed_chat_ids", rows: 4 },
-      { kind: "trigger" },
-    ],
-  },
   mixin: {
     metaKey: "settings_console_mixin_note",
     fields: [

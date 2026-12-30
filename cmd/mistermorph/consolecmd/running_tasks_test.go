@@ -61,9 +61,9 @@ func TestConsoleOverviewRunningTasks(t *testing.T) {
 	rt.SetManagedRuntimeTasks("telegram", newChannelTaskStore(t, "telegram", 2))
 	rt.SetManagedRuntimeRunning("telegram", true)
 	rt.SetManagedRuntimeRunning("plugin:slack", true)
-	rt.SetManagedRuntimeTasks("lark", newChannelTaskStore(t, "lark", 1))
-	rt.SetManagedRuntimeRunning("lark", true)
-	rt.SetManagedRuntimeRunning("lark", false)
+	rt.SetManagedRuntimeTasks("plugin:lark", newChannelTaskStore(t, "lark", 1))
+	rt.SetManagedRuntimeRunning("plugin:lark", true)
+	rt.SetManagedRuntimeRunning("plugin:lark", false)
 	rt.SetManagedRuntimeTasks("plugin:discord", newChannelTaskStore(t, "discord", 0))
 	rt.SetManagedRuntimeRunning("plugin:discord", true)
 

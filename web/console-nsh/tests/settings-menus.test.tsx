@@ -114,8 +114,8 @@ test("Channels: a channel pane's top-right menu opens its advanced settings", as
     location: "/e/default/settings/channels",
     api: { "GET /settings/console": { body: consoleSettings() } },
   });
-  await app.waitFor("id:settings-channel-lark");
-  await app.press("id:settings-channel-lark");
+  await app.waitFor("id:settings-channel-mixin");
+  await app.press("id:settings-channel-mixin");
   await app.waitFor("id:settings-channel-pane");
   await app.press("id:settings-channel-menu");
   await app.waitFor("role:menuitem[Advanced settings]");

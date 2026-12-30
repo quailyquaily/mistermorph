@@ -91,7 +91,6 @@ func TestConfigReadersKeepServeListenAsExplicitOverride(t *testing.T) {
 		read func(ConfigReader) string
 	}{
 		{name: "line", read: func(r ConfigReader) string { return LineConfigFromReader(r).ServerListen }},
-		{name: "lark", read: func(r ConfigReader) string { return LarkConfigFromReader(r).ServerListen }},
 		{name: "mixin", read: func(r ConfigReader) string { return MixinConfigFromReader(r).ServerListen }},
 	}
 	for _, tt := range tests {
@@ -107,38 +106,15 @@ func TestConfigReadersKeepServeListenAsExplicitOverride(t *testing.T) {
 }
 
 func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
-	tests := []struct {
-		name string
-		key  string
-	}{
-		{name: "line", key: "line.record_untriggered"},
-		{name: "lark", key: "lark.record_untriggered"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := stubConfigReader{tt.key: true}
-			lineCfg := LineConfigFromReader(r)
-			larkCfg := LarkConfigFromReader(r)
-			got := map[string]bool{
-				"line": lineCfg.RecordUntriggered,
-				"lark": larkCfg.RecordUntriggered,
-			}
-			for channel, enabled := range got {
-				if enabled != (channel == tt.name) {
-					t.Fatalf("%s enabled = %v for %s", channel, enabled, tt.key)
-				}
-			}
-
-			built := map[string]bool{
-				"line": BuildLineRunOptions(lineCfg, LineInput{}).RecordUntriggered,
-				"lark": BuildLarkRunOptions(larkCfg, LarkInput{}).RecordUntriggered,
-			}
-			for channel, enabled := range built {
-				if enabled != (channel == tt.name) {
-					t.Fatalf("built %s enabled = %v for %s", channel, enabled, tt.key)
-				}
-			}
-		})
+	// A plugin channel's key (Lark's, now) is not LINE's.
+	for key, want := range map[string]bool{"line.record_untriggered": true, "lark.record_untriggered": false} {
+		cfg := LineConfigFromReader(stubConfigReader{key: true})
+		if cfg.RecordUntriggered != want {
+			t.Fatalf("line enabled = %v for %s", cfg.RecordUntriggered, key)
+		}
+		if got := BuildLineRunOptions(cfg, LineInput{}).RecordUntriggered; got != want {
+			t.Fatalf("built line enabled = %v for %s", got, key)
+		}
 	}
 }
 
@@ -171,7 +147,6 @@ func TestConfigReadersShareEngineToolsConfig(t *testing.T) {
 	configs := []agent.EngineToolsConfig{
 		PluginChannelConfigFromReader(r).EngineToolsConfig,
 		LineConfigFromReader(r).EngineToolsConfig,
-		LarkConfigFromReader(r).EngineToolsConfig,
 		MixinConfigFromReader(r).EngineToolsConfig,
 	}
 	for i, got := range configs {
@@ -264,62 +239,6 @@ func TestBuildLineRunOptionsInputOverridesAndDedupesGroups(t *testing.T) {
 	)
 	if len(opts.AllowedGroupIDs) != 2 || opts.AllowedGroupIDs[0] != "groupB" || opts.AllowedGroupIDs[1] != "groupC" {
 		t.Fatalf("allowed groups = %#v, want [groupB groupC]", opts.AllowedGroupIDs)
-	}
-}
-
-func TestLarkConfigFromReaderAllowedChatIDs(t *testing.T) {
-	cfg := LarkConfigFromReader(stubConfigReader{
-		"lark.allowed_chat_ids": []string{"oc_1", "oc_2"},
-	})
-	if len(cfg.AllowedChatIDs) != 2 {
-		t.Fatalf("AllowedChatIDs len = %d, want 2", len(cfg.AllowedChatIDs))
-	}
-}
-
-func TestBuildLarkRunOptionsTaskTimeoutFallback(t *testing.T) {
-	opts := BuildLarkRunOptions(
-		LarkConfig{
-			AllowedChatIDs:                       []string{"oc_groupA"},
-			TaskTimeout:                          0,
-			GlobalTaskTimeout:                    5 * time.Minute,
-			MaxConcurrency:                       3,
-			FileCacheDir:                         "/tmp/morph-cache",
-			DefaultGroupTriggerMode:              "smart",
-			DefaultAddressingConfidenceThreshold: 0.6,
-			DefaultAddressingInterjectThreshold:  0.6,
-			AgentLimits:                          agent.Limits{ToolRepeatLimit: 13},
-		},
-		LarkInput{
-			AppID:       "cli_xxx",
-			AppSecret:   "secret",
-			TaskTimeout: 0,
-		},
-	)
-	if opts.TaskTimeout != 5*time.Minute {
-		t.Fatalf("task timeout = %v, want 5m", opts.TaskTimeout)
-	}
-	if len(opts.AllowedChatIDs) != 1 || opts.AllowedChatIDs[0] != "oc_groupA" {
-		t.Fatalf("allowed chats = %#v, want [oc_groupA]", opts.AllowedChatIDs)
-	}
-	if opts.AgentLimits.ToolRepeatLimit != 13 {
-		t.Fatalf("agent tool repeat limit = %d, want 13", opts.AgentLimits.ToolRepeatLimit)
-	}
-	if opts.FileCacheDir != "/tmp/morph-cache" {
-		t.Fatalf("file cache dir = %q, want %q", opts.FileCacheDir, "/tmp/morph-cache")
-	}
-}
-
-func TestBuildLarkRunOptionsInputOverridesAndDedupesChats(t *testing.T) {
-	opts := BuildLarkRunOptions(
-		LarkConfig{
-			AllowedChatIDs: []string{"oc_groupA"},
-		},
-		LarkInput{
-			AllowedChatIDs: []string{" oc_groupB ", "oc_groupB", "oc_groupC"},
-		},
-	)
-	if len(opts.AllowedChatIDs) != 2 || opts.AllowedChatIDs[0] != "oc_groupB" || opts.AllowedChatIDs[1] != "oc_groupC" {
-		t.Fatalf("allowed chats = %#v, want [oc_groupB oc_groupC]", opts.AllowedChatIDs)
 	}
 }
 

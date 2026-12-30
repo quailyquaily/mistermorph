@@ -42,14 +42,18 @@ type SenderOptions struct {
 	// SlackBotToken and SlackBaseURL are what a Slack message is sent with when no Slack channel
 	// runs in this process. SlackCredentials, when set, is asked first, at the first such send:
 	// the token and address it gives come before these, each when it is not empty.
-	SlackBotToken     string
-	SlackBaseURL      string
-	SlackCredentials  func() (botToken, baseURL string)
-	LineChannelToken  string
-	LineBaseURL       string
+	SlackBotToken    string
+	SlackBaseURL     string
+	SlackCredentials func() (botToken, baseURL string)
+	LineChannelToken string
+	LineBaseURL      string
+	// LarkAppID, LarkAppSecret and LarkBaseURL are what a Lark message is sent with when no Lark
+	// channel runs in this process. LarkCredentials, when set, is asked first, at the first such
+	// send: what it gives comes before these, each when it is not empty.
 	LarkAppID         string
 	LarkAppSecret     string
 	LarkBaseURL       string
+	LarkCredentials   func() (appID, appSecret, baseURL string)
 	MixinKeystoreFile string
 	// AgentLinkStateDir is the state dir of the runtime whose Agent Link node sends to mm: contacts.
 	AgentLinkStateDir string
@@ -75,6 +79,11 @@ type RoutingSender struct {
 	lineBaseURL       string
 	lineToken         string
 	lark              *larkapi.Client
+	larkOnce          sync.Once
+	larkAppID         string
+	larkAppSecret     string
+	larkBaseURL       string
+	larkCredentials   func() (string, string, string)
 	mixinClient       mixinSenderClient
 	mixinBotID        string
 	mixinMessages     *mixinapi.MessageSender
@@ -168,9 +177,8 @@ func NewRoutingSender(ctx context.Context, opts SenderOptions) (*RoutingSender, 
 		pending:           make(map[string]chan deliveryResult),
 		mixinKeystoreFile: strings.TrimSpace(opts.MixinKeystoreFile),
 	}
-	larkHTTP := &http.Client{Timeout: 30 * time.Second}
-	larkTokens := larkapi.NewTenantTokenClient(larkHTTP, larkBaseURL, strings.TrimSpace(opts.LarkAppID), strings.TrimSpace(opts.LarkAppSecret))
-	sender.lark = larkapi.NewClient(larkHTTP, larkBaseURL, larkTokens)
+	sender.larkAppID, sender.larkAppSecret, sender.larkBaseURL = strings.TrimSpace(opts.LarkAppID), strings.TrimSpace(opts.LarkAppSecret), larkBaseURL
+	sender.larkCredentials = opts.LarkCredentials
 	sender.telegramDelivery, err = telegrambus.NewDeliveryAdapter(telegrambus.DeliveryAdapterOptions{
 		SendText: sender.sendTelegramTarget,
 	})
@@ -341,6 +349,16 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 		if resolveErr != nil {
 			return false, false, resolveErr
 		}
+		if livesend.Running(channel) {
+			// The Lark channel runs in this process: it sends, as it does its own replies.
+			peer := LarkLiveTarget(target)
+			if decision.File != nil {
+				return s.sendAccountDMFile(ctx, channel, peer, decision)
+			}
+			return s.publishAccountDM(ctx, channel, peer, decision)
+		}
+		// No Lark channel runs here (a one-shot `morph run`, a Console without Lark switched
+		// on): the Open API is called with the app's credentials directly.
 		if decision.File != nil {
 			return s.sendLarkFile(ctx, target, decision)
 		}
@@ -1001,7 +1019,8 @@ func (s *RoutingSender) sendLarkTarget(ctx context.Context, target larkSendTarge
 	if ctx == nil {
 		return fmt.Errorf("context is required")
 	}
-	if s.lark == nil {
+	lark := s.larkClient()
+	if lark == nil {
 		return fmt.Errorf("lark sender is not configured")
 	}
 	resolvedTarget, err := normalizeLarkSendTarget(target)
@@ -1014,19 +1033,19 @@ func (s *RoutingSender) sendLarkTarget(ctx context.Context, target larkSendTarge
 	}
 	replyTo := strings.TrimSpace(env.ReplyTo)
 	if replyTo != "" {
-		replyErr := s.lark.ReplyMessage(ctx, replyTo, "text", map[string]string{"text": text})
+		replyErr := lark.ReplyMessage(ctx, replyTo, "text", map[string]string{"text": text})
 		if replyErr == nil {
 			return nil
 		}
 		if resolvedTarget.ReceiveIDType != "chat_id" {
 			return replyErr
 		}
-		if sendErr := s.lark.SendMessage(ctx, resolvedTarget.ReceiveIDType, resolvedTarget.ReceiveID, "text", map[string]string{"text": text}); sendErr != nil {
+		if sendErr := lark.SendMessage(ctx, resolvedTarget.ReceiveIDType, resolvedTarget.ReceiveID, "text", map[string]string{"text": text}); sendErr != nil {
 			return fmt.Errorf("lark reply failed: %v; fallback send failed: %w", replyErr, sendErr)
 		}
 		return nil
 	}
-	return s.lark.SendMessage(ctx, resolvedTarget.ReceiveIDType, resolvedTarget.ReceiveID, "text", map[string]string{"text": text})
+	return lark.SendMessage(ctx, resolvedTarget.ReceiveIDType, resolvedTarget.ReceiveID, "text", map[string]string{"text": text})
 }
 
 func (s *RoutingSender) sendTelegramTarget(ctx context.Context, target any, text string, opts telegrambus.SendTextOptions) error {
@@ -1189,6 +1208,41 @@ func (s *RoutingSender) slackClient() *slackclient.Client {
 		s.slackPoster = slackclient.New(&http.Client{Timeout: 30 * time.Second}, baseURL, token)
 	})
 	return s.slackPoster
+}
+
+// larkClient is the Open API client of the sends made without a running Lark channel, with the
+// credentials read when the first of them is made.
+func (s *RoutingSender) larkClient() *larkapi.Client {
+	s.larkOnce.Do(func() {
+		if s.lark != nil {
+			return
+		}
+		appID, appSecret, baseURL := s.larkAppID, s.larkAppSecret, s.larkBaseURL
+		if s.larkCredentials != nil {
+			ownID, ownSecret, ownBaseURL := s.larkCredentials()
+			if ownID = strings.TrimSpace(ownID); ownID != "" {
+				appID = ownID
+			}
+			if ownSecret = strings.TrimSpace(ownSecret); ownSecret != "" {
+				appSecret = ownSecret
+			}
+			if ownBaseURL = strings.TrimSpace(ownBaseURL); ownBaseURL != "" {
+				baseURL = ownBaseURL
+			}
+		}
+		httpClient := &http.Client{Timeout: 30 * time.Second}
+		s.lark = larkapi.NewClient(httpClient, baseURL, larkapi.NewTenantTokenClient(httpClient, baseURL, appID, appSecret))
+	})
+	return s.lark
+}
+
+// LarkLiveTarget is a Lark target as the channel plugin reads one: "lark:<chat_id>" for a chat,
+// "lark_user:<open_id>" for a person.
+func LarkLiveTarget(target larkSendTarget) string {
+	if strings.EqualFold(strings.TrimSpace(target.ReceiveIDType), "chat_id") {
+		return "lark:" + strings.TrimSpace(target.ReceiveID)
+	}
+	return "lark_user:" + strings.TrimSpace(target.ReceiveID)
 }
 
 func (s *RoutingSender) sendMixinTarget(ctx context.Context, target mixinbus.DeliveryTarget, text string, opts mixinbus.SendTextOptions) error {

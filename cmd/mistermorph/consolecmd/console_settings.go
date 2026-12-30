@@ -37,13 +37,6 @@ type consoleLineSettingsPayload struct {
 	GroupTriggerMode   string   `json:"group_trigger_mode"`
 }
 
-type consoleLarkSettingsPayload struct {
-	AppID            string   `json:"app_id"`
-	AppSecret        string   `json:"app_secret"`
-	AllowedChatIDs   []string `json:"allowed_chat_ids"`
-	GroupTriggerMode string   `json:"group_trigger_mode"`
-}
-
 type consoleMixinSettingsPayload struct {
 	KeystoreFile           string   `json:"keystore_file"`
 	AllowedConversationIDs []string `json:"allowed_conversation_ids"`
@@ -85,7 +78,6 @@ type consoleGuardSettingsPayload struct {
 type consoleSettingsPayload struct {
 	ManagedRuntimes []string                     `json:"managed_runtimes"`
 	Line            consoleLineSettingsPayload   `json:"line"`
-	Lark            consoleLarkSettingsPayload   `json:"lark"`
 	Mixin           consoleMixinSettingsPayload  `json:"mixin"`
 	WeChat          consoleWeChatSettingsPayload `json:"wechat"`
 	Guard           consoleGuardSettingsPayload  `json:"guard"`
@@ -96,13 +88,6 @@ type consoleLineSettingsUpdatePayload struct {
 	ChannelSecret      *string   `json:"channel_secret,omitempty"`
 	AllowedGroupIDs    *[]string `json:"allowed_group_ids,omitempty"`
 	GroupTriggerMode   *string   `json:"group_trigger_mode,omitempty"`
-}
-
-type consoleLarkSettingsUpdatePayload struct {
-	AppID            *string   `json:"app_id,omitempty"`
-	AppSecret        *string   `json:"app_secret,omitempty"`
-	AllowedChatIDs   *[]string `json:"allowed_chat_ids,omitempty"`
-	GroupTriggerMode *string   `json:"group_trigger_mode,omitempty"`
 }
 
 type consoleMixinSettingsUpdatePayload struct {
@@ -142,7 +127,6 @@ type consoleSettingsUpdatePayload struct {
 	Reset           []string                             `json:"reset,omitempty"`
 	ManagedRuntimes *[]string                            `json:"managed_runtimes,omitempty"`
 	Line            *consoleLineSettingsUpdatePayload    `json:"line,omitempty"`
-	Lark            *consoleLarkSettingsUpdatePayload    `json:"lark,omitempty"`
 	Mixin           *consoleMixinSettingsUpdatePayload   `json:"mixin,omitempty"`
 	Guard           *consoleGuardSettingsUpdatePayload   `json:"guard,omitempty"`
 	NewPassword     *string                              `json:"new_password,omitempty"`
@@ -153,14 +137,12 @@ type consoleSettingsUpdatePayload struct {
 
 type consoleSettingsEnvManagedPayload struct {
 	Line   map[string]agentsettings.EnvManagedField `json:"line,omitempty"`
-	Lark   map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
 	Mixin  map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
 	WeChat map[string]agentsettings.EnvManagedField `json:"wechat,omitempty"`
 }
 
 type consoleSettingsSecretFieldsPayload struct {
 	Line   map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
-	Lark   map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
 	WeChat map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
 }
 
@@ -179,9 +161,6 @@ func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdate
 			secretField{name: "line.channel_access_token", value: &req.Line.ChannelAccessToken},
 			secretField{name: "line.channel_secret", value: &req.Line.ChannelSecret},
 		)
-	}
-	if req.Lark != nil {
-		fields = append(fields, secretField{name: "lark.app_secret", value: &req.Lark.AppSecret})
 	}
 	type replacement struct {
 		field secretField
@@ -261,7 +240,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"managed_runtimes": settings.ManagedRuntimes,
 		"line":             settings.Line,
-		"lark":             settings.Lark,
 		"mixin":            settings.Mixin,
 		"wechat":           settings.WeChat,
 		"guard":            settings.Guard,
@@ -380,7 +358,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	next := current
 	serialized := snapshot.Data
-	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.Guard != nil
+	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Line != nil || req.Mixin != nil || req.Guard != nil
 	if hasLegacyUpdate {
 		next, err = normalizeConsoleSettingsUpdatePayload(current, req)
 		if err != nil {
@@ -531,7 +509,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"ok":               true,
 		"managed_runtimes": next.ManagedRuntimes,
 		"line":             next.Line,
-		"lark":             next.Lark,
 		"mixin":            next.Mixin,
 		"wechat":           next.WeChat,
 		"guard":            next.Guard,
@@ -599,12 +576,6 @@ func writeConsoleSettings(configPath string, values consoleSettingsPayload) ([]b
 	setMappingOrderedStringList(lineNode, "allowed_group_ids", normalizeConsoleStringList(values.Line.AllowedGroupIDs))
 	configbootstrap.SetOrDeleteMappingScalar(lineNode, "group_trigger_mode", strings.TrimSpace(values.Line.GroupTriggerMode))
 
-	larkNode := configbootstrap.EnsureMappingValue(root, "lark")
-	configbootstrap.SetOrDeleteMappingScalar(larkNode, "app_id", strings.TrimSpace(values.Lark.AppID))
-	configbootstrap.SetOrDeleteMappingScalar(larkNode, "app_secret", strings.TrimSpace(values.Lark.AppSecret))
-	setMappingOrderedStringList(larkNode, "allowed_chat_ids", normalizeConsoleStringList(values.Lark.AllowedChatIDs))
-	configbootstrap.SetOrDeleteMappingScalar(larkNode, "group_trigger_mode", strings.TrimSpace(values.Lark.GroupTriggerMode))
-
 	mixinNode := configbootstrap.EnsureMappingValue(root, "mixin")
 	configbootstrap.SetOrDeleteMappingScalar(mixinNode, "keystore_file", strings.TrimSpace(values.Mixin.KeystoreFile))
 	setMappingOrderedStringList(mixinNode, "allowed_conversation_ids", normalizeConsoleStringList(values.Mixin.AllowedConversationIDs))
@@ -650,12 +621,6 @@ func readConsoleSettingsFromReader(r interface {
 			AllowedGroupIDs:    normalizeConsoleStringList(r.GetStringSlice("line.allowed_group_ids")),
 			GroupTriggerMode:   normalizeConsoleGroupTriggerMode(strings.TrimSpace(r.GetString("line.group_trigger_mode"))),
 		},
-		Lark: consoleLarkSettingsPayload{
-			AppID:            strings.TrimSpace(r.GetString("lark.app_id")),
-			AppSecret:        strings.TrimSpace(r.GetString("lark.app_secret")),
-			AllowedChatIDs:   normalizeConsoleStringList(r.GetStringSlice("lark.allowed_chat_ids")),
-			GroupTriggerMode: normalizeConsoleGroupTriggerMode(strings.TrimSpace(r.GetString("lark.group_trigger_mode"))),
-		},
 		Mixin: consoleMixinSettingsPayload{
 			KeystoreFile:           strings.TrimSpace(r.GetString("mixin.keystore_file")),
 			AllowedConversationIDs: normalizeConsoleStringList(r.GetStringSlice("mixin.allowed_conversation_ids")),
@@ -696,12 +661,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 			ChannelSecret:      strings.TrimSpace(in.Line.ChannelSecret),
 			AllowedGroupIDs:    normalizeConsoleStringList(in.Line.AllowedGroupIDs),
 			GroupTriggerMode:   normalizeConsoleGroupTriggerMode(strings.TrimSpace(in.Line.GroupTriggerMode)),
-		},
-		Lark: consoleLarkSettingsPayload{
-			AppID:            strings.TrimSpace(in.Lark.AppID),
-			AppSecret:        strings.TrimSpace(in.Lark.AppSecret),
-			AllowedChatIDs:   normalizeConsoleStringList(in.Lark.AllowedChatIDs),
-			GroupTriggerMode: normalizeConsoleGroupTriggerMode(strings.TrimSpace(in.Lark.GroupTriggerMode)),
 		},
 		Mixin: consoleMixinSettingsPayload{
 			KeystoreFile:           strings.TrimSpace(in.Mixin.KeystoreFile),
@@ -755,20 +714,6 @@ func normalizeConsoleSettingsUpdatePayload(
 		}
 		if in.Line.GroupTriggerMode != nil {
 			next.Line.GroupTriggerMode = normalizeConsoleGroupTriggerMode(*in.Line.GroupTriggerMode)
-		}
-	}
-	if in.Lark != nil {
-		if in.Lark.AppID != nil {
-			next.Lark.AppID = strings.TrimSpace(*in.Lark.AppID)
-		}
-		if in.Lark.AppSecret != nil {
-			next.Lark.AppSecret = strings.TrimSpace(*in.Lark.AppSecret)
-		}
-		if in.Lark.AllowedChatIDs != nil {
-			next.Lark.AllowedChatIDs = normalizeConsoleStringList(*in.Lark.AllowedChatIDs)
-		}
-		if in.Lark.GroupTriggerMode != nil {
-			next.Lark.GroupTriggerMode = normalizeConsoleGroupTriggerMode(*in.Lark.GroupTriggerMode)
 		}
 	}
 	if in.Mixin != nil {
@@ -853,11 +798,6 @@ func buildConsoleSettingsResponseView(
 		configbootstrap.FindMappingValue(root, "line"),
 		envManaged.Line,
 	)
-	settings.Lark, envManaged.Lark = buildConsoleLarkSettingsResponseView(
-		settings.Lark,
-		configbootstrap.FindMappingValue(root, "lark"),
-		envManaged.Lark,
-	)
 	settings.Mixin, envManaged.Mixin = buildConsoleMixinSettingsResponseView(
 		settings.Mixin,
 		configbootstrap.FindMappingValue(root, "mixin"),
@@ -866,9 +806,6 @@ func buildConsoleSettingsResponseView(
 	if len(envManaged.Line) == 0 {
 		envManaged.Line = nil
 	}
-	if len(envManaged.Lark) == 0 {
-		envManaged.Lark = nil
-	}
 	if len(envManaged.Mixin) == 0 {
 		envManaged.Mixin = nil
 	}
@@ -876,7 +813,6 @@ func buildConsoleSettingsResponseView(
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
 	settings.Line.ChannelAccessToken = ""
 	settings.Line.ChannelSecret = ""
-	settings.Lark.AppSecret = ""
 	settings.WeChat.BotToken = ""
 	return settings, envManaged, secretFields
 }
@@ -887,11 +823,6 @@ func buildConsoleSettingsSecretFields(root *yaml.Node, envManaged consoleSetting
 			configbootstrap.FindMappingValue(root, "line"),
 			envManaged.Line,
 			"channel_access_token", "channel_secret",
-		),
-		Lark: consoleSettingsSecretStatuses(
-			configbootstrap.FindMappingValue(root, "lark"),
-			envManaged.Lark,
-			"app_secret",
 		),
 		WeChat: consoleSettingsSecretStatuses(
 			configbootstrap.FindMappingValue(root, "wechat"),
@@ -958,24 +889,6 @@ func buildConsoleLineSettingsResponseView(
 	}
 	if _, ok := envManaged["channel_secret"]; ok && consoleSettingsShouldHideSensitiveField(node, "channel_secret") {
 		settings.ChannelSecret = ""
-	}
-	if len(envManaged) == 0 {
-		return settings, nil
-	}
-	return settings, envManaged
-}
-
-func buildConsoleLarkSettingsResponseView(
-	settings consoleLarkSettingsPayload,
-	node *yaml.Node,
-	envManaged map[string]agentsettings.EnvManagedField,
-) (consoleLarkSettingsPayload, map[string]agentsettings.EnvManagedField) {
-	envManaged = applyConsoleSettingsYAMLEnvManaged(node, envManaged, "app_id", "app_secret")
-	if field, ok := envManaged["app_id"]; ok && strings.TrimSpace(field.Value) != "" {
-		settings.AppID = strings.TrimSpace(field.Value)
-	}
-	if _, ok := envManaged["app_secret"]; ok && consoleSettingsShouldHideSensitiveField(node, "app_secret") {
-		settings.AppSecret = ""
 	}
 	if len(envManaged) == 0 {
 		return settings, nil
@@ -1081,15 +994,6 @@ func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 			out.Line = map[string]agentsettings.EnvManagedField{}
 		}
 		out.Line["channel_secret"] = field
-	}
-	if field, ok := agentsettings.ManagedEnvField(false, "MISTER_MORPH_LARK_APP_ID"); ok {
-		out.Lark = map[string]agentsettings.EnvManagedField{"app_id": field}
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_LARK_APP_SECRET"); ok {
-		if out.Lark == nil {
-			out.Lark = map[string]agentsettings.EnvManagedField{}
-		}
-		out.Lark["app_secret"] = field
 	}
 	if field, ok := agentsettings.ManagedEnvField(false, "MISTER_MORPH_MIXIN_KEYSTORE_FILE"); ok {
 		out.Mixin = map[string]agentsettings.EnvManagedField{"keystore_file": field}

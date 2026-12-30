@@ -12,7 +12,6 @@ import (
 	"github.com/quailyquaily/mistermorph/tools"
 	dmtools "github.com/quailyquaily/mistermorph/tools/accountdm"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
-	larktools "github.com/quailyquaily/mistermorph/tools/lark"
 	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
 )
 
@@ -30,7 +29,7 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		builtin.NewChannelPostTool(),
 		pluginchannel.NewReactToolForSchema("Telegram"),
 		pluginchannel.NewReactToolForSchema("Slack"),
-		larktools.NewReactTool(nil, ""),
+		pluginchannel.NewReactToolForSchema("Lark / Feishu"),
 	}
 	coreVisible = append(coreVisible, agent.EngineTools()...)
 	for _, tool := range coreVisible {
@@ -60,9 +59,9 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		pluginchannel.NewSendPhotoToolForSchema("Telegram", 0),
 		pluginchannel.NewSendVoiceToolForSchema("Telegram", 0),
 		dmtools.NewSendFileTool("Slack", nil, "", 0),
-		larktools.NewSendFileTool(nil, "", "", 0),
-		larktools.NewSendPhotoTool(nil, "", "", 0),
-		larktools.NewSendVoiceTool(nil, "", "", 0),
+		dmtools.NewSendFileTool("Lark / Feishu", nil, "", 0),
+		pluginchannel.NewSendPhotoToolForSchema("Lark / Feishu", 0),
+		pluginchannel.NewSendVoiceToolForSchema("Lark / Feishu", 0),
 		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentFile),
 		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentPhoto),
 		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentAudio),

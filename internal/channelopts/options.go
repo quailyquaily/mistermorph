@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
-	larkruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/lark"
 	lineruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/line"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/codersessions"
@@ -227,41 +226,6 @@ type LineInput struct {
 	InspectRequest                bool
 }
 
-type LarkConfig struct {
-	AllowedChatIDs                       []string
-	DefaultGroupTriggerMode              string
-	RecordUntriggered                    bool
-	DefaultAddressingConfidenceThreshold float64
-	DefaultAddressingInterjectThreshold  float64
-	TaskTimeout                          time.Duration
-	GlobalTaskTimeout                    time.Duration
-	MaxConcurrency                       int
-	FileCacheDir                         string
-	ServerListen                         string
-	ServerAuthToken                      string
-	ServerMaxQueue                       int
-	ServerRelay                          daemonruntime.RelayOptions
-	BaseURL                              string
-	BusMaxInFlight                       int
-	RequestTimeout                       time.Duration
-	AgentLimits                          agent.Limits
-	EngineToolsConfig                    agent.EngineToolsConfig
-}
-
-type LarkInput struct {
-	AppID                         string
-	AppSecret                     string
-	AllowedChatIDs                []string
-	GroupTriggerMode              string
-	AddressingConfidenceThreshold float64
-	AddressingInterjectThreshold  float64
-	TaskTimeout                   time.Duration
-	MaxConcurrency                int
-	BaseURL                       string
-	InspectPrompt                 bool
-	InspectRequest                bool
-}
-
 func LineConfigFromReader(r ConfigReader) LineConfig {
 	if r == nil {
 		return LineConfig{}
@@ -292,36 +256,6 @@ func LineConfigFromReader(r ConfigReader) LineConfig {
 
 func LineConfigFromViper() LineConfig {
 	return LineConfigFromReader(viper.GetViper())
-}
-
-func LarkConfigFromReader(r ConfigReader) LarkConfig {
-	if r == nil {
-		return LarkConfig{}
-	}
-	return LarkConfig{
-		AllowedChatIDs:                       append([]string(nil), r.GetStringSlice("lark.allowed_chat_ids")...),
-		DefaultGroupTriggerMode:              strings.TrimSpace(r.GetString("lark.group_trigger_mode")),
-		RecordUntriggered:                    r.GetBool("lark.record_untriggered"),
-		DefaultAddressingConfidenceThreshold: r.GetFloat64("lark.addressing_confidence_threshold"),
-		DefaultAddressingInterjectThreshold:  r.GetFloat64("lark.addressing_interject_threshold"),
-		TaskTimeout:                          r.GetDuration("lark.task_timeout"),
-		GlobalTaskTimeout:                    r.GetDuration("timeout"),
-		MaxConcurrency:                       r.GetInt("lark.max_concurrency"),
-		FileCacheDir:                         strings.TrimSpace(r.GetString("file_cache_dir")),
-		ServerListen:                         strings.TrimSpace(r.GetString("lark.serve_listen")),
-		ServerAuthToken:                      strings.TrimSpace(r.GetString("server.auth_token")),
-		ServerMaxQueue:                       r.GetInt("server.max_queue"),
-		ServerRelay:                          RelayOptionsFromReader(r),
-		BaseURL:                              strings.TrimSpace(r.GetString("lark.base_url")),
-		BusMaxInFlight:                       r.GetInt("bus.max_inflight"),
-		RequestTimeout:                       r.GetDuration("llm.request_timeout"),
-		AgentLimits:                          agentLimitsFromReader(r),
-		EngineToolsConfig:                    engineToolsConfigFromReader(r),
-	}
-}
-
-func LarkConfigFromViper() LarkConfig {
-	return LarkConfigFromReader(viper.GetViper())
 }
 
 func BuildLineRunOptions(cfg LineConfig, in LineInput) lineruntime.RunOptions {
@@ -386,67 +320,6 @@ func BuildLineRunOptions(cfg LineConfig, in LineInput) lineruntime.RunOptions {
 		BaseURL:                       baseURL,
 		WebhookListen:                 webhookListen,
 		WebhookPath:                   webhookPath,
-		BusMaxInFlight:                cfg.BusMaxInFlight,
-		RequestTimeout:                cfg.RequestTimeout,
-		AgentLimits:                   cfg.AgentLimits,
-		EngineToolsConfig:             cfg.EngineToolsConfig,
-		InspectPrompt:                 in.InspectPrompt,
-		InspectRequest:                in.InspectRequest,
-	}
-}
-
-func BuildLarkRunOptions(cfg LarkConfig, in LarkInput) larkruntime.RunOptions {
-	allowedChatIDs := normalizeTrimmedUniqueStrings(in.AllowedChatIDs)
-	if len(allowedChatIDs) == 0 {
-		allowedChatIDs = normalizeTrimmedUniqueStrings(cfg.AllowedChatIDs)
-	}
-
-	groupTriggerMode := strings.TrimSpace(in.GroupTriggerMode)
-	if groupTriggerMode == "" {
-		groupTriggerMode = strings.TrimSpace(cfg.DefaultGroupTriggerMode)
-	}
-	addressingConfidenceThreshold := in.AddressingConfidenceThreshold
-	if addressingConfidenceThreshold <= 0 {
-		addressingConfidenceThreshold = cfg.DefaultAddressingConfidenceThreshold
-	}
-	addressingInterjectThreshold := in.AddressingInterjectThreshold
-	if addressingInterjectThreshold <= 0 {
-		addressingInterjectThreshold = cfg.DefaultAddressingInterjectThreshold
-	}
-	taskTimeout := in.TaskTimeout
-	if taskTimeout <= 0 {
-		taskTimeout = cfg.TaskTimeout
-	}
-	if taskTimeout <= 0 {
-		taskTimeout = cfg.GlobalTaskTimeout
-	}
-	maxConcurrency := in.MaxConcurrency
-	if maxConcurrency <= 0 {
-		maxConcurrency = cfg.MaxConcurrency
-	}
-	fileCacheDir := strings.TrimSpace(cfg.FileCacheDir)
-	serverListen := strings.TrimSpace(cfg.ServerListen)
-	baseURL := strings.TrimSpace(in.BaseURL)
-	if baseURL == "" {
-		baseURL = strings.TrimSpace(cfg.BaseURL)
-	}
-
-	return larkruntime.RunOptions{
-		AppID:                         strings.TrimSpace(in.AppID),
-		AppSecret:                     strings.TrimSpace(in.AppSecret),
-		AllowedChatIDs:                allowedChatIDs,
-		GroupTriggerMode:              groupTriggerMode,
-		RecordUntriggered:             cfg.RecordUntriggered,
-		AddressingConfidenceThreshold: addressingConfidenceThreshold,
-		AddressingInterjectThreshold:  addressingInterjectThreshold,
-		TaskTimeout:                   taskTimeout,
-		MaxConcurrency:                maxConcurrency,
-		FileCacheDir:                  fileCacheDir,
-		ServerListen:                  serverListen,
-		ServerAuthToken:               cfg.ServerAuthToken,
-		ServerMaxQueue:                cfg.ServerMaxQueue,
-		ServerRelay:                   cfg.ServerRelay,
-		BaseURL:                       baseURL,
 		BusMaxInFlight:                cfg.BusMaxInFlight,
 		RequestTimeout:                cfg.RequestTimeout,
 		AgentLimits:                   cfg.AgentLimits,

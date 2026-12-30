@@ -215,3 +215,97 @@ func TestSendToSlackPrefersLiveSendAndFallsBackToHTTP(t *testing.T) {
 		t.Fatalf("cross-workspace sends made %d HTTP calls, want 0: %v", got-beforeCount, platform.paths()[beforeCount:])
 	}
 }
+
+// While the Lark channel runs in this process a send goes through it, to the person or the chat
+// the plugin knows by "lark_user:" / "lark:"; with no channel running the Open API is called with
+// the plugin's own credentials before the legacy ones.
+func TestSendToLarkPrefersLiveSendAndFallsBackToHTTP(t *testing.T) {
+	var appIDs []string
+	platform := &fakePlatform{reply: func(path string) (int, string) {
+		switch path {
+		case "/auth/v3/tenant_access_token/internal":
+			return http.StatusOK, `{"code":0,"tenant_access_token":"tok","expire":7200}`
+		case "/im/v1/files":
+			return http.StatusOK, `{"code":0,"data":{"file_key":"fk1"}}`
+		}
+		return http.StatusOK, `{"code":0}`
+	}}
+	srv := platform.serve(t)
+	asked := 0
+	sender, err := NewRoutingSender(context.Background(), SenderOptions{
+		LarkAppID:     "cli_legacy",
+		LarkAppSecret: "legacy-secret",
+		LarkBaseURL:   "http://127.0.0.1:1/unused",
+		LarkCredentials: func() (string, string, string) {
+			asked++
+			return "cli_plugin", "plugin-secret", srv.URL
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+
+	envelope, _ := json.Marshal(map[string]any{
+		"message_id": "m-lark-1",
+		"text":       "hello lark",
+		"sent_at":    "2026-10-01T10:00:00Z",
+		"session_id": uuid.Must(uuid.NewV7()).String(),
+	})
+	// A contact as the plugin channel records it: no lark_open_id, the ID says who.
+	person := contacts.Contact{ContactID: "lark_user:ou_77", Channel: contacts.ChannelLark}
+	text := contacts.ShareDecision{
+		ContactID:      person.ContactID,
+		ContentType:    "application/json",
+		PayloadBase64:  base64.RawURLEncoding.EncodeToString(envelope),
+		IdempotencyKey: "manual:lark:1",
+	}
+
+	live := &liveRecorder{}
+	unregister := livesend.Register("lark", live)
+	if accepted, _, err := sender.Send(context.Background(), person, text); err != nil || !accepted {
+		t.Fatalf("live text Send() = %v, %v", accepted, err)
+	}
+	group := contacts.Contact{ContactID: "lark_user:ou_77", Channel: contacts.ChannelLark, LarkOpenID: "ou_77", LarkChatIDs: []string{"oc_team"}}
+	groupText := text
+	groupText.ChatID = "lark:oc_team"
+	groupText.IdempotencyKey = "manual:lark:2"
+	if accepted, _, err := sender.Send(context.Background(), group, groupText); err != nil || !accepted {
+		t.Fatalf("live group Send() = %v, %v", accepted, err)
+	}
+	file := fileDecision(person.ContactID, writeShareFile(t, "lark-bytes"), "caption")
+	if accepted, _, err := sender.Send(context.Background(), person, file); err != nil || !accepted {
+		t.Fatalf("live file Send() = %v, %v", accepted, err)
+	}
+	if len(live.sent) != 3 ||
+		live.sent[0] != "lark_user:ou_77|hello lark" ||
+		!strings.HasPrefix(live.sent[1], "lark:oc_team|") || !strings.Contains(live.sent[1], "hello lark") ||
+		live.sent[2] != "lark_user:ou_77|file:"+file.File.Path+"|weekly-report.pdf|caption" {
+		t.Fatalf("live sends = %q", live.sent)
+	}
+	if got := platform.paths(); len(got) != 0 || asked != 0 {
+		t.Fatalf("the Open API was called while the channel ran: %v (credentials asked %d times)", got, asked)
+	}
+
+	// No channel running: the Open API, with the plugin's credentials.
+	unregister()
+	offline := text
+	offline.IdempotencyKey = "manual:lark:3"
+	if accepted, _, err := sender.Send(context.Background(), person, offline); err != nil || !accepted {
+		t.Fatalf("offline Send() = %v, %v", accepted, err)
+	}
+	for _, req := range platform.requests {
+		if req.path == "/auth/v3/tenant_access_token/internal" {
+			appIDs = append(appIDs, fmt.Sprint(req.json["app_id"]))
+		}
+	}
+	if got := platform.paths(); joinStrings(got) != "/auth/v3/tenant_access_token/internal,/im/v1/messages" {
+		t.Fatalf("offline requests = %v", got)
+	}
+	if len(appIDs) != 1 || appIDs[0] != "cli_plugin" || asked != 1 {
+		t.Fatalf("token asked with %v (credentials asked %d times), want the plugin's once", appIDs, asked)
+	}
+	if msg := platform.requests[1].json; msg["receive_id"] != "ou_77" || !strings.Contains(fmt.Sprint(msg["content"]), "hello lark") {
+		t.Fatalf("offline message = %v", msg)
+	}
+}

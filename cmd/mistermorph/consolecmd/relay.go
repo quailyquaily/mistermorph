@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"github.com/quailyquaily/mistermorph/internal/larklegacy"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"net/http"
 	"strings"
@@ -60,6 +61,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 		LegacyConfigKeys: func(p *plugins.Plugin) []string {
 			if slacklegacy.IsBuiltin(p) {
 				return slacklegacy.FallbackKeys(s.currentRuntimeConfigReader(), plugins.NewStore(s.cfg.stateDir), p)
+			}
+			if larklegacy.IsBuiltin(p) {
+				return larklegacy.FallbackKeys(s.currentRuntimeConfigReader(), plugins.NewStore(s.cfg.stateDir), p)
 			}
 			return whatsapplegacy.FallbackKeys(s.currentRuntimeConfigReader(), p)
 		},
