@@ -1,3 +1,7 @@
+---
+branch: factory/FT391-builtin-channel-telegram-plugin-and-retire-go-runtime
+round: 1
+---
 # Replace native Go Telegram runtime with built-in channel-telegram JS plugin
 
 ## factory · 2026-12-30 00:22
@@ -71,3 +75,49 @@ Update on `internal/agentpair`: `FT392` removes `/pair` and deletes `internal/ag
 
 ## factory · 2026-12-30 09:20
 Moved from `backlog/` to `new/`: `FT390` and `FT392`–`FT396` are now merged into `master` (`v0.3.226`).
+
+## factory · plan · 2026-12-30 09:35
+
+### Behaviour
+1. New built-in JS channel plugin `internal/plugins/builtin/channel-telegram` (manifest, channel.js, icon.svg, logo.png, README.md, schema example update if schema changes) serves channel id `telegram`, contact prefix `tg:`, exactly as specified in the request (config fields, capabilities, limits). It is the ONLY telegram runtime after this item.
+2. Startup: getMe -> setStatus online with @username, best-effort setMyCommands, long-poll getUpdates (message+callback_query, timeout from poll_timeout_seconds default 30 clamped 1..60), persist next_update_id in host.storage, recover from 429 retry_after / transient errors without losing the cursor or busy-looping.
+3. Inbound: forum topics encode chatId "<chat>/<thread>"; allowed_chat_ids enforced on base chat id; @bot suffix stripped from commands; mentionedSelf/repliedToSelf per request (incl. forum-topic-root suppression); reply quoting into threadContext and the bare-reply placeholder sentence; media mapping photo/sticker(still+emoji)/voice/audio/document per request, unreadable/no-text payloads unsupported only when nothing readable, service events ignored; fetchMedia resolves getFile -> host.downloadToCache; sender fields include senderId/senderName/senderUsername (lowercase, no @) so FT390 contact resolution works; remember @username->private chat_id in storage on private DMs.
+4. Outbound: Markdown->Telegram HTML with plain-text fallback on 400 entity errors, "message is not modified" = success; sendText/editText/deleteMessage/sendTyping/sendFile(photo|voice|file)/sendApproval/updateApproval/sendQuestion/updateQuestion/addReaction (allowlisted emojis) all parse chat[/thread]; callbacks answerCallbackQuery always, deliverApproval/deliverQuestion, closed-question notice when answered:false.
+5. Empty/error/first-run: missing bot_token -> plugin reports a clear not-configured/offline status and `morph telegram` fails actionably, never panics or polls; empty allowed lists allow all; transient API errors back off and resume; first run starts at update 0 / current offset without replaying ancient backlog beyond Telegram retention.
+6. Backward compat (see Decisions): legacy telegram.* config + env fallback when plugin config unset; `morph telegram` still works (thin delegating command); `morph plugins channel telegram` works; managed runtime normalizes telegram -> plugin:telegram; console configures Telegram via PluginConfigSection only; one-shot contacts_send to tg: works in-process via livesend when plugin active, else HTTP Bot API fallback; integration.NewTelegramBot compiles for all callers.
+7. `/pair` is NOT migrated. FT392 already removed internal/agentpair from master; do not restore it (latest factory note overrides the request's older keep-agentpair line).
+
+### Design
+- pluginchannel (moejs host) owns lifecycle, streaming, approvals/questions delivery, contacts observation. channel.js owns all Telegram Bot API shapes, HTML conversion/fallback, topic encoding, reaction allowlist, update cursor. Go side owns: channel registration/unreserving, legacy config fallback helper, managed-runtime normalization, CLI thin command, contacts sender routing, deletion of native runtime.
+- Invariants: (a) built-in telegram always present after unreserving, so external plugins still cannot hijack id/prefix (duplicate rejection in Store/List is the guard; test it). (b) Forum thread isolation: every outbound path parses "<chat>/<thread>" identically; plain chats unchanged. (c) At-least-once polling with persisted cursor: never advance cursor past an unhandled update; dedupe/skip failures must not skip messages. (d) HTML failure never loses a message: retry once as plain text. (e) No native telegram code path remains reachable: deleting internal/channelruntime/telegram + tools/telegram must leave go build ./... green; shared pkgs telegramutil/telegramapi/bus telegram adapter/chatinfo stay only if still referenced outside deleted code (verify by grep+build, not by assumption).
+- Reuse channel-discord/channel-x patterns (81394ca3b) and FT390 pluginchannel host APIs (photos/voice/attachments, questions, senderUsername) rather than inventing new host surface. Prefer host.fetch/downloadToCache/uploadMultipart/storage only.
+
+### Scope
+IN: builtin plugin files; unreserve telegram/tg + default plugin channels/protocols (locate actual names on master; request's file paths may have drifted); legacy config fallback; managed_runtime, local_runtime, running_tasks, tool_schemas, relay, console_settings + nsh UI/tests; telegramcmd thin command; integration/channel_bots delegation; contacts senders + chatinfo token fallback; delete native telegram runtime/tools (and channelopts/telegram.go, prompt block, go-webpbin if orphaned) after grep proves unused; docs (AGENTS.md, config.example.yaml, docs/channels/telegram.md if present, docs/plugins.md, docs/modes.md, vitepress guide); offline mock-API tests telegram_plugin_test.go.
+OUT: /pair migration; any new pluginchannel host capability; changing slack/mixin/lark/line; deleting shared packages still used elsewhere.
+
+### Decisions
+- Legacy fallback precedence: plugin config value > legacy telegram.* config > env (MISTER_MORPH_TELEGRAM_BOT_TOKEN, then TELEGRAM_BOT_TOKEN). Applied in one Go helper used by managed runtime, CLI, contacts fallback, chatinfo — no scattered lookups. Empty plugin value means unset.
+- group_trigger_default "strict" in manifest; group_trigger_mode config select strict/smart/talkative.
+- Cursor: persist next_update_id after handling each batch; on restart resume from stored offset.
+- Tests offline only: mock Telegram HTTP API; no real bot/network.
+- If a request-named file/symbol no longer exists on master (drift since writing), take the equivalent current location and note it in the report; do not resurrect deleted structures (agentpair precedent).
+
+### Checking
+- gofmt clean, go vet ./..., go test ./... (factory test command).
+- New/updated tests: plugin polling+cursor, forum routing, command @strip, mention/reply detection, media mapping+fetchMedia, HTML fallback, edit no-op, photo/voice/file sends, approvals/questions callbacks, proactive tg:/tg:@username, unreserve+collision rejection, legacy config fallback, managed-runtime normalization, contacts fallback, CLI delegation.
+- Console: if nsh sources change, `nsh check` in web/console-nsh and web/console-nsh/scripts/test.sh (required; do not run whole-suite nsh test serially).
+- Hand-check (cannot do live): real Telegram bot DM/group/forum/voice/photo flows — record as not checked in report.
+
+## factory · 2026-12-30 10:36
+Built on `factory/FT391-builtin-channel-telegram-plugin-and-retire-go-runtime` (4 commits, head `e9a06e1b3`, pushed). Telegram now runs as the built-in `channel-telegram` JS plugin (`internal/plugins/builtin/channel-telegram/`); the native Go runtime (`internal/channelruntime/telegram/`, `tools/telegram/`, 54 files) is deleted; `go mod tidy` dropped go-webpbin/go-binwrapper. `/pair` was not migrated and `internal/agentpair` was not restored (FT392 already removed it).
+
+Behaviour changes a migrating user will see: group trigger default is now the plugin's `strict` when `telegram.group_trigger_mode` was never set (the two viper defaults that hid "unset" were removed); conversation keys are `telegram:<chat>` (were `tg:<chat>`), so existing chats start with empty history and `/id` prints the new key, while contacts keep `tg:` ids; `integration.TelegramHooks` still compiles but is never called (a warning is logged); the Console settings API has no `telegram` part any more (old clients' key is ignored, `telegram.*` config keys left untouched).
+
+Decisions: legacy fallback token order is plugin saved value, then `telegram.bot_token`, then `MISTER_MORPH_TELEGRAM_BOT_TOKEN`, then `TELEGRAM_BOT_TOKEN` (new package `internal/telegramlegacy`). The plugin manifest env is `TELEGRAM_BOT_TOKEN` because the plugin contract refuses `MISTER_MORPH_*` names; the old variable still works through the legacy helper. Legacy run keys (`task_timeout`, `max_concurrency`, `record_untriggered`, addressing thresholds, `serve_listen`) still apply but are no longer editable in the Console. Hijack protection is general: an installed plugin naming any built-in channel id/prefix loses its channel unless installed under the built-in's own name. `RunOptions.JobTriggers` was added to the plugin channel runtime so message-trigger jobs keep firing (a chat outside `allowed_chat_ids` no longer fires them, the plugin drops it first). `host.fetch` now honours `timeoutMs` beyond the HTTP client timeout (long-poll fix). `HTTPHandlerOptions.ConfigFallback` was added so the Console does not report the token missing for legacy-configured bots. A failing update is retried five times then skipped; outbound sends are not limited by `allowed_chat_ids`; heartbeat targets are the owners, else the allowed chats. Shared packages kept: `internal/bus/adapters/telegram` stays as the contacts sender's Bot API fallback. Unused `settings_console_telegram_*` i18n keys and the static "Telegram tools" rows of `morph tools` were left as is.
+
+Installs: none.
+
+Tests: factory Go gate passes on the final tree — gofmt clean, `go vet ./...` clean, `go test ./...` all packages ok (manager re-ran full suite after the coder returned: exit 0). `nsh check` in web/console-nsh: no type errors. `web/console-nsh/scripts/test.sh`: 278 files, 0 failed. One unrelated-looking failure outside that script: `node --test lib/core/config-field-groups.test.mjs` has 1 of 4 failing on `console.away_recap.quiet_minutes`; the diff does not touch that field and base could not be run standalone to confirm.
+
+Not checked: anything against the live Telegram service (real polling, 409 conflicts, HTML parse errors, flood waits, file limits, forum topics, inline buttons) — covered only by the offline mock Bot API. Console not viewed in a browser; desktop/Android/iOS builds not run.
