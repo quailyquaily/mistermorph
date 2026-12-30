@@ -9,9 +9,16 @@ const TEXT_LIMIT = 4000;
 const CAPTION_LIMIT = 1024;
 const CALLBACK_DATA_LIMIT = 64;
 const QUOTE_LIMIT = 2000;
-// An update whose handling keeps failing is tried this many times before it is given up, so that
-// one bad update cannot stop the channel for good.
-const UPDATE_ATTEMPTS = 5;
+// An update that could not be handled is kept (in the plugin's storage, under "parked") and tried
+// again, its chat's later updates waiting behind it, while other chats go on: the place in the
+// bot's update queue moves past an update only once it is handled or kept so. So many are kept at
+// most; with more, the place stays at the first update there is no room for.
+const PARK_LIMIT = 200;
+// A kept update is tried again after 1 s, then 2 s, 4 s and so on up to this.
+const RETRY_MAX_MS = 60000;
+// Telegram itself keeps an update that was not taken for 24 hours. One kept here that still
+// fails after that long is dropped, and said so in the log.
+const PARK_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const BARE_REPLY_TEXT =
   "Please read the quoted message, and proceed according to the previous context, or your understanding, in the same language.";
 const QUESTION_CLOSED_TEXT = "This question is closed.";
@@ -700,32 +707,140 @@ function tokenFingerprint(host) {
   return token ? host.crypto.sha256Base64URL(token) : "";
 }
 
-// handleBatch handles a batch of updates, chats side by side and each chat's updates in order,
-// and returns the id of the first update that could not be handled, or 0 when all were.
-async function handleBatch(host, updates) {
-  const lanes = new Map();
-  for (const update of updates) {
-    const message = update.message || (update.callback_query && update.callback_query.message);
-    const lane = message && message.chat ? String(message.chat.id) : "";
-    if (!lanes.has(lane)) lanes.set(lane, []);
-    lanes.get(lane).push(update);
+// laneOf names the chat an update belongs to: a chat's updates are handled in order, and chats
+// side by side.
+function laneOf(update) {
+  const message = update.message || (update.callback_query && update.callback_query.message);
+  return message && message.chat ? String(message.chat.id) : "";
+}
+
+// handleLane handles one chat's updates in order and returns how many it handled: all of them,
+// or those before the first that failed.
+async function handleLane(host, updates) {
+  for (let i = 0; i < updates.length; i++) {
+    const update = updates[i];
+    try {
+      if (update.callback_query) await handleCallback(host, update.callback_query);
+      else if (update.message) await handleMessage(host, update.message);
+    } catch (err) {
+      console.error(`update ${update.update_id} failed and is kept to try again:`, scrub(host, err && err.stack ? err.stack : err));
+      return i;
+    }
   }
-  const failures = await Promise.all(
-    [...lanes.values()].map(async (lane) => {
-      for (const update of lane) {
-        try {
-          if (update.callback_query) await handleCallback(host, update.callback_query);
-          else if (update.message) await handleMessage(host, update.message);
-        } catch (err) {
-          console.error(`update ${update.update_id} failed:`, scrub(host, err && err.stack ? err.stack : err));
-          return Number(update.update_id);
-        }
+  return updates.length;
+}
+
+// createInbox takes the updates getUpdates gives and says where the place in the queue may move.
+// It holds the updates that could not be handled (see PARK_LIMIT), saved with the token they
+// belong to, so that a restart tries them again.
+async function createInbox(host, fingerprint) {
+  const stored = (await host.storage.get("parked")) || {};
+  // Kept updates, in the order they came: { update, parkedAt }.
+  let parked = stored.tokenHash === fingerprint && Array.isArray(stored.updates)
+    ? stored.updates.filter((item) => item && item.update && Number(item.update.update_id) > 0)
+    : [];
+  // For a chat with kept updates: how often they were tried, and when they are tried next.
+  const retries = new Map();
+  // Updates handled while the place could not move past an earlier one: they come again.
+  const handledAhead = new Set();
+
+  const idOf = (update) => Number(update.update_id);
+  const save = async (next) => {
+    const changed = next.length !== parked.length || next.some((item, i) => item !== parked[i]);
+    parked = next;
+    if (changed) await host.storage.set("parked", { tokenHash: fingerprint, updates: parked });
+  };
+
+  return {
+    // waitMs is how long until a kept update is to be tried again; -1 when none is kept.
+    waitMs() {
+      if (parked.length === 0) return -1;
+      let next = Infinity;
+      for (const item of parked) {
+        const retry = retries.get(laneOf(item.update));
+        next = Math.min(next, retry ? retry.nextAt : 0);
       }
-      return 0;
-    })
-  );
-  const failed = failures.filter((id) => id > 0);
-  return failed.length > 0 ? Math.min(...failed) : 0;
+      return Math.max(0, next - Date.now());
+    },
+
+    // take handles the updates of a poll (sorted; maybe none) and the kept updates that are due.
+    // It returns the place to ask Telegram from next, or 0 when there is none to move to, and
+    // held: true when that place is an update there was no room to keep.
+    async take(updates) {
+      const now = Date.now();
+      const keptIds = new Set(parked.map((item) => idOf(item.update)));
+      const fresh = updates.filter((update) => !keptIds.has(idOf(update)) && !handledAhead.has(idOf(update)));
+
+      const stale = parked.filter((item) => now - Number(item.parkedAt || 0) > PARK_MAX_AGE_MS);
+      for (const item of stale) {
+        console.error(`update ${idOf(item.update)} could not be handled for 24 hours and is dropped`);
+      }
+      const kept = parked.filter((item) => !stale.includes(item));
+
+      const due = (lane) => {
+        const retry = retries.get(lane);
+        return !retry || retry.nextAt <= now;
+      };
+      // What is tried now, by chat: its kept updates first, then its new ones.
+      const work = new Map();
+      const add = (lane, entry) => {
+        if (!work.has(lane)) work.set(lane, []);
+        work.get(lane).push(entry);
+      };
+      const next = []; // what is kept after this round
+      for (const item of kept) {
+        const lane = laneOf(item.update);
+        if (due(lane)) add(lane, item);
+        else next.push(item);
+      }
+      const unhandled = []; // new updates that were not handled
+      for (const update of fresh) {
+        const lane = laneOf(update);
+        const item = { update, parkedAt: now };
+        // A chat whose kept updates wait takes no new one before them.
+        if (due(lane)) add(lane, item);
+        else unhandled.push(item);
+      }
+
+      await Promise.all(
+        [...work].map(async ([lane, items]) => {
+          const done = await handleLane(host, items.map((item) => item.update));
+          if (done === items.length) {
+            retries.delete(lane);
+            return;
+          }
+          const tries = ((retries.get(lane) || {}).tries || 0) + 1;
+          retries.set(lane, { tries, nextAt: Date.now() + Math.min(1000 * 2 ** Math.min(tries - 1, 16), RETRY_MAX_MS) });
+          for (const item of items.slice(done)) {
+            if (keptIds.has(idOf(item.update))) next.push(item);
+            else unhandled.push(item);
+          }
+        })
+      );
+
+      const last = updates.length > 0 ? idOf(updates[updates.length - 1]) : 0;
+      const byId = (a, b) => idOf(a.update) - idOf(b.update);
+      if (next.length + unhandled.length > PARK_LIMIT && unhandled.length > 0) {
+        // No room: the new updates that were not handled are left with Telegram, and the place
+        // stays at the first of them. Those handled after it are not run again when they come back.
+        unhandled.sort(byId);
+        const first = idOf(unhandled[0].update);
+        const left = new Set(unhandled.map((item) => idOf(item.update)));
+        for (const update of fresh) {
+          if (idOf(update) > first && !left.has(idOf(update))) handledAhead.add(idOf(update));
+        }
+        await save(next.sort(byId));
+        return { offset: first, held: true };
+      }
+      // What is kept is saved before the place moves past it.
+      await save(next.concat(unhandled).sort(byId));
+      for (const lane of [...retries.keys()]) {
+        if (!parked.some((item) => laneOf(item.update) === lane)) retries.delete(lane);
+      }
+      if (last > 0) handledAhead.clear();
+      return { offset: last > 0 ? last + 1 : 0, held: false };
+    },
+  };
 }
 
 const channel = {
@@ -764,19 +879,22 @@ const channel = {
       await host.storage.set("poll", { nextUpdateId: offset, tokenHash: fingerprint });
     };
 
+    const inbox = await createInbox(host, fingerprint);
     const timeout = pollTimeoutSeconds(host);
     let backoffMs = 1000;
     let troubled = false;
-    let stuckAt = 0;
-    let stuckTries = 0;
+    let heldTries = 0;
     for (;;) {
+      // A poll does not outlast the wait of a kept update that is to be tried again.
+      const waitMs = inbox.waitMs();
+      const pollSeconds = waitMs < 0 ? timeout : Math.max(1, Math.min(timeout, Math.ceil(waitMs / 1000)));
       let updates;
       try {
         updates = await apiOnce(
           host,
           "getUpdates",
-          { offset, timeout, allowed_updates: ["message", "callback_query"] },
-          (timeout + 15) * 1000
+          { offset, timeout: pollSeconds, allowed_updates: ["message", "callback_query"] },
+          (pollSeconds + 15) * 1000
         );
       } catch (err) {
         if (err && err.status === 401) {
@@ -796,27 +914,20 @@ const channel = {
       if (troubled) host.setStatus({ state: "online", account });
       troubled = false;
       backoffMs = 1000;
-      if (!Array.isArray(updates) || updates.length === 0) continue;
+      if (!Array.isArray(updates)) updates = [];
       updates.sort((a, b) => Number(a.update_id) - Number(b.update_id));
 
-      const failedId = await handleBatch(host, updates);
-      if (!failedId) {
-        stuckTries = 0;
-        await saveOffset(Number(updates[updates.length - 1].update_id) + 1);
-        continue;
+      // The place moves past an update that was handled, or that the inbox keeps to try again,
+      // and past no other.
+      const moved = await inbox.take(updates);
+      if (moved.offset > 0) await saveOffset(moved.offset);
+      if (moved.held) {
+        // Telegram gives the same updates again at once: wait before asking.
+        heldTries++;
+        await host.sleep(Math.min(1000 * 2 ** Math.min(heldTries - 1, 16), RETRY_MAX_MS));
+      } else {
+        heldTries = 0;
       }
-      // The place moves up to the update that failed and no further: it is fetched again, with
-      // those after it. The ones that were handled are known by their message ids and not run twice.
-      stuckTries = stuckAt === failedId ? stuckTries + 1 : 1;
-      stuckAt = failedId;
-      if (stuckTries >= UPDATE_ATTEMPTS) {
-        console.error(`update ${failedId} failed ${stuckTries} times and is given up`);
-        stuckTries = 0;
-        await saveOffset(failedId + 1);
-        continue;
-      }
-      await saveOffset(failedId);
-      await host.sleep(Math.min(1000 * 2 ** (stuckTries - 1), 15000));
     }
   },
 
