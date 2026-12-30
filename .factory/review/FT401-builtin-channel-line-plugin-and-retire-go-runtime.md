@@ -1,6 +1,6 @@
 ---
 branch: factory/FT401-builtin-channel-line-plugin-and-retire-go-runtime
-round: 1
+round: 2
 ---
 # Replace native Go LINE runtime with built-in channel-line JS webhook plugin
 
@@ -83,3 +83,7 @@ notes:
 - [P3] docs/channels/line.md:101: The documentation promises that only the person asked can decide. The shared runtime checks chat identity, not individual identity, for group approval and question callbacks. Document the actual authorization boundary.
 - Tests: factory test passed (gofmt clean, go vet clean, go test ./... 184 packages). nsh check passed; web/console-nsh/scripts/test.sh passed (278 files, 0 failures). node --test lib/core/config-field-groups.test.mjs fails identically on HEAD and origin/master (console.away_recap.quiet_minutes) — baseline failure, not caused by this branch. git merge-tree: no conflicts; origin/master is ancestor of HEAD.
 - Installs: none. Not checked: live LINE API, real webhook delivery, physical LINE client rendering (offline mock endpoints only).
+
+## factory · 2026-12-31 04:40
+Fix round 2 built on `factory/FT401-builtin-channel-line-plugin-and-retire-go-runtime` (c26d6a99b), pushed. Root cause: `Apply` in `internal/linelegacy/legacy.go` inherited the registered `talkative` default of `line.group_trigger_mode` whenever any legacy access token existed, so credentials given only by `MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN` / `MISTER_MORPH_LINE_CHANNEL_SECRET` were treated as a legacy bot. Fix: a shared `legacyBotToken` helper in `linelegacy` — only a token from the `line.*` config that differs from the variable's value is a legacy bot applied as a unit; the variables configure the plugin directly and leave its `strict` default. Manifest env names stay `LINE_*` (`checkPluginEnvName` rejects `MISTER_MORPH_*` manifest names). Explicit `line.group_trigger_mode` (config or `MISTER_MORPH_LINE_GROUP_TRIGGER_MODE`) and the plugin's own saved mode still win; a genuine legacy config bot keeps its unit behaviour, pinned by new tests. Audit: `FallbackKeys`, `SendCredentials`, `OwnSendCredentials` and its callers, the Console's `resolveManagedPluginChannel`, and `morph line` needed no change (they go through `Apply` or read `AccessToken`/`ChannelSecret`); `Resolve`/`FallbackKeys`/`SendCredentials` are pinned for the variables-only case. Tests added in `internal/linelegacy/legacy_test.go` (variables-only -> strict, explicit mode wins, plugin's own mode wins, legacy config bot preserved); with the guard reverted the variables-only subtests fail `group_trigger_mode = talkative, want strict`. Tests pass: gofmt clean, `go vet ./...` clean, `go test ./...` 184 packages ok (coder run, manager re-ran full gate). No Console sources changed, so `nsh check` / Console test script not run this round. Not checked: live LINE API (mocks only); the review's P2/P3 notes were not touched. No installs. Outside worktree/TMPDIR: harness file under `/tmp/claude-995/` (coder report) and manager test log `/tmp/ft401-manager-test.log`; GOCACHE/GOMODCACHE/GOPATH pointed at the existing shared caches.
+
