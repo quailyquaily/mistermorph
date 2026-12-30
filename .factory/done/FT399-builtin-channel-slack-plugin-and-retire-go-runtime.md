@@ -199,3 +199,7 @@ notes:
 
 ## factory · 2026-12-30 20:26
 The owner requested promotion to ready and shipment with all ready items, without a new tag. The round 4 review remains recorded as fix.
+
+## factory · 2026-12-30 21:11
+Merged as cd89b2f3eaa947c0b27297bd06d74208d435d156 into master and pushed through de3aa9747. The owner requested no tag. No linked issues or pull requests to close. The feature branch was retained.
+The owner approved shipping after the round 4 review. The P1 remains reproducible. With recording enabled, Slack acknowledged four human group messages and journaled two. The two messages that mentioned another user first were skipped. No reply was sent.
