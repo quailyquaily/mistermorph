@@ -1086,6 +1086,70 @@ func TestTelegramPluginEndToEnd(t *testing.T) {
 		t.Fatalf("a file for @ann went to %+v", lastDoc.Body)
 	}
 
+	// What the bot learned of the people it met is on their contacts, as the Go runtime left it:
+	// the username "tg:@ann" is found by, the private chat, and the groups.
+	ann, found, err := contactsSvc.GetContact(run.ctx, "tg:5")
+	if err != nil || !found || ann.TGUsername != "ann" || ann.TGUserID != 5 || ann.TGPrivateChatID != 5 || len(ann.TGGroupChatIDs) != 0 {
+		t.Fatalf("Ann's contact = %+v (found %v, err %v)", ann, found, err)
+	}
+	bob, found, err := contactsSvc.GetContact(run.ctx, "tg:6")
+	if err != nil || !found || bob.TGUsername != "bob" || len(bob.TGGroupChatIDs) != 1 || bob.TGGroupChatIDs[0] != -100123 {
+		t.Fatalf("Bob's contact = %+v (found %v, err %v), want the group he wrote in", bob, found, err)
+	}
+	decide := func(id string, decision contacts.ShareDecision) {
+		t.Helper()
+		decision.ItemID, decision.IdempotencyKey = "item-"+id, "idem-"+id
+		decision.ContentType = "application/json"
+		outcome, err := contactsSvc.SendDecision(run.ctx, time.Now().UTC(), decision, sender)
+		if err != nil || !outcome.Accepted {
+			t.Fatalf("SendDecision(%s): outcome=%+v err=%v", id, outcome, err)
+		}
+	}
+	payload := func(text string) string {
+		raw, _ := json.Marshal(map[string]string{"text": text})
+		return base64.RawURLEncoding.EncodeToString(raw)
+	}
+	decide("by-name", contacts.ShareDecision{ContactID: "tg:@ann", PayloadBase64: payload("hello by name")})
+	if _, ok := mock.said("5", "hello by name"); !ok {
+		t.Fatal("contacts_send to tg:@ann did not reach her private chat")
+	}
+	// A forum topic, named as the channel names it: the message goes into the topic.
+	decide("topic", contacts.ShareDecision{ContactID: "tg:6", ChatID: "tg:-100123/77", PayloadBase64: payload("into the topic")})
+	if call, ok := mock.said("-100123", "into the topic"); !ok || asFloat(call.Body["message_thread_id"]) != 77 {
+		t.Fatalf("contacts_send to tg:-100123/77 sent %+v (found %v), want topic 77", call.Body, ok)
+	}
+
+	// contacts_send takes a file from the workspace, which is not under the file cache. The
+	// plugin's host still reads the cache alone: the file reaches it as a copy that is removed.
+	workspace := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspace); err == nil {
+		workspace = resolved
+	}
+	report := filepath.Join(workspace, "report.txt")
+	const reportText = "REPORT_FROM_THE_WORKSPACE"
+	if err := os.WriteFile(report, []byte(reportText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shareFile := func() *contacts.ShareFile {
+		return &contacts.ShareFile{Path: report, Filename: "report.txt", Size: int64(len(reportText))}
+	}
+	decide("file", contacts.ShareDecision{ContactID: "tg:@ann", PayloadBase64: payload("the report"), File: shareFile()})
+	docs = mock.callsOf("sendDocument")
+	if doc := docs[len(docs)-1]; doc.Body["chat_id"] != "5" || doc.FileData != reportText || doc.FileName != "report.txt" || doc.Body["caption"] != "the report" {
+		t.Fatalf("the workspace file went out as %+v", doc)
+	}
+	decide("file-topic", contacts.ShareDecision{ContactID: "tg:6", ChatID: "tg:-100123/77", PayloadBase64: payload(""), File: shareFile()})
+	docs = mock.callsOf("sendDocument")
+	if doc := docs[len(docs)-1]; doc.Body["chat_id"] != "-100123" || doc.Body["message_thread_id"] != "77" || doc.FileData != reportText {
+		t.Fatalf("the workspace file for the topic went out as %+v", doc)
+	}
+	if left, _ := filepath.Glob(filepath.Join(run.cacheDir, "telegram", "outbound", "*")); len(left) != 0 {
+		t.Fatalf("copies of sent files were left in the file cache: %v", left)
+	}
+	if _, err := os.Stat(report); err != nil {
+		t.Fatalf("the workspace file itself: %v", err)
+	}
+
 	// The place in the queue is kept: after a restart the bot asks for what comes next.
 	waitForTelegram(t, "the last update confirmed", func() bool { return mock.polledWith(telegramTestToken, last+1) })
 	if logs := run.logs.String(); strings.Contains(logs, telegramTestToken) {

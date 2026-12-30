@@ -144,44 +144,50 @@ func TestRoutingSenderSendTelegramViaBus_ChatIDHintMatchGroup(t *testing.T) {
 	}
 }
 
+// A forum topic is named "tg:<chat>/<thread>" by the Telegram channel (the chat id the agent sees
+// in a topic) and "tg:<chat>_<thread>" by the bus: with no channel running, both reach the topic.
 func TestRoutingSenderSendTelegramViaBus_ChatIDHintMatchGroupTopic(t *testing.T) {
-	ctx := context.Background()
+	for i, chatID := range []string{"tg:-1007788/901", "tg:-1007788_901"} {
+		t.Run(chatID, func(t *testing.T) {
+			ctx := context.Background()
 
-	var (
-		mu        sync.Mutex
-		gotTarget any
-	)
-	sendText := func(ctx context.Context, target any, text string, opts telegrambus.SendTextOptions) error {
-		mu.Lock()
-		defer mu.Unlock()
-		gotTarget = target
-		return nil
-	}
+			var (
+				mu        sync.Mutex
+				gotTarget any
+			)
+			sendText := func(ctx context.Context, target any, text string, opts telegrambus.SendTextOptions) error {
+				mu.Lock()
+				defer mu.Unlock()
+				gotTarget = target
+				return nil
+			}
 
-	sender := newRoutingSenderForBusTest(t, sendText)
-	contentType, payloadBase64 := testEnvelopePayload(t, "hello telegram")
-	_, _, err := sender.Send(ctx, contacts.Contact{
-		ContactID:       "tg:@alice",
-		Kind:            contacts.KindHuman,
-		Channel:         contacts.ChannelTelegram,
-		TGPrivateChatID: 12345,
-		TGGroupChatIDs:  []int64{-1007788},
-	}, contacts.ShareDecision{
-		ContactID:      "tg:@alice",
-		ChatID:         "tg:-1007788_901",
-		ItemID:         "cand_hint_group_topic",
-		ContentType:    contentType,
-		PayloadBase64:  payloadBase64,
-		IdempotencyKey: "manual:tg:hint-group-topic",
-	})
-	if err != nil {
-		t.Fatalf("Send() error = %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	wantTarget := telegrambus.DeliveryTarget{ChatID: -1007788, MessageThreadID: 901}
-	if gotTarget != wantTarget {
-		t.Fatalf("target mismatch: got %#v want %#v", gotTarget, wantTarget)
+			sender := newRoutingSenderForBusTest(t, sendText)
+			contentType, payloadBase64 := testEnvelopePayload(t, "hello telegram")
+			_, _, err := sender.Send(ctx, contacts.Contact{
+				ContactID:       "tg:@alice",
+				Kind:            contacts.KindHuman,
+				Channel:         contacts.ChannelTelegram,
+				TGPrivateChatID: 12345,
+				TGGroupChatIDs:  []int64{-1007788},
+			}, contacts.ShareDecision{
+				ContactID:      "tg:@alice",
+				ChatID:         chatID,
+				ItemID:         fmt.Sprintf("cand_hint_group_topic_%d", i),
+				ContentType:    contentType,
+				PayloadBase64:  payloadBase64,
+				IdempotencyKey: fmt.Sprintf("manual:tg:hint-group-topic-%d", i),
+			})
+			if err != nil {
+				t.Fatalf("Send() error = %v", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			wantTarget := telegrambus.DeliveryTarget{ChatID: -1007788, MessageThreadID: 901}
+			if gotTarget != wantTarget {
+				t.Fatalf("target mismatch: got %#v want %#v", gotTarget, wantTarget)
+			}
+		})
 	}
 }
 
@@ -736,7 +742,8 @@ func TestRoutingSenderSendTelegramThroughTheRunningChannel(t *testing.T) {
 		wantPeer string
 	}{
 		{name: "private chat", contact: contacts.Contact{ContactID: "tg:12345", TGPrivateChatID: 12345}, wantPeer: "tg:12345"},
-		{name: "forum topic", contact: contacts.Contact{ContactID: "tg:@alice", TGPrivateChatID: 12345, TGGroupChatIDs: []int64{-1007788}}, chatID: "tg:-1007788_901", wantPeer: "tg:-1007788/901"},
+		{name: "forum topic", contact: contacts.Contact{ContactID: "tg:@alice", TGPrivateChatID: 12345, TGGroupChatIDs: []int64{-1007788}}, chatID: "tg:-1007788/901", wantPeer: "tg:-1007788/901"},
+		{name: "forum topic as the bus keys it", contact: contacts.Contact{ContactID: "tg:@alice", TGPrivateChatID: 12345, TGGroupChatIDs: []int64{-1007788}}, chatID: "tg:-1007788_901", wantPeer: "tg:-1007788/901"},
 		{name: "username", contact: contacts.Contact{ContactID: "tg:@Alice"}, wantPeer: "tg:@Alice"},
 	}
 	for i, tt := range tests {

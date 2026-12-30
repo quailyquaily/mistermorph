@@ -571,6 +571,35 @@ func TestExecuteContactsSendBatchHonorsExplicitTelegramChatID(t *testing.T) {
 	}
 }
 
+// In a Telegram forum topic the chat id the agent sees is "tg:<chat>/<thread>": contacts_send takes
+// it, finds the group among the contact's chats, and hands the sender the topic.
+func TestExecuteContactsSendKeepsTelegramForumTopic(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
+	svc := contacts.NewService(contacts.NewStore(filepath.Join(t.TempDir(), "contacts")))
+	if _, err := svc.UpsertContact(ctx, contacts.Contact{
+		ContactID: "tg:6", Kind: contacts.KindHuman, Channel: contacts.ChannelTelegram, TGUsername: "bob", TGUserID: 6, TGGroupChatIDs: []int64{-100123},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, chatID := range []string{"tg:-100123/77", "tg:-100123_77"} {
+		t.Run(chatID, func(t *testing.T) {
+			params := map[string]any{"contact_id": "tg:@bob", "chat_id": chatID, "message_text": "Review posted"}
+			contactIDs, err := parseContactsSendContactIDs(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sender := &recordingContactsSendSender{}
+			if _, err := executeContactsSendResolved(ctx, params, contactIDs, chatID, nil, svc, sender, now, contactsSendPolicy); err != nil {
+				t.Fatalf("executeContactsSendResolved() error = %v", err)
+			}
+			if len(sender.calls) != 1 || sender.calls[0].decision.ChatID != chatID {
+				t.Fatalf("sender calls = %+v, want one with chat_id %s", sender.calls, chatID)
+			}
+		})
+	}
+}
+
 func TestExecuteContactsSendBatchRejectsExplicitChatUnavailableToRecipient(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 7, 18, 1, 5, 0, 0, time.UTC)

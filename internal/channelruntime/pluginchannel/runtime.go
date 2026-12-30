@@ -620,7 +620,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			senderKind = contacts.KindAgent
 		}
 		ev.SenderUsername = contacts.NormalizePluginChannelUsername(ev.SenderUsername)
-		sender := contacts.InboundSender{Channel: channelID, UserID: ev.SenderID, Username: ev.SenderUsername}
+		sender := contacts.InboundSender{Channel: channelID, UserID: ev.SenderID, Username: ev.SenderUsername, ChatID: ev.ChatID, ChatType: ev.ChatType}
 		_, _ = contactsService.ObservePluginChannelSender(deliverCtx, sender, senderKind, firstNonEmpty(ev.SenderName, ev.SenderUsername, ev.SenderID), sentAt)
 
 		text := strings.TrimSpace(ev.Text)
@@ -1007,6 +1007,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	unregisterLive := livesend.Register(channelID, &pluginLiveSender{
 		channelID:        channelID,
 		host:             host,
+		fileCacheDir:     fileCacheDir,
+		maxFileBytes:     spec.MaxFileBytes,
 		hasSendProactive: hasSendProactive,
 		canSendFile:      hasSendFile && spec.HasCapability(plugins.ChannelCapFiles),
 		hasNotifyTargets: hasNotifyTargets,
@@ -1496,8 +1498,12 @@ func (s *pluginReplyStreamSink) Abort(_ context.Context, _ error) error {
 }
 
 type pluginLiveSender struct {
-	channelID        string
-	host             *jsHost
+	channelID string
+	host      *jsHost
+	// fileCacheDir is the only folder the plugin's host reads a file to upload from, and
+	// maxFileBytes the largest file the channel takes (0: no limit of its own).
+	fileCacheDir     string
+	maxFileBytes     int64
 	hasSendProactive bool
 	canSendFile      bool
 	hasNotifyTargets bool
@@ -1592,12 +1598,19 @@ func (l *pluginLiveSender) SendFile(ctx context.Context, target, filePath, filen
 	if chatID == "" {
 		chatID = peer
 	}
+	// The plugin's host uploads files of the file cache only. A file the caller checked that
+	// lies elsewhere (contacts_send takes one from the workspace) is handed over as a copy there.
+	sendPath, discard, err := stageOutboundFile(l.fileCacheDir, l.channelID, filePath, filename, l.maxFileBytes)
+	if err != nil {
+		return err
+	}
+	defer discard()
 	return l.host.CallHook(ctx, "sendFile", SendFileRequest{
 		ChatID:   chatID,
 		Target:   trimmedTarget,
 		Protocol: proto,
 		PeerID:   peer,
-		Path:     filePath,
+		Path:     sendPath,
 		Name:     filename,
 		Caption:  caption,
 		As:       SendAsFile,

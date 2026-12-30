@@ -51,7 +51,9 @@ func Normalize(raw string) (string, bool) {
 	return protocol + ":" + id, true
 }
 
-// ParseTelegramChatIDHint parses "tg:<int64>" and "tg:<int64>_<message_thread_id>" chat hints.
+// ParseTelegramChatIDHint parses "tg:<int64>" and the chat hint of a forum topic,
+// "tg:<int64>/<message_thread_id>" (as the Telegram channel names a topic) or
+// "tg:<int64>_<message_thread_id>" (as the bus keys one), and returns the chat's id.
 // Empty input returns (0, false, nil).
 func ParseTelegramChatIDHint(raw string) (int64, bool, error) {
 	value := strings.TrimSpace(raw)
@@ -61,22 +63,30 @@ func ParseTelegramChatIDHint(raw string) (int64, bool, error) {
 	if !strings.HasPrefix(strings.ToLower(value), "tg:") {
 		return 0, true, fmt.Errorf("invalid chat_id: %s", strings.TrimSpace(raw))
 	}
-	value = strings.TrimSpace(value[len("tg:"):])
-	parts := strings.Split(value, "_")
-	if len(parts) > 2 {
-		return 0, true, fmt.Errorf("invalid chat_id: %s", strings.TrimSpace(raw))
-	}
-	chatID, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+	chatText, threadText, hasThread := SplitTelegramChatThread(value[len("tg:"):])
+	chatID, err := strconv.ParseInt(chatText, 10, 64)
 	if err != nil || chatID == 0 {
 		return 0, true, fmt.Errorf("invalid chat_id: %s", strings.TrimSpace(raw))
 	}
-	if len(parts) == 2 {
-		messageThreadID, threadErr := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+	if hasThread {
+		messageThreadID, threadErr := strconv.ParseInt(threadText, 10, 64)
 		if threadErr != nil || messageThreadID <= 0 {
 			return 0, true, fmt.Errorf("invalid chat_id: %s", strings.TrimSpace(raw))
 		}
 	}
 	return chatID, true, nil
+}
+
+// SplitTelegramChatThread splits the id of a Telegram chat that may name a forum topic,
+// "<chat>/<thread>" or "<chat>_<thread>", at the first of the two separators. hasThread is false
+// for a chat id alone.
+func SplitTelegramChatThread(id string) (chat, thread string, hasThread bool) {
+	id = strings.TrimSpace(id)
+	at := strings.IndexAny(id, "/_")
+	if at < 0 {
+		return id, "", false
+	}
+	return strings.TrimSpace(id[:at]), strings.TrimSpace(id[at+1:]), true
 }
 
 // ParseSlackChatIDHint parses "slack:<team_id>:<channel_id>" chat hints.
