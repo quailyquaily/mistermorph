@@ -6,6 +6,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
 	"github.com/quailyquaily/mistermorph/internal/pluginjs"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 )
@@ -45,7 +46,9 @@ type RunOptions struct {
 	Poke                          daemonruntime.PokeFunc
 	CronRun                       daemonruntime.CronRunFunc
 	Orchestration                 plugins.Orchestrator
-	OnStatusChange                func(StatusReport)
+	// JobTriggers, when set, starts the jobs whose message triggers watch a chat of this channel.
+	JobTriggers    *jobtriggers.Dispatcher
+	OnStatusChange func(StatusReport)
 }
 
 type SendTextRequest struct {

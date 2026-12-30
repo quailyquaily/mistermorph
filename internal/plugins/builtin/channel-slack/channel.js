@@ -144,6 +144,11 @@ function parseTarget(host, raw) {
       throw new Error(`slack workspace ${team} is not in allowed_team_ids`);
     }
   }
+  // A person of another workspace is not this workspace's person of the same ID: a direct message
+  // is never opened for one here.
+  if (team && self.teamId && team !== self.teamId && isUserId(id)) {
+    throw new Error(`slack user ${team}:${id} is not in this bot's workspace (${self.teamId})`);
+  }
   return { team, id, thread };
 }
 
@@ -747,16 +752,6 @@ export default {
 
   async sendProactive(host, req) {
     const target = req.target || req.peerId;
-    if (req.filePath) {
-      return this.sendFile(host, {
-        chatId: target,
-        target,
-        path: req.filePath,
-        name: req.fileName || "attachment",
-        size: req.fileSize,
-        caption: req.caption || req.text || "",
-      });
-    }
     for (const part of splitText(req.text, host.channel.maxTextLength)) {
       await postMessage(host, target, { text: toMrkdwn(part), mrkdwn: true });
     }

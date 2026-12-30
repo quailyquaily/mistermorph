@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
@@ -24,7 +27,9 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/filecache"
 	"github.com/quailyquaily/mistermorph/internal/grouptrigger"
+	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
@@ -626,6 +631,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		conversationKey := channelID + ":" + ev.ChatID
 
 		if ev.Mode != "mention" {
+			// Jobs that watch this chat start here, before anything decides whether the agent answers.
+			opts.JobTriggers.HandleAsync(jobTriggerMessage(channelID, spec.ContactProtocols[0], userProto, ev, sentAt))
 			// Group addressing check before unsupported replies / commands / media downloads:
 			if ev.ChatType == "group" {
 				cmd, _ := chatcommands.ParseCommand(text)
@@ -825,7 +832,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			Group:           ev.ChatType == "group" || ev.Mode == "mention",
 			Sender:          sender,
 		})
-		if ev.ChatType != "group" && ev.Mode != "mention" && isConfiguredOwnerSender(opts.Config, ev.SenderID) {
+		if ev.ChatType != "group" && ev.Mode != "mention" && (ev.SenderIsOwner || isConfiguredOwnerSender(opts.Config, ev.SenderID)) {
 			taskAud = audience.Owner()
 		}
 		chatKind := "private"
@@ -1004,6 +1011,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	unregisterLive := livesend.Register(channelID, &pluginLiveSender{
 		channelID:        channelID,
 		host:             host,
+		fileCacheDir:     fileCacheDir,
+		maxFileBytes:     spec.MaxFileBytes,
 		hasSendProactive: hasSendProactive,
 		canSendFile:      hasSendFile && spec.HasCapability(plugins.ChannelCapFiles),
 		hasNotifyTargets: hasNotifyTargets,
@@ -1296,6 +1305,7 @@ func executePluginTask(
 					ChatID:  j.ChatID,
 					Path:    filePath,
 					Name:    fileName,
+					Size:    fileSize(filePath),
 					Caption: caption,
 					As:      as,
 				}, nil)
@@ -1357,8 +1367,10 @@ func executePluginTask(
 				})
 			}
 		},
-		PlanStepUpdate:         planStepUpdate,
-		SteerSource:            steerSource,
+		PlanStepUpdate: planStepUpdate,
+		SteerSource:    steerSource,
+		// A chat with other people in it sends to a contact only when the message asks for it.
+		ContactsSendOptIn:      chatKind == "group",
 		ImageToolScope:         j.ConversationKey,
 		ImageToolRetention:     toolsutil.ImageToolRetentionCountdown,
 		ContextCheckpointStore: checkpoint.Store,
@@ -1495,6 +1507,8 @@ func (s *pluginReplyStreamSink) Abort(_ context.Context, _ error) error {
 type pluginLiveSender struct {
 	channelID        string
 	host             *jsHost
+	fileCacheDir     string
+	maxFileBytes     int64
 	hasSendProactive bool
 	canSendFile      bool
 	hasNotifyTargets bool
@@ -1528,8 +1542,8 @@ func isConfiguredOwnerSender(cfg map[string]any, senderID string) bool {
 		if !ok || raw == nil {
 			continue
 		}
-		for _, part := range strings.Split(fmt.Sprint(raw), ",") {
-			if strings.TrimSpace(part) == senderID {
+		for _, part := range strings.FieldsFunc(fmt.Sprint(raw), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+			if part == senderID {
 				return true
 			}
 		}
@@ -1589,16 +1603,104 @@ func (l *pluginLiveSender) SendFile(ctx context.Context, target, filePath, filen
 	if chatID == "" {
 		chatID = peer
 	}
+	// The host's file functions read from the file cache only. A file from elsewhere (a workspace
+	// file contacts_send was allowed to send) is copied in for the length of the send.
+	staged, cleanup, err := stageInFileCache(l.fileCacheDir, filePath, filename, l.maxFileBytes)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	return l.host.CallHook(ctx, "sendFile", SendFileRequest{
 		ChatID:   chatID,
 		Target:   trimmedTarget,
 		Protocol: proto,
 		PeerID:   peer,
-		Path:     filePath,
+		Path:     staged,
 		Name:     filename,
+		Size:     fileSize(staged),
 		Caption:  caption,
 		As:       SendAsFile,
 	}, nil)
+}
+
+// fileSize is the size of the file at path, or 0 when it cannot be read.
+func fileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	return info.Size()
+}
+
+// stageInFileCache returns a path under cacheDir that holds the file at path: path itself when it
+// is already there, else a private copy that cleanup removes. The copy is of a regular file no
+// larger than maxBytes (when set), and what the host is given is checked like any cache file.
+func stageInFileCache(cacheDir, path, filename string, maxBytes int64) (string, func(), error) {
+	noop := func() {}
+	cacheDir = strings.TrimSpace(cacheDir)
+	if cacheDir == "" {
+		return path, noop, nil
+	}
+	if resolved, err := filecache.ResolveFile(cacheDir, path, maxBytes); err == nil {
+		return resolved, noop, nil
+	}
+	src, err := os.Open(path)
+	if err != nil {
+		return "", noop, err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return "", noop, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", noop, fmt.Errorf("path is not a regular file: %s", path)
+	}
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return "", noop, fmt.Errorf("file too large to send (>%d bytes): %s", maxBytes, path)
+	}
+	root := filepath.Join(cacheDir, "outbound")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", noop, err
+	}
+	dir, err := os.MkdirTemp(root, "send-")
+	if err != nil {
+		return "", noop, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	name := filecache.SanitizeFilename(firstNonEmpty(filename, filepath.Base(path)))
+	if name == "" {
+		name = "file"
+	}
+	dstPath := filepath.Join(dir, name)
+	dst, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		cleanup()
+		return "", noop, err
+	}
+	limit := info.Size()
+	if maxBytes > 0 {
+		limit = maxBytes
+	}
+	// One byte more than allowed is read, so a file that grew after it was measured is refused.
+	n, copyErr := io.Copy(dst, io.LimitReader(src, limit+1))
+	closeErr := dst.Close()
+	if copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr == nil && maxBytes > 0 && n > maxBytes {
+		copyErr = fmt.Errorf("file too large to send (>%d bytes): %s", maxBytes, path)
+	}
+	if copyErr != nil {
+		cleanup()
+		return "", noop, copyErr
+	}
+	resolved, err := filecache.ResolveFile(cacheDir, dstPath, maxBytes)
+	if err != nil {
+		cleanup()
+		return "", noop, err
+	}
+	return resolved, cleanup, nil
 }
 
 func (l *pluginLiveSender) NotifyTargets() []string {
@@ -1753,6 +1855,26 @@ func dispatchPluginCommand(
 		return strings.TrimSpace(result.Reply), true
 	}
 	return "", true
+}
+
+// jobTriggerMessage is a message as a job's message trigger sees it. The chat is named as a job's
+// chat_id names one: "<protocol>:<chat>". A chat within a chat ("<chat>/<thread>", a Slack thread)
+// is also its parent, which is what a job watches.
+func jobTriggerMessage(channelID, chatProto, userProto string, ev InboundEvent, sentAt time.Time) jobtriggers.Message {
+	msg := jobtriggers.Message{
+		Channel:     channelID,
+		ChatIDs:     []string{chatProto + ":" + ev.ChatID},
+		MessageID:   ev.MessageID,
+		SenderID:    userProto + ":" + ev.SenderID,
+		SenderName:  firstNonEmpty(ev.SenderName, ev.SenderUsername),
+		SenderIsBot: ev.SenderIsBot,
+		SentAt:      sentAt,
+		Text:        strings.TrimSpace(ev.Text),
+	}
+	if parent, thread, ok := strings.Cut(ev.ChatID, "/"); ok && parent != "" && thread != "" {
+		msg.ChatIDs = append(msg.ChatIDs, chatProto+":"+parent)
+	}
+	return msg
 }
 
 // voiceMIMEType is the type to transcribe a voice message or audio file as: the one the download
