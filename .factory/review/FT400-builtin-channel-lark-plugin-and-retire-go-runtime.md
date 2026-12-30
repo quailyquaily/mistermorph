@@ -1,3 +1,7 @@
+---
+branch: factory/FT400-builtin-channel-lark-plugin-and-retire-go-runtime
+round: 1
+---
 # Replace native Go Lark/Feishu runtime with built-in channel-lark JS plugin and drop oapi-sdk-go
 
 ## factory · 2026-12-30 09:40
@@ -46,3 +50,13 @@ Create `internal/plugins/builtin/channel-lark` with `.morph-plugin/plugin.json`,
 
 ## factory · 2026-12-31 00:19
 Moved from backlog/ to new/ at the owner's request on 2026-12-31.
+
+## factory · plan · 2026-12-31 01:04
+**Behaviour:** `morph lark` and the plugin runtime obtain a tenant token, fetch the WS endpoint, connect over binary `openWebSocket`, ping on the ClientConfig interval, ack data frames with `{"code":200}` within 3s, and dispatch `im.message.receive_v1` / `card.action.trigger` as normalized inbound messages. Send paths map photo/voice/file to Feishu image/audio/file uploads; proactive `lark:oc_...` and `lark_user:ou_...` route by receive_id_type. Empty `allowed_chat_ids` allows all chats. Legacy `lark.*` Viper keys still configure the plugin; missing app_id/app_secret is a clear run error, not a panic. First run and error cases follow the channel-slack plugin's restart-on-drop pattern.
+**Design:** JS owns the Feishu wire protocol — the `pbbp2.Frame` codec is isolated in small pure functions so it is testable offline against a mock WS/HTTP pair. Go owns only registration (unreserve, contact defaults), legacy fallback (`internal/larklegacy`), `morph lark` compat wrapper, Console PluginConfigSection migration, and livesend preference with `internal/larkapi` HTTP fallback for chatinfo/offline sending. Invariant: no `oapi-sdk-go` import remains; `internal/larkapi` does not depend on the SDK.
+**Scope:** Built-in plugin `internal/plugins/builtin/channel-lark`, unreserve + contact defaults, compat rewiring, delete `internal/channelruntime/lark/` and `tools/lark/`, `go mod tidy`, tests and docs. Out of scope: LINE/WeChat/Mixin items; `internal/bus/adapters/lark` only if it has no remaining caller.
+**Decisions:** Follow the on-master channel-slack/telegram wiring for builtin registration, legacy fallback, command wrapper and livesend. Manifest env names use `LARK_APP_ID`/`LARK_APP_SECRET` (manifest env names may not start with `MISTER_MORPH_`); `MISTER_MORPH_LARK_*` and `lark.*` remain fallbacks — recorded here as it differs from the item wording.
+**Checking:** New offline `lark_plugin_test.go` (frame ping/event/fragmentation, ack, text/post/image/audio inbound, photo/voice/file sends, approvals/questions cards, proactive send); full `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`; `nsh check` + `web/console-nsh/scripts/test.sh` since Console sources change. Live Feishu tenant not available: protocol behaviour checked only against mocks.
+
+## factory · 2026-12-31 01:04
+Built on `factory/FT400-builtin-channel-lark-plugin-and-retire-go-runtime` (1b7b71940, ab1571f0b, ac0049e49), pushed. Tests pass: gofmt clean, `go vet ./...` clean, `go test ./...` 182 packages ok, `nsh check` clean, Console test script 278 files 0 failed. Not checked: live Feishu/Lark tenant (frame protocol, cards, emoji types, uploads verified only against offline mocks); Console UI changed but was not looked at in a browser (headless tests only); demos tidied but not built/run. No installs beyond repo-pinned dependencies. Decisions: manifest env names are `LARK_APP_ID`/`LARK_APP_SECRET` with `MISTER_MORPH_LARK_*` + `lark.*` fallbacks (see plan); `internal/bus/adapters/lark` deleted (no caller left); `integration/channel_bots.go` untouched (no Lark bot there); Lark prompt block removed like Slack's. One pre-existing-looking failure outside the required test script: `config-field-groups.test.mjs` 1/4 on `console.away_recap.quiet_minutes`, untouched by this change and not re-verified on base.
