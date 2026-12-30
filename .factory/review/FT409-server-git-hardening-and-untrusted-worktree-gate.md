@@ -1,3 +1,7 @@
+---
+branch: factory/FT409-server-git-hardening-and-untrusted-worktree-gate
+round: 1
+---
 # Harden server-side Git execution and gate untrusted managed worktrees
 
 ## factory · 2026-12-30 20:58
@@ -40,3 +44,16 @@ Centralize and harden all server-managed `git` subprocess invocations against ma
   - Verify `CreateWorktree` with `Untrusted: true` skips `.worktreeinclude` files, persists `Untrusted` + `UntrustedSource`, and surfaces the untrusted warning in `CreateWorktree` and `InspectWorktree`.
   - Verify creating a child worktree from an untrusted worktree's directory or branch automatically inherits `Untrusted` and `UntrustedSource`.
   - Verify `TrustWorktree` and `POST /workspace/worktrees/{id}/trust` clear `Untrusted`, materialize missing `.worktreeinclude` entries without overwriting existing worktree files, and behave idempotently on repeat calls.
+
+## factory · plan · 2026-12-30 22:01
+Behaviour: trusted (default) keeps today's worktree behaviour behind the hardened runner. Untrusted create: worktree created, DB row untrusted=1 + source, zero .worktreeinclude files, warning in create result and inspection; child worktrees inherit from source dir inside an untrusted worktree or from BaseRef matching its branch on the same repo root. TrustWorktree / POST trust: materialize missing .worktreeinclude entries only, clear flags, idempotent when already trusted, BlockerNotManaged/404 for unknown IDs. Cancelled queued git calls abort without starting a process or leaking a slot.
+Design: new internal/gitexec owns argv prefix (-c core.quotepath=false -c core.fsmonitor=false), env sanitisation (strip redirecting GIT_* by default, GIT_TERMINAL_PROMPT=0 always, custom Env preserved otherwise), and a 6-slot priority semaphore (High > Normal > Background). Callers keep Dir/args/parsing/errors and propagate priority via context, acquiring per single git invocation to avoid re-entrant deadlock. agentdb owns the untrusted/untrusted_source migration; workspace.Store owns inheritance, gating and non-clobbering trust materialisation; daemonruntime/consolecmd own HTTP shape only.
+Scope: internal/gitexec (new), all server git call sites in internal/workspace/worktree.go, internal/plugins/workspace.go, internal/plugins/store.go, internal/plugins/preview.go, cmd/mistermorph/consolecmd/orchestration.go (plus background ListWorktrees in worktrees.go), agentdb migration, workspace trust gate, daemonruntime POST /workspace/worktrees/{id}/trust wiring, and tests. Out: user/agent bash git use, Console UI, config keys.
+Decisions: default concurrency 6; gitexec API Run(ctx, Options{Dir,Env,Args,Priority}) acquiring per invocation; inherited source = parent UntrustedSource verbatim if set else "worktree:<parentID>"; trust materialises missing descendants inside existing real directories without overwriting existing files/symlinks.
+Checking: gitexec unit tests (flags/env, fsmonitor canary, non-ASCII paths, priority order, cancellation); agentdb legacy migration; workspace untrusted skip/inherit/trust-no-clobber/idempotent; daemonruntime + consolecmd trust route 200/404 and field parity. Factory test: gofmt clean, go vet ./..., go test ./... .
+
+## factory · 2026-12-30 22:01
+Built on factory/FT409-server-git-hardening-and-untrusted-worktree-gate (09677d84b, 349d3b41b), pushed. Tests pass (factory test, including full go test ./... re-run by manager; -race on gitexec/agentdb/workspace by coder).
+Decisions: per-invocation semaphore slot with priority propagated via context (no held outer slot, no re-entrant deadlock); child inherits parent UntrustedSource or worktree:<parentID> fallback; trust fills missing entries inside existing real directories without clobbering. Toolchain: GOTOOLCHAIN=auto used (cached go1.27.5; user GOENV pinned older).
+Installs: none (non-pinned).
+Not checked: Windows/macOS COW/filesystem paths on this Linux host. No UI changed.
