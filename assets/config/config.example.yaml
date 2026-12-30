@@ -926,8 +926,9 @@ slack:
   # Legacy channel allowlist fallback when plugin `allowed_channel_ids` is unset.
   # Also used as heartbeat notification targets when `owner_user_ids` is unset on `channel-slack`.
   allowed_channel_ids: []
-  # Legacy group trigger mode fallback when running on legacy `slack.bot_token` (`strict` | `smart` | `talkative`).
-  # When configured directly on `channel-slack`, the plugin's own `group_trigger_mode` (default "strict") is used.
+  # Legacy group trigger mode fallback (`strict` | `smart` | `talkative`).
+  # Applies when `channel-slack` leaves `group_trigger_mode` unset and either runs on a legacy bot token
+  # or explicitly sets `slack.group_trigger_mode`.
   group_trigger_mode: "talkative"
   # Record every group message to the shared journal, also those that do not trigger a reply.
   record_untriggered: true

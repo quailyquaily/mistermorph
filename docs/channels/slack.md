@@ -8,7 +8,7 @@ Mister Morph ships a built-in JavaScript (`moejs`) channel plugin for Slack (`ch
   - Used for OAuth token exchange (`code -> token`).
   - Cannot be used directly to run Slack Socket Mode.
 - Bot Token (`xoxb-...`)
-  - Used for Slack Web API calls (`auth.test`, `chat.postMessage`, `chat.update`, `files.*`, `reactions.add`, `users.info`).
+  - Used for Slack Web API calls (`auth.test`, `conversations.open`, `chat.postMessage`, `chat.update`, `files.*`, `reactions.add`, `users.info`).
   - Configured as `bot_token` on `channel-slack` (env: `SLACK_BOT_TOKEN`; legacy fallback: `slack.bot_token` or `MISTER_MORPH_SLACK_BOT_TOKEN`).
 - App Token (`xapp-...`)
   - Used by Socket Mode to open the dynamic WebSocket URL (`apps.connections.open`).
@@ -37,6 +37,7 @@ Required **Bot Token Scopes** (`xoxb-...`):
 - `app_mentions:read`
 - `channels:history`, `groups:history`, `im:history`, `mpim:history`
 - `channels:read`, `groups:read`, `im:read`, `mpim:read`
+- `im:write` (opening direct messages for proactive `contacts_send`, notifications, and DM file uploads via `conversations.open`)
 - `chat:write`
 - `files:read` (inbound images, voice clips, and files)
 - `files:write` (`send_file` and file `contacts_send`)
