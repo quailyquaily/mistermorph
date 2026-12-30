@@ -190,12 +190,16 @@ func ConsoleFields() []Field {
 	}
 
 	groupTrigger := []string{"smart", "strict", "talkative"}
-	for _, channel := range []string{"telegram", "slack", "line", "lark"} {
+	for _, channel := range []string{"telegram", "slack", "discord", "line", "lark"} {
 		fields = append(fields,
-			Field{Path: channel + ".group_trigger_mode", Kind: KindString, ApplyMode: ApplyRuntimeRestart, Enum: groupTrigger},
 			Field{Path: channel + ".record_untriggered", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
 			Field{Path: channel + ".addressing_confidence_threshold", Kind: KindFloat, ApplyMode: ApplyRuntimeRestart, Min: &zero, Max: &one},
 			Field{Path: channel + ".addressing_interject_threshold", Kind: KindFloat, ApplyMode: ApplyRuntimeRestart, Min: &zero, Max: &one},
+		)
+	}
+	for _, channel := range []string{"telegram", "slack", "line", "lark"} {
+		fields = append(fields,
+			Field{Path: channel + ".group_trigger_mode", Kind: KindString, ApplyMode: ApplyRuntimeRestart, Enum: groupTrigger},
 			Field{Path: channel + ".task_timeout", Kind: KindDuration, ApplyMode: ApplyRuntimeRestart},
 			Field{Path: channel + ".max_concurrency", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &one},
 			Field{Path: channel + ".serve_listen", Kind: KindString, ApplyMode: ApplyProcessRestart},

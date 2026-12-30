@@ -953,6 +953,15 @@ slack:
   # Protected by server.auth_token.
   serve_listen: ""
 
+# Discord group settings. Select the trigger mode in the channel-discord plugin.
+discord:
+  # Save group messages even when the bot does not respond.
+  record_untriggered: false
+  # Smart mode replies at or above this confidence.
+  addressing_confidence_threshold: 0.6
+  # Talkative mode joins above this interjection score.
+  addressing_interject_threshold: 0.6
+
 # LINE bot mode (`morph line`, webhook, group + private in V1).
 line:
   # LINE Messaging API base URL (override for mock/testing only).

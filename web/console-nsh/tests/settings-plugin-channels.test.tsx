@@ -104,6 +104,9 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
   // The channel drawer hides the plugin manifest description and forwards field placeholders.
   await app.press("id:settings-channel-plugin:discord");
   await app.waitFor("id:settings-channel-plugin-discord");
+  await app.waitFor("id:setting-discord.record_untriggered-switch");
+  expect(app.shows("id:setting-discord.addressing_confidence_threshold")).toBe(false);
+  expect(app.shows("id:setting-discord.addressing_interject_threshold")).toBe(false);
   expect(app.shows("id:settings-channel-plugin-enable")).toBe(false);
   expect(app.shows("text:Discord Gateway v10 JS channel plugin.")).toBe(false);
   await app.waitFor("id:settings-channel-run-in-console-switch");
@@ -323,7 +326,7 @@ test("Telegram is a built-in channel plugin: one tile, the plugin's own fields, 
       { key: "bot_token", label: "Bot Token", type: "secret", required: true },
       { key: "allowed_chat_ids", label: "Allowed Chat IDs", type: "string" },
     ],
-    config: { allowed_chat_ids: "42" },
+    config: { allowed_chat_ids: "42", group_trigger_mode: "talkative" },
     config_secrets: { bot_token: { configured: true, source: "file" } },
     config_missing: [],
   };
@@ -349,6 +352,9 @@ test("Telegram is a built-in channel plugin: one tile, the plugin's own fields, 
 
   await app.press("id:settings-channel-plugin:telegram");
   await app.waitFor("id:settings-channel-plugin-telegram");
+  await app.waitFor("id:setting-telegram.record_untriggered-switch");
+  await app.waitFor("id:setting-telegram.addressing_interject_threshold");
+  expect(app.shows("id:setting-telegram.addressing_confidence_threshold")).toBe(false);
   await app.waitFor("text:Allowed Chat IDs");
   expect(app.shows("id:settings-telegram-allowed_chat_ids_text")).toBe(false);
   expect(app.shows("id:settings-telegram-group-trigger")).toBe(false);
@@ -465,7 +471,7 @@ test("Slack is a plugin channel: one tile, the plugin's fields, and a legacy run
       { key: "owner_user_ids", label: "Owner User IDs", type: "string" },
       { key: "base_url", label: "API Base URL", type: "string" },
     ],
-    config: { allowed_team_ids: "T1" },
+    config: { allowed_team_ids: "T1", group_trigger_mode: "smart" },
     // The tokens set before the plugin existed (slack.bot_token, slack.app_token) still count.
     config_secrets: { bot_token: { configured: true, source: "legacy" }, app_token: { configured: true, source: "legacy" } },
     config_missing: [],
@@ -494,6 +500,9 @@ test("Slack is a plugin channel: one tile, the plugin's fields, and a legacy run
 
   await app.press("id:settings-channel-plugin:slack");
   await app.waitFor("id:settings-channel-plugin-slack");
+  await app.waitFor("id:setting-slack.record_untriggered-switch");
+  await app.waitFor("id:setting-slack.addressing_confidence_threshold");
+  expect(app.shows("id:setting-slack.addressing_interject_threshold")).toBe(false);
   for (const label of ["Bot Token", "App Token", "Group Trigger Mode", "Allowed Team IDs", "Allowed Channel IDs", "Owner User IDs", "API Base URL"]) {
     await app.waitFor(`text:${label}`);
   }

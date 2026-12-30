@@ -613,6 +613,7 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 			statusFn(st.State)
 		},
 	}
+	channelopts.ApplyGroupTriggerSettings(&runOpts, reader)
 	if channelID == blueskylegacy.ChannelID {
 		// The run keys of the retired Go runtime (bluesky.task_timeout, bluesky.max_concurrency).
 		legacy := blueskylegacy.RunSettingsFrom(reader)
@@ -626,18 +627,11 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 	} else if channelID == telegramlegacy.ChannelID {
 		// The telegram.* keys that say how the channel runs still hold.
 		legacy := telegramlegacy.RunSettingsFromReader(reader)
-		runOpts.RecordUntriggered = legacy.RecordUntriggered
 		if legacy.TaskTimeout > 0 {
 			runOpts.TaskTimeout = legacy.TaskTimeout
 		}
 		if legacy.MaxConcurrency > 0 {
 			runOpts.MaxConcurrency = legacy.MaxConcurrency
-		}
-		if legacy.AddressingConfidenceThreshold > 0 {
-			runOpts.AddressingConfidenceThreshold = legacy.AddressingConfidenceThreshold
-		}
-		if legacy.AddressingInterjectThreshold > 0 {
-			runOpts.AddressingInterjectThreshold = legacy.AddressingInterjectThreshold
 		}
 	} else if whatsapplegacy.IsBuiltin(plugin) {
 		// The whatsapp.* limits the Go runtime read still hold for the plugin.
@@ -651,18 +645,11 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 	} else if slacklegacy.IsBuiltin(plugin) {
 		// The slack.* keys that configure the run and not the plugin are still read.
 		legacy := slacklegacy.RunSettingsFrom(reader)
-		runOpts.RecordUntriggered = legacy.RecordUntriggered
 		if legacy.TaskTimeout > 0 {
 			runOpts.TaskTimeout = legacy.TaskTimeout
 		}
 		if legacy.MaxConcurrency > 0 {
 			runOpts.MaxConcurrency = legacy.MaxConcurrency
-		}
-		if legacy.AddressingConfidenceThreshold > 0 {
-			runOpts.AddressingConfidenceThreshold = legacy.AddressingConfidenceThreshold
-		}
-		if legacy.AddressingInterjectThreshold > 0 {
-			runOpts.AddressingInterjectThreshold = legacy.AddressingInterjectThreshold
 		}
 	}
 	runtimeDeps := pluginchannel.Dependencies{

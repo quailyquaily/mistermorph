@@ -1331,9 +1331,13 @@ export function createSettingsStore() {
   // Each threshold is read in one trigger mode only: confidence in smart, interject in talkative;
   // strict reads neither. "Record all group messages" applies in every mode.
   function channelTriggerHiddenPaths(id: string) {
-    const mode = normalizeConsoleGroupTriggerMode(channelState(id)?.group_trigger_mode);
-    const confidence = `${id}.addressing_confidence_threshold`;
-    const interject = `${id}.addressing_interject_threshold`;
+    const plugin = findPluginChannel(id);
+    const channel = id.replace(/^plugin:/, "");
+    const confidence = `${channel}.addressing_confidence_threshold`;
+    const interject = `${channel}.addressing_interject_threshold`;
+    const mode = plugin
+      ? plugin.config?.group_trigger_mode ?? plugin.config_fields?.find((f) => f.key === "group_trigger_mode")?.default ?? "strict"
+      : normalizeConsoleGroupTriggerMode(channelState(id)?.group_trigger_mode);
     if (mode === "smart") return [interject];
     if (mode === "talkative") return [confidence];
     return [confidence, interject];

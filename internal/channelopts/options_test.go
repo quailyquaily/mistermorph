@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
 
@@ -348,5 +350,20 @@ func TestBuildMixinRunOptions(t *testing.T) {
 	}
 	if opts.AgentLimits.ToolRepeatLimit != 15 || opts.FileCacheDir != "/tmp/morph-cache" {
 		t.Fatalf("shared runtime options = %+v", opts)
+	}
+}
+
+func TestPluginGroupTriggerSettings(t *testing.T) {
+	for _, id := range []string{"telegram", "slack", "discord"} {
+		p := &plugins.Plugin{Builtin: true, Channel: &plugins.ChannelSpec{ID: id}}
+		opts := pluginchannel.RunOptions{Plugin: p, AddressingConfidenceThreshold: 0.6, AddressingInterjectThreshold: 0.6}
+		ApplyGroupTriggerSettings(&opts, stubConfigReader{
+			id + ".record_untriggered":              true,
+			id + ".addressing_confidence_threshold": 0.0,
+			id + ".addressing_interject_threshold":  0.83,
+		})
+		if !opts.RecordUntriggered || !opts.AddressingThresholdsSet || opts.AddressingConfidenceThreshold != 0 || opts.AddressingInterjectThreshold != 0.83 {
+			t.Errorf("%s: record=%t, confidence=%v, interject=%v", id, opts.RecordUntriggered, opts.AddressingConfidenceThreshold, opts.AddressingInterjectThreshold)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/spf13/viper"
@@ -47,4 +48,27 @@ func PluginChannelConfigFromReader(r ConfigReader) PluginChannelConfig {
 
 func PluginChannelConfigFromViper() PluginChannelConfig {
 	return PluginChannelConfigFromReader(viper.GetViper())
+}
+
+// ApplyGroupTriggerSettings reads host settings only for built-ins that share the
+// group trigger controls. A configured zero is a valid slider position.
+func ApplyGroupTriggerSettings(o *pluginchannel.RunOptions, r ConfigReader) {
+	p := o.Plugin
+	if p == nil || !p.Builtin || p.Channel == nil || r == nil {
+		return
+	}
+	id := p.Channel.ID
+	switch id {
+	case "telegram", "slack", "discord":
+	default:
+		return
+	}
+	o.RecordUntriggered = r.GetBool(id + ".record_untriggered")
+	if key := id + ".addressing_confidence_threshold"; r.Get(key) != nil {
+		o.AddressingConfidenceThreshold = r.GetFloat64(key)
+	}
+	if key := id + ".addressing_interject_threshold"; r.Get(key) != nil {
+		o.AddressingInterjectThreshold = r.GetFloat64(key)
+	}
+	o.AddressingThresholdsSet = true
 }

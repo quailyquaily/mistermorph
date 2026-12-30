@@ -286,9 +286,10 @@ export const CHANNEL_CONFIG_GROUPS = [
 ];
 
 // Group trigger fields, shown in the channel's pane under its trigger mode (not in Advanced).
-function channelTriggerFields(channel, title) {
+function channelTriggerFields(id, title) {
+  const channel = id.replace(/^plugin:/, "");
   return {
-    id: channel,
+    id,
     title: `${title} group trigger`,
     fields: [
       { path: `${channel}.addressing_confidence_threshold`, label: "Addressing confidence threshold", type: "float", editor: "percent" },
@@ -299,6 +300,9 @@ function channelTriggerFields(channel, title) {
 }
 
 export const CHANNEL_TRIGGER_CONFIG_GROUPS = [
+  channelTriggerFields("plugin:telegram", "Telegram"),
+  channelTriggerFields("plugin:slack", "Slack"),
+  channelTriggerFields("plugin:discord", "Discord"),
   channelTriggerFields("line", "LINE"),
   channelTriggerFields("lark", "Lark"),
 ];

@@ -193,6 +193,10 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("slack.addressing_interject_threshold", DefaultAddressingThreshold)
 	v.SetDefault("slack.serve_listen", "")
 
+	v.SetDefault("discord.record_untriggered", false)
+	v.SetDefault("discord.addressing_confidence_threshold", DefaultAddressingThreshold)
+	v.SetDefault("discord.addressing_interject_threshold", DefaultAddressingThreshold)
+
 	v.SetDefault("line.base_url", DefaultLineBaseURL)
 	v.SetDefault("line.channel_access_token", "")
 	v.SetDefault("line.channel_secret", "")

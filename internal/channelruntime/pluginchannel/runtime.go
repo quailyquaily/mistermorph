@@ -159,11 +159,11 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		groupMode = spec.GroupTriggerDefault
 	}
 	confThreshold := opts.AddressingConfidenceThreshold
-	if confThreshold <= 0 {
+	if confThreshold <= 0 && !opts.AddressingThresholdsSet {
 		confThreshold = 0.6
 	}
 	interjectThreshold := opts.AddressingInterjectThreshold
-	if interjectThreshold <= 0 {
+	if interjectThreshold <= 0 && !opts.AddressingThresholdsSet {
 		interjectThreshold = 0.6
 	}
 	addrTimeout := opts.AddressingTimeout

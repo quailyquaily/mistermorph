@@ -54,6 +54,7 @@ type ChannelRun struct {
 	Set               []string
 	GroupTriggerMode  string
 	RecordUntriggered bool
+	recordFlagSet     bool
 	// TaskTimeout is the limit of one message's run; 0 uses the global timeout.
 	TaskTimeout    time.Duration
 	MaxConcurrency int
@@ -78,6 +79,7 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in.Target = args[0]
+			in.recordFlagSet = cmd.Flags().Changed("record-untriggered")
 			return RunChannel(cmd.Context(), d, in)
 		},
 	}
@@ -133,22 +135,13 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 			effMode = strings.TrimSpace(s)
 		}
 	}
-	confidence, interject := in.AddressingConfidenceThreshold, in.AddressingInterjectThreshold
-	if confidence <= 0 {
-		confidence = baseCfg.DefaultAddressingConfidenceThreshold
-	}
-	if interject <= 0 {
-		interject = baseCfg.DefaultAddressingInterjectThreshold
-	}
-
 	runOpts := pluginchannel.RunOptions{
 		Plugin:                        plugin,
 		Config:                        values,
 		RedactSecrets:                 secrets,
 		GroupTriggerMode:              effMode,
-		RecordUntriggered:             in.RecordUntriggered,
-		AddressingConfidenceThreshold: confidence,
-		AddressingInterjectThreshold:  interject,
+		AddressingConfidenceThreshold: baseCfg.DefaultAddressingConfidenceThreshold,
+		AddressingInterjectThreshold:  baseCfg.DefaultAddressingInterjectThreshold,
 		TaskTimeout:                   effTimeout,
 		MaxConcurrency:                in.MaxConcurrency,
 		FileCacheDir:                  baseCfg.FileCacheDir,
@@ -162,6 +155,17 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 		EngineToolsConfig:             baseCfg.EngineToolsConfig,
 		InspectPrompt:                 in.InspectPrompt,
 		InspectRequest:                in.InspectRequest,
+	}
+
+	channelopts.ApplyGroupTriggerSettings(&runOpts, viper.GetViper())
+	if in.recordFlagSet || in.RecordUntriggered || in.Builtin != "" {
+		runOpts.RecordUntriggered = in.RecordUntriggered
+	}
+	if in.AddressingConfidenceThreshold > 0 {
+		runOpts.AddressingConfidenceThreshold = in.AddressingConfidenceThreshold
+	}
+	if in.AddressingInterjectThreshold > 0 {
+		runOpts.AddressingInterjectThreshold = in.AddressingInterjectThreshold
 	}
 
 	if addr := strings.TrimSpace(in.WebhookListen); addr != "" {

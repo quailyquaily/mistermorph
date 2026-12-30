@@ -33,6 +33,7 @@ type RunOptions struct {
 	RecordUntriggered             bool
 	AddressingConfidenceThreshold float64
 	AddressingInterjectThreshold  float64
+	AddressingThresholdsSet       bool
 	AddressingTimeout             time.Duration
 	TaskTimeout                   time.Duration
 	MaxConcurrency                int
