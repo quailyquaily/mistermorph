@@ -79,3 +79,6 @@ Verified both live against `agy 1.6.4` and against `https://antigravity.google/d
   - Cancellation tears down cleanly without leaving orphan processes.
   - `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes.
 - **Live check** against installed `agy`: confirm a headless `stream-json` run honors `~/.gemini/antigravity-cli/settings.json`'s `"model"` (unlike `agy acp`) and preserves context across two turns.
+
+## factory · 2026-12-31
+Moved to stop/: already implemented. `9c02ea241` landed on master the same day this backlog item was created (2026-12-26 21:16, `agy_stream.go` headless stream-json driver); FT370 (`ded54ffa3`) merged on top. No work remains. Verified against origin/master `eac2ec28a` 2026-12-31.
