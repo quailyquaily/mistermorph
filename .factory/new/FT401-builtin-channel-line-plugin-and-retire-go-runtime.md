@@ -70,3 +70,16 @@ Installs: none.
 Tests: factory test passes (gofmt clean, go vet clean, go test ./... 184 packages ok) — verified by the coder twice and re-run by the manager. Console: nsh check clean; web/console-nsh/scripts/test.sh passed (278 files, 0 failed; tests/plugin-canvas.test.tsx passed only on the script's own retry). Not in test.sh, node --test lib/core/config-field-groups.test.mjs fails on console.away_recap.quiet_minutes; not investigated this run.
 
 Not checked: the real LINE API (no live channel, real signature or media download; all tests use a fake LINE API); desktop/Android/iOS Console builds; a browser look at the new webhook hint card (covered by an nsh test only).
+
+## factory · review · 2026-12-31 02:21
+head: 696ec4f06a701af3bf267c1633cee05d867255f7
+verdict: fix
+fix:
+- [P1] internal/plugins/builtin/channel-line/.morph-plugin/plugin.json:25: Both credential fields declare `LINE_*` instead of the requested `MISTER_MORPH_LINE_*` variables. With only the requested variables configured, internal/linelegacy/legacy.go:173 treats the credentials as legacy and inherits `talkative`. Ordinary group messages consequently reach the addressing model without an explicit trigger. The requested environment variables must configure the plugin directly, with `strict` as the effective default unless explicitly overridden.
+notes:
+- [P2] cmd/mistermorph/linecmd/command.go:88: `--line-base-url` overrides the messaging endpoint but leaves media downloads on the default or previous legacy endpoint. The legacy flag must preserve the original content endpoint behavior when no separate content endpoint is configured.
+- [P2] internal/plugins/builtin/channel-line/channel.js:370: Mention removal collapses consecutive spaces and tabs throughout every text message, including private messages without mentions. Preserve message content outside removed mentions.
+- [P2] internal/plugins/builtin/channel-line/channel.js:463: Pressing an already resolved approval logs the error and returns silently. The plan requires stale button presses to receive feedback using their own reply token.
+- [P3] docs/channels/line.md:101: The documentation promises that only the person asked can decide. The shared runtime checks chat identity, not individual identity, for group approval and question callbacks. Document the actual authorization boundary.
+- Tests: factory test passed (gofmt clean, go vet clean, go test ./... 184 packages). nsh check passed; web/console-nsh/scripts/test.sh passed (278 files, 0 failures). node --test lib/core/config-field-groups.test.mjs fails identically on HEAD and origin/master (console.away_recap.quiet_minutes) — baseline failure, not caused by this branch. git merge-tree: no conflicts; origin/master is ancestor of HEAD.
+- Installs: none. Not checked: live LINE API, real webhook delivery, physical LINE client rendering (offline mock endpoints only).
