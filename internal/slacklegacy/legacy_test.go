@@ -120,6 +120,37 @@ func TestTokenPrecedenceUnderAutomaticEnv(t *testing.T) {
 		if got.Values[BotTokenField] != "xoxb-plugin-env" || got.Values[AppTokenField] != "xapp-file" {
 			t.Fatalf("values = %v", got.Values)
 		}
+		// Explicitly set legacy slack.group_trigger_mode ("smart" in legacyConfig) still applies
+		// when the plugin supplies bot_token without setting its own group_trigger_mode.
+		if got.Values["group_trigger_mode"] != "smart" {
+			t.Fatalf("group_trigger_mode = %v, want explicit legacy smart", got.Values["group_trigger_mode"])
+		}
+	})
+
+	t.Run("explicit legacy talkative mode applies with plugin bot token while unconfigured mode uses plugin default", func(t *testing.T) {
+		t.Setenv("SLACK_BOT_TOKEN", "xoxb-plugin-env")
+		t.Setenv("SLACK_APP_TOKEN", "xapp-plugin-env")
+
+		gotUnset := resolve(t, rootViper(t, ""), plugins.NewStore(t.TempDir()))
+		if gotUnset.Values["group_trigger_mode"] != "strict" {
+			t.Fatalf("unconfigured legacy group_trigger_mode = %v, want plugin default strict", gotUnset.Values["group_trigger_mode"])
+		}
+
+		gotExplicit := resolve(t, rootViper(t, "slack:\n  group_trigger_mode: talkative\n"), plugins.NewStore(t.TempDir()))
+		if gotExplicit.Values["group_trigger_mode"] != "talkative" {
+			t.Fatalf("explicit legacy talkative = %v, want talkative", gotExplicit.Values["group_trigger_mode"])
+		}
+
+		store := plugins.NewStore(t.TempDir())
+		if err := store.SetConfig(context.Background(), PluginName, plugins.ConfigUpdate{
+			Values: map[string]any{"group_trigger_mode": "strict"},
+		}); err != nil {
+			t.Fatalf("SetConfig: %v", err)
+		}
+		gotPluginMode := resolve(t, rootViper(t, "slack:\n  group_trigger_mode: smart\n"), store)
+		if gotPluginMode.Values["group_trigger_mode"] != "strict" {
+			t.Fatalf("plugin own group_trigger_mode = %v, want strict", gotPluginMode.Values["group_trigger_mode"])
+		}
 	})
 
 	t.Run("the plugin's saved settings come before both", func(t *testing.T) {

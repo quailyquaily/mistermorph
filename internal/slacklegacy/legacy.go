@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 )
 
@@ -147,10 +148,11 @@ func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]
 	}
 	own := store.OwnConfigKeys(p)
 	legacy, isSecret := legacyValues(r)
-	// slack.group_trigger_mode always has a value (the Go runtime's default, "talkative"), so it
-	// says something only of a Slack that is still set up the old way: one whose bot token is the
-	// legacy one. A Slack set up as a plugin starts from the plugin's own default.
-	if own[BotTokenField] || legacy[BotTokenField] == "" {
+	// slack.group_trigger_mode always has a registered default ("talkative"), so when it was not
+	// explicitly configured it applies only to a Slack still running on a legacy bot token. An
+	// explicitly configured legacy slack.group_trigger_mode still applies unless the plugin sets
+	// group_trigger_mode itself.
+	if (own[BotTokenField] || legacy[BotTokenField] == "") && !explicitLegacyGroupMode(r, legacy["group_trigger_mode"]) {
 		delete(legacy, "group_trigger_mode")
 	}
 	for key, value := range legacy {
@@ -170,6 +172,19 @@ func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]
 		still = append(still, key)
 	}
 	return secrets, still
+}
+
+func explicitLegacyGroupMode(r Reader, mode string) bool {
+	if r == nil || mode == "" {
+		return false
+	}
+	if ic, ok := r.(interface{ InConfig(string) bool }); ok && ic.InConfig("slack.group_trigger_mode") {
+		return true
+	}
+	if strings.TrimSpace(os.Getenv("MISTER_MORPH_SLACK_GROUP_TRIGGER_MODE")) != "" {
+		return true
+	}
+	return mode != configdefaults.DefaultGroupTriggerMode
 }
 
 // FallbackKeys are the plugin's settings a legacy key or variable stands in for, for a page that

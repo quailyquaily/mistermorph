@@ -541,7 +541,7 @@ func (s *Store) ResolveRuntimeConfig(ctx context.Context, p *Plugin) (map[string
 	}
 	var stored storedPluginConfig
 	if s != nil {
-		stored, _ = s.readStoredConfig(p.Name)
+		stored, _ = s.readStoredConfigFor(p.Name, p.Builtin)
 	}
 	var resolver *secref.Resolver
 	var secrets []string

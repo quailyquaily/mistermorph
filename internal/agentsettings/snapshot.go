@@ -76,6 +76,10 @@ func (s *ReaderSnapshot) IsSet(key string) bool {
 	return s.reader.IsSet(key)
 }
 
+func (s *ReaderSnapshot) InConfig(key string) bool {
+	return s.reader.InConfig(key)
+}
+
 func (s *ReaderSnapshot) UnmarshalKey(key string, rawVal any, opts ...viper.DecoderConfigOption) error {
 	return s.reader.UnmarshalKey(key, rawVal, opts...)
 }

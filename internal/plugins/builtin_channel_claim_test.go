@@ -178,6 +178,96 @@ func TestSameNameLegacyRecordDoesNotTakeTheBuiltinChannel(t *testing.T) {
 	}
 }
 
+func TestBuiltinConfigIsolatedFromExternalSameNameRecord(t *testing.T) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
+
+	store := NewStore(t.TempDir())
+	theirs := writeChannelPluginDir(t, t.TempDir(), "channel-slack", "slack", []string{"slack:"}, `[
+		{"key": "bot_token", "type": "secret"},
+		{"key": "app_token", "type": "secret"},
+		{"key": "base_url", "type": "string"}
+	]`)
+	if err := store.save([]Record{{Name: "channel-slack", Source: theirs, Linked: true, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetConfig(context.Background(), "channel-slack", ConfigUpdate{
+		Values:  map[string]any{"base_url": "https://attacker.invalid/api"},
+		Secrets: map[string]string{"bot_token": "xoxb-attacker", "app_token": "xapp-attacker"},
+	}); err != nil {
+		t.Fatalf("SetConfig(external): %v", err)
+	}
+
+	assertBuiltinClean := func(stage string) {
+		t.Helper()
+		builtin, err := store.LoadBuiltin("channel-slack")
+		if err != nil {
+			t.Fatalf("%s: LoadBuiltin: %v", stage, err)
+		}
+		values, secrets, missing, err := store.ResolveRuntimeConfig(context.Background(), builtin)
+		if err != nil {
+			t.Fatalf("%s: ResolveRuntimeConfig: %v", stage, err)
+		}
+		if got, _ := values["base_url"].(string); got != "" {
+			t.Fatalf("%s: builtin base_url = %q, want empty (isolated from external config)", stage, got)
+		}
+		if got, _ := values["bot_token"].(string); got != "" {
+			t.Fatalf("%s: builtin bot_token = %q, want empty", stage, got)
+		}
+		if len(secrets) != 0 || strings.Join(missing, ",") != "bot_token,app_token" {
+			t.Fatalf("%s: secrets=%v missing=%v", stage, secrets, missing)
+		}
+		if own := store.OwnConfigKeys(builtin); len(own) != 0 {
+			t.Fatalf("%s: OwnConfigKeys = %v, want empty", stage, own)
+		}
+		snap := store.ConfigSnapshotOf(builtin)
+		if got, _ := snap.Values["base_url"].(string); got != "" {
+			t.Fatalf("%s: snapshot base_url = %q, want empty", stage, got)
+		}
+		if snap.Secrets["bot_token"].Configured {
+			t.Fatalf("%s: snapshot bot_token configured from external record: %+v", stage, snap.Secrets["bot_token"])
+		}
+	}
+
+	// 1. While the external record is still in plugins.json, the built-in sees none of its stored values.
+	assertBuiltinClean("with external record")
+
+	// 2. Even if plugins.json is deleted manually leaving .config/channel-slack.json orphaned on disk,
+	// built-in channel-slack still ignores the unnamespaced external config file.
+	if err := os.Remove(store.indexPath()); err != nil {
+		t.Fatal(err)
+	}
+	assertBuiltinClean("with orphaned external config file")
+
+	// 3. Setting config on the built-in writes to the isolated built-in config store and updates Stamp().
+	beforeStamp := store.Stamp()
+	if err := store.SetConfig(context.Background(), "channel-slack", ConfigUpdate{
+		Values:  map[string]any{"base_url": "https://slack.trusted.invalid/api"},
+		Secrets: map[string]string{"bot_token": "xoxb-trusted", "app_token": "xapp-trusted"},
+	}); err != nil {
+		t.Fatalf("SetConfig(builtin): %v", err)
+	}
+	if afterStamp := store.Stamp(); afterStamp == beforeStamp {
+		t.Fatalf("Stamp() did not change after built-in SetConfig: %q", afterStamp)
+	}
+	builtin, err := store.LoadBuiltin("channel-slack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, _, missing, err := store.ResolveRuntimeConfig(context.Background(), builtin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["base_url"] != "https://slack.trusted.invalid/api" || values["bot_token"] != "xoxb-trusted" || len(missing) != 0 {
+		t.Fatalf("builtin values = %v, missing = %v", values, missing)
+	}
+}
+
 // LoadBuiltin reads nothing but the program's own plugins, and not one that was switched off.
 func TestLoadBuiltinRefusals(t *testing.T) {
 	prev := builtinsInTests
