@@ -94,14 +94,6 @@ const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
     metaKey: "settings_console_whatsapp_note",
     fields: [{ kind: "secret", field: "api_token", key: "settings_console_whatsapp_api_token", note: true }],
   },
-  bluesky: {
-    metaKey: "settings_console_bluesky_note",
-    fields: [
-      { kind: "text", field: "identifier", key: "settings_console_bluesky_identifier", note: true },
-      { kind: "secret", field: "app_password", key: "settings_console_bluesky_app_password", note: true },
-      { kind: "text", field: "service_url", key: "settings_console_bluesky_service_url", note: true },
-    ],
-  },
 };
 
 /**

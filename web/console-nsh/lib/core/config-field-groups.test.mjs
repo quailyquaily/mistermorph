@@ -15,7 +15,7 @@ const byPath = new Map(fields.map((field) => [field.path, field]));
 const source = fs.readFileSync(fileURLToPath(new URL("../../../../internal/configsettings/fields.go", import.meta.url)), "utf8");
 // `Path: "x"`, or `Path: channel + ".x"` in a loop over channels: matched by its end.
 const backendDurations = [...source.matchAll(/Path: (channel \+ )?"([^"]+)", Kind: KindDuration/g)].map((match) => ({ path: match[2], suffix: Boolean(match[1]) }));
-const CHANNELS = ["telegram", "slack", "line", "lark", "mixin", "wechat", "whatsapp", "bluesky"];
+const CHANNELS = ["telegram", "slack", "line", "lark", "mixin", "wechat", "whatsapp"];
 
 const usesDurationEditor = (field) => field.editor === "duration" || (field.type === "select" && field.allowCustom === true && field.duration === true);
 
@@ -38,7 +38,6 @@ test("the fields that hold durations are these", () => {
     "tools.coder.idle_sleep_timeout", "tools.codemode.timeout", "tools.url_fetch.timeout", "tools.web_search.timeout", "tools.bash.timeout",
     "tools.bash.elevation.approval_timeout", "tools.powershell.timeout", "tools.powershell.elevation.approval_timeout",
     "telegram.poll_timeout", ...CHANNELS.map((channel) => `${channel}.task_timeout`),
-    "bluesky.dm.poll_interval", "bluesky.mentions.poll_interval",
     "heartbeat.interval", "logging.file.max_age", "file_cache.max_age", "contacts.proactive.failure_cooldown", "console.session_ttl",
   ];
   assert.deepEqual(durations.toSorted(), expected.toSorted());
