@@ -1,6 +1,6 @@
 ---
 branch: factory/FT400-builtin-channel-lark-plugin-and-retire-go-runtime
-round: 1
+round: 2
 ---
 # Replace native Go Lark/Feishu runtime with built-in channel-lark JS plugin and drop oapi-sdk-go
 
@@ -74,3 +74,6 @@ notes:
 - [P3] docs/arch/go-dependency-audit.md:52: still references the deleted Go Lark runtime files and SDK dependency; main module, both demos and Go imports confirmed free of oapi-sdk-go, no callers of deleted packages found.
 - [P3] web/console-nsh/lib/core/config-field-groups.test.mjs:28: console.away_recap.quiet_minutes fails 3-pass/1-fail on both origin/master and this head; baseline failure, not branch-caused.
 Tests in review: gofmt clean, go vet clean, go test ./... passed on full rerun (182 packages ok, 18 no-test; first run had one telegram poll timeout flake that passed alone and routes to notes, not fix); TestLarkPlugin 5/5 offline mock HTTP+binary WS (fragmentation, ACK without waiting for task, token refresh, media, approvals/questions, proactive); nsh check clean; web/console-nsh/scripts/test.sh 278 files 0 failed. Not checked: live Feishu/Lark tenant, human browser interaction, demo builds. No installs. Review made no file changes; worktree clean at the reviewed head.
+
+## factory · 2026-12-31 04:26
+Fix round 2 built on `factory/FT400-builtin-channel-lark-plugin-and-retire-go-runtime` (3a4509ab6, a548d9ea4), pushed. The latest review's P1 is fixed at its root cause: `larklegacy.fallbackValues` is now the single source behind runtime `Apply`, the new Console `ConfigFallback`, and `FallbackKeys`, so the Console (both `consolecmd/relay.go` and the standalone runtime's Plugins page in `daemonruntime/server_plugins.go`) displays and lets the owner save the legacy `lark.*` values the channel actually runs with — group_trigger_mode, allowed_chat_ids, base_url, and credentials per the Telegram contract — while plugin-saved values still win and the group_trigger_mode explicitness rule is unchanged. No plan change: the earlier design holds, this was an isolated wiring gap. Tests pass: gofmt clean, `go vet ./...` clean, `go test ./...` 182 packages ok (throwaway HOME); manager re-ran `internal/larklegacy`, `cmd/mistermorph/consolecmd` and `internal/daemonruntime` — all ok. `nsh check`/Console script not run: no `web/console-nsh` source changed. Not checked: live Feishu/Lark tenant; real Console UI in a browser; clearing a legacy allowlist to empty from the page (existing Apply behaviour). No installs beyond repo-pinned dependencies. The four P2 review notes were left untouched, as instructed; the P3 docs note in `docs/arch/go-dependency-audit.md` was updated.
