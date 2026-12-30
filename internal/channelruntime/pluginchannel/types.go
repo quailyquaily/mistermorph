@@ -51,8 +51,12 @@ type RunOptions struct {
 	CronRun                       daemonruntime.CronRunFunc
 	Orchestration                 plugins.Orchestrator
 	// JobTriggers, when set, starts the jobs whose message triggers watch a chat of this channel.
-	JobTriggers    *jobtriggers.Dispatcher
-	OnStatusChange func(StatusReport)
+	JobTriggers *jobtriggers.Dispatcher
+	// FailFastOffline returns the run(host) error immediately instead of retrying when the plugin
+	// transitions to the "offline" state (for example on a refused auth token). Standalone CLI runs
+	// enable this; managed runtimes leave it false so the channel stays supervised.
+	FailFastOffline bool
+	OnStatusChange  func(StatusReport)
 	// Observer, when set, is told of the messages that pass through the channel: what a program
 	// that embeds the runtime watches a bot with.
 	Observer Observer

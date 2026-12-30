@@ -348,6 +348,12 @@ func (l *slackTestLLM) Chat(_ context.Context, req llm.Request) (llm.Result, err
 		}}}}, nil
 	case strings.Contains(userText, "format this"):
 		return final("# Result\n**Done** & <dusted>, see [the docs](https://example.com/a) and `a<b`")
+	case strings.Contains(userText, "order-tag:first"):
+		return final("slack reply order-tag:first")
+	case strings.Contains(userText, "order-tag:second"):
+		return final("slack reply order-tag:second")
+	case strings.Contains(userText, "order-tag:third"):
+		return final("slack reply order-tag:third")
 	}
 	return final(fmt.Sprintf("slack reply (images=%d)", images))
 }
@@ -386,8 +392,10 @@ type slackHarness struct {
 	failRoutes  atomic.Int32
 	routeErrors atomic.Int32
 
-	mu       sync.Mutex
-	statuses []StatusReport
+	mu             sync.Mutex
+	statuses       []StatusReport
+	replies        []ReplyEvent
+	onResolveRoute func() error
 }
 
 func loadSlackPlugin(t *testing.T) *plugins.Plugin {
@@ -433,6 +441,15 @@ func startSlack(t *testing.T, config map[string]any) *slackHarness {
 		Logger:     func() (*slog.Logger, error) { return logger, nil },
 		LogOptions: func() agent.LogOptions { return agent.LogOptions{} },
 		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+			h.mu.Lock()
+			hook := h.onResolveRoute
+			h.mu.Unlock()
+			if hook != nil {
+				if err := hook(); err != nil {
+					h.routeErrors.Add(1)
+					return llmutil.ResolvedRoute{}, err
+				}
+			}
 			if h.failRoutes.Add(-1) >= 0 {
 				h.routeErrors.Add(1)
 				return llmutil.ResolvedRoute{}, errors.New("no route just now")
@@ -469,6 +486,13 @@ func startSlack(t *testing.T, config map[string]any) *slackHarness {
 				h.statuses = append(h.statuses, st)
 				h.mu.Unlock()
 			},
+			Observer: Observer{
+				OnReply: func(_ context.Context, ev ReplyEvent) {
+					h.mu.Lock()
+					h.replies = append(h.replies, ev)
+					h.mu.Unlock()
+				},
+			},
 		})
 	}()
 	t.Cleanup(func() {
@@ -493,6 +517,12 @@ func (h *slackHarness) lastStatus() StatusReport {
 		return StatusReport{}
 	}
 	return h.statuses[len(h.statuses)-1]
+}
+
+func (h *slackHarness) observedReplies() []ReplyEvent {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]ReplyEvent(nil), h.replies...)
 }
 
 func (h *slackHarness) wait(what string, ok func() bool) {
@@ -1040,48 +1070,219 @@ func TestSlackPluginSendFunctions(t *testing.T) {
 	}
 }
 
-// Without its tokens the plugin says what is missing and stays off; a refused token is offline.
+// Without its tokens the plugin says what is missing and stays off; a refused token sets offline
+// status and throws an auth error without leaking secrets.
 func TestSlackPluginNotConfiguredAndRefused(t *testing.T) {
 	plugin := loadSlackPlugin(t)
 	m := newSlackMock(t)
 	for _, tc := range []struct {
-		name   string
-		config map[string]any
-		state  string
-		detail string
+		name      string
+		config    map[string]any
+		state     string
+		detail    string
+		wantRetry int
+		wantErr   string
 	}{
-		{name: "no tokens", config: map[string]any{}, state: "not_configured", detail: "bot_token and app_token"},
-		{name: "no app token", config: map[string]any{"bot_token": slackTestBotToken}, state: "not_configured", detail: "app_token"},
-		{name: "refused", config: map[string]any{"bot_token": "xoxb-wrong", "app_token": slackTestAppToken}, state: "offline", detail: "invalid_auth"},
+		{name: "no tokens", config: map[string]any{}, state: "not_configured", detail: "bot_token and app_token", wantRetry: 60000},
+		{name: "no app token", config: map[string]any{"bot_token": slackTestBotToken}, state: "not_configured", detail: "app_token", wantRetry: 60000},
+		{name: "refused", config: map[string]any{"bot_token": "xoxb-wrong", "app_token": slackTestAppToken}, state: "offline", detail: "invalid_auth", wantErr: "invalid_auth"},
+		{name: "refused app token", config: map[string]any{"bot_token": slackTestBotToken, "app_token": "xapp-wrong"}, state: "offline", detail: "invalid_auth", wantErr: "invalid_auth"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
 			var statuses []StatusReport
 			tc.config["base_url"] = m.apiURL()
-			host, err := startJSHost(context.Background(), jsHostOptions{Plugin: plugin, Config: tc.config, FileCacheDir: t.TempDir(), OnStatus: func(st StatusReport) {
-				mu.Lock()
-				statuses = append(statuses, st)
-				mu.Unlock()
-			}})
+			host, err := startJSHost(context.Background(), jsHostOptions{
+				Plugin:        plugin,
+				Config:        tc.config,
+				RedactSecrets: []string{slackTestBotToken, slackTestAppToken, "xoxb-wrong", "xapp-wrong"},
+				FileCacheDir:  t.TempDir(),
+				OnStatus: func(st StatusReport) {
+					mu.Lock()
+					statuses = append(statuses, st)
+					mu.Unlock()
+				},
+			})
 			if err != nil {
 				t.Fatalf("startJSHost: %v", err)
 			}
 			defer host.Close()
 			var res RunHookResult
-			if err := host.CallHook(context.Background(), "run", nil, &res); err != nil {
-				t.Fatalf("run: %v", err)
+			runErr := host.CallHook(context.Background(), "run", nil, &res)
+			if tc.wantErr == "" {
+				if runErr != nil {
+					t.Fatalf("run: %v", runErr)
+				}
+			} else {
+				if runErr == nil || !strings.Contains(runErr.Error(), tc.wantErr) {
+					t.Fatalf("run err = %v, want containing %q", runErr, tc.wantErr)
+				}
+				if strings.Contains(runErr.Error(), "xoxb") || strings.Contains(runErr.Error(), "xapp") {
+					t.Fatalf("run error names a token: %q", runErr.Error())
+				}
 			}
 			mu.Lock()
 			defer mu.Unlock()
 			last := statuses[len(statuses)-1]
-			if last.State != tc.state || !strings.Contains(last.Detail, tc.detail) || res.RetryAfterMS != 60000 {
-				t.Fatalf("status = %+v, retry %d", last, res.RetryAfterMS)
+			if last.State != tc.state || !strings.Contains(last.Detail, tc.detail) {
+				t.Fatalf("status = %+v, want state=%q detail~=%q", last, tc.state, tc.detail)
+			}
+			if tc.wantErr == "" && res.RetryAfterMS != tc.wantRetry {
+				t.Fatalf("retryAfterMs = %d, want %d", res.RetryAfterMS, tc.wantRetry)
 			}
 			if strings.Contains(last.Detail, "xoxb") || strings.Contains(last.Detail, "xapp") {
 				t.Fatalf("status detail names a token: %q", last.Detail)
 			}
 		})
 	}
+}
+
+// Standalone mode (FailFastOffline) returns a refused-token error promptly on the first attempt,
+// whereas managed mode keeps the channel supervised in offline state and retries until canceled.
+func TestSlackPluginRefusedTokenStandaloneVsManaged(t *testing.T) {
+	newDeps := func(t *testing.T) (Dependencies, string) {
+		t.Helper()
+		stateDir, cacheDir := t.TempDir(), t.TempDir()
+		return Dependencies{CommonDependencies: depsutil.CommonDependencies{
+			Logger:          func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+			LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+			CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return &slackTestLLM{}, nil },
+			Registry:        tools.NewRegistry,
+			PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+				return agent.DefaultPromptSpec(), nil, nil
+			},
+			RuntimePaths: runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir}),
+		}}, cacheDir
+	}
+
+	t.Run("standalone fails fast", func(t *testing.T) {
+		plugin := loadSlackPlugin(t)
+		m := newSlackMock(t)
+		deps, cacheDir := newDeps(t)
+
+		var mu sync.Mutex
+		var statuses []StatusReport
+		var errs []ErrorEvent
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		badBot := "xoxb-refused-secret"
+		err := Run(ctx, deps, RunOptions{
+			Plugin:          plugin,
+			Config:          map[string]any{"bot_token": badBot, "app_token": slackTestAppToken, "base_url": m.apiURL()},
+			RedactSecrets:   []string{badBot, slackTestAppToken},
+			FileCacheDir:    cacheDir,
+			FailFastOffline: true,
+			OnStatusChange: func(st StatusReport) {
+				mu.Lock()
+				statuses = append(statuses, st)
+				mu.Unlock()
+			},
+			Observer: Observer{
+				OnError: func(_ context.Context, ev ErrorEvent) {
+					mu.Lock()
+					errs = append(errs, ev)
+					mu.Unlock()
+				},
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid_auth") {
+			t.Fatalf("standalone Run err = %v, want auth refusal containing invalid_auth", err)
+		}
+		if strings.Contains(err.Error(), badBot) || strings.Contains(err.Error(), slackTestAppToken) {
+			t.Fatalf("standalone Run error leaked token: %q", err.Error())
+		}
+		if calls := len(m.callsOf("auth.test")); calls != 1 {
+			t.Fatalf("auth.test calls = %d, want 1", calls)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(statuses) == 0 || statuses[len(statuses)-1].State != "offline" || !strings.Contains(statuses[len(statuses)-1].Detail, "invalid_auth") {
+			t.Fatalf("statuses = %+v, want trailing offline invalid_auth", statuses)
+		}
+		if len(errs) != 1 || errs[0].Stage != ErrorStageConnect {
+			t.Fatalf("connect error events = %+v, want 1 connect error", errs)
+		}
+	})
+
+	t.Run("managed stays offline and retries until canceled", func(t *testing.T) {
+		plugin := loadSlackPlugin(t)
+		m := newSlackMock(t)
+		deps, cacheDir := newDeps(t)
+
+		var mu sync.Mutex
+		var statuses []StatusReport
+		var connectErrs int
+		retried := make(chan struct{})
+		var retriedOnce sync.Once
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		badBot := "xoxb-refused-managed"
+		done := make(chan error, 1)
+		go func() {
+			done <- Run(ctx, deps, RunOptions{
+				Plugin:          plugin,
+				Config:          map[string]any{"bot_token": badBot, "app_token": slackTestAppToken, "base_url": m.apiURL()},
+				RedactSecrets:   []string{badBot, slackTestAppToken},
+				FileCacheDir:    cacheDir,
+				FailFastOffline: false,
+				OnStatusChange: func(st StatusReport) {
+					mu.Lock()
+					statuses = append(statuses, st)
+					mu.Unlock()
+				},
+				Observer: Observer{
+					OnError: func(_ context.Context, ev ErrorEvent) {
+						if ev.Stage != ErrorStageConnect {
+							return
+						}
+						mu.Lock()
+						connectErrs++
+						n := connectErrs
+						mu.Unlock()
+						if n >= 2 {
+							retriedOnce.Do(func() { close(retried) })
+						}
+					},
+				},
+			})
+		}()
+
+		select {
+		case err := <-done:
+			t.Fatalf("managed Run exited before cancel: %v", err)
+		case <-retried:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for managed Run to retry refused auth")
+		}
+
+		select {
+		case err := <-done:
+			t.Fatalf("managed Run exited on retry: %v", err)
+		default:
+		}
+		if calls := len(m.callsOf("auth.test")); calls < 2 {
+			t.Fatalf("auth.test calls = %d, want >= 2", calls)
+		}
+		mu.Lock()
+		last := statuses[len(statuses)-1]
+		mu.Unlock()
+		if last.State != "offline" || !strings.Contains(last.Detail, "invalid_auth") {
+			t.Fatalf("managed status = %+v, want offline invalid_auth", last)
+		}
+
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("managed Run after cancel = %v, want nil", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("managed Run did not stop after cancel")
+		}
+	})
 }
 
 // A Slack channel is a group chat: contacts_send is there only when the message asks for it.
@@ -1535,30 +1736,101 @@ func TestSlackPluginServesOverRelayWithoutListenAddress(t *testing.T) {
 func TestSlackPluginSixDeliveryFailuresAndReconnectCapBackoffInOrder(t *testing.T) {
 	h := startSlack(t, map[string]any{"delivery_retry_ms": 5, "delivery_retry_max_ms": 40})
 	m := h.mock
-	h.failRoutes.Store(6)
 
-	first := m.message("T1", "D1", "U1", "1700000300.000100", "first after six failures", nil)
-	second := m.message("T1", "D1", "U1", "1700000300.000200", "second behind first", nil)
-	h.wait("both envelopes to be acknowledged", func() bool { return m.acked(first) && m.acked(second) })
+	attempt3Entered := make(chan struct{})
+	releaseGate := make(chan struct{})
+	var releaseOnce sync.Once
+	openGate := func() { releaseOnce.Do(func() { close(releaseGate) }) }
+	t.Cleanup(openGate)
 
-	// Trigger a Socket Mode disconnect mid-retry and wait for reconnect before final delivery completes.
-	h.wait("at least two failed delivery attempts", func() bool { return h.routeErrors.Load() >= 2 })
+	var attempts atomic.Int32
+	h.mu.Lock()
+	h.onResolveRoute = func() error {
+		n := attempts.Add(1)
+		if n == 3 {
+			close(attempt3Entered)
+			<-releaseGate
+		}
+		if n <= 6 {
+			return errors.New("no route just now")
+		}
+		return nil
+	}
+	h.mu.Unlock()
+
+	// Oversized file metadata keeps each message as its own queued conversation turn (never steered
+	// into an in-flight turn) without triggering media HTTP downloads during retry attempts.
+	turnAttachment := func(id string) map[string]any {
+		return map[string]any{
+			"subtype": "file_share",
+			"files": []map[string]any{{
+				"id":          id,
+				"name":        id + ".bin",
+				"mimetype":    "application/octet-stream",
+				"size":        25 * 1024 * 1024,
+				"url_private": m.srv.URL + "/files/" + id + ".bin",
+			}},
+		}
+	}
+
+	const (
+		ts1 = "1700000300.000100"
+		ts2 = "1700000300.000200"
+		ts3 = "1700000300.000300"
+	)
+	first := m.message("T1", "D1", "U1", ts1, "order-tag:first", turnAttachment("F301"))
+	second := m.message("T1", "D1", "U1", ts2, "order-tag:second", turnAttachment("F302"))
+	h.wait("first two envelopes acknowledged", func() bool { return m.acked(first) && m.acked(second) })
+
+	// Deterministically hold attempt 3 open while triggering a Socket Mode disconnect, reconnecting
+	// on a second socket, and queueing a third message behind the still-pending queue.
+	select {
+	case <-attempt3Entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for third delivery attempt to enter gate")
+	}
+	if got := h.routeErrors.Load(); got != 2 {
+		t.Fatalf("delivery failures before reconnect gate = %d, want 2", got)
+	}
+
 	disc := m.envelope("disconnect", map[string]any{"reason": "refresh_requested"})
-	h.wait("disconnect ack and second socket connection", func() bool { return m.acked(disc) && m.connectionCount() >= 2 })
-
-	third := m.message("T1", "D1", "U1", "1700000300.000300", "third after reconnect", nil)
-	h.wait("third envelope acknowledged and all three answered", func() bool {
-		return m.acked(third) && len(m.posted("D1", "slack reply")) == 3
+	h.wait("disconnect ack and second socket online", func() bool {
+		return m.acked(disc) && m.connectionCount() >= 2 && h.lastStatus().State == "online"
 	})
+
+	third := m.message("T1", "D1", "U1", ts3, "order-tag:third", turnAttachment("F303"))
+	h.wait("third envelope acknowledged while delivery still gated", func() bool { return m.acked(third) })
+
+	if got := len(h.observedReplies()); got != 0 {
+		t.Fatalf("replies observed while delivery gated across reconnect = %d, want 0", got)
+	}
+
+	// Release the gate so attempts 3..6 fail with capped backoff and attempt 7 admits the queue.
+	openGate()
+	h.wait("all three replies observed", func() bool { return len(h.observedReplies()) == 3 })
 
 	if got := h.routeErrors.Load(); got != 6 {
 		t.Fatalf("delivery failures = %d, want 6", got)
 	}
-	i1 := h.llm.firstIndex("first after six failures")
-	i2 := h.llm.firstIndex("second behind first")
-	i3 := h.llm.firstIndex("third after reconnect")
-	if i1 < 0 || i2 < 0 || i3 < 0 || !(i1 < i2 && i2 < i3) {
-		t.Fatalf("execution order indices = (%d, %d, %d), want strictly increasing", i1, i2, i3)
+	replies := h.observedReplies()
+	if len(replies) != 3 {
+		t.Fatalf("observed %d replies, want 3: %+v", len(replies), replies)
+	}
+	wantIDs := []string{ts1, ts2, ts3}
+	wantTexts := []string{"slack reply order-tag:first", "slack reply order-tag:second", "slack reply order-tag:third"}
+	for i := range wantIDs {
+		if replies[i].ChatID != "T1:D1" || replies[i].MessageID != wantIDs[i] || replies[i].Text != wantTexts[i] {
+			t.Fatalf("reply[%d] = %+v, want ChatID=T1:D1 MessageID=%s Text=%q", i, replies[i], wantIDs[i], wantTexts[i])
+		}
+	}
+	posts := m.callsOf("chat.postMessage")
+	if len(posts) != 3 {
+		t.Fatalf("chat.postMessage count = %d, want 3", len(posts))
+	}
+	for i, wantText := range wantTexts {
+		if got := asStr(posts[i].Args["text"]); got != wantText {
+			t.Fatalf("post[%d] text = %q, want %q", i, got, wantText)
+		}
 	}
 	logs := h.logs.String()
 	for _, want := range []string{

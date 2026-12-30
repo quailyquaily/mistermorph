@@ -675,7 +675,6 @@ export default {
       const reason = err && err.slackError ? err.slackError : "";
       if (["invalid_auth", "not_authed", "account_inactive", "token_revoked", "not_allowed_token_type"].includes(reason)) {
         host.setStatus({ state: "offline", detail: `Slack refused the token: ${reason}.` });
-        return { retryAfterMs: 60000 };
       }
       throw err;
     }

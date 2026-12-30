@@ -1162,11 +1162,14 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			wait = delay
 		}
 		if runErr != nil {
-			logger.Warn("plugin_channel_run_stopped", "retry_in", wait, "error", runErr.Error())
 			opts.Observer.failure(ctx, logger, ErrorEvent{Stage: ErrorStageConnect, Err: runErr})
 			statusMu.RLock()
 			cur := currentStatus
 			statusMu.RUnlock()
+			if opts.FailFastOffline && cur.State == "offline" {
+				return runErr
+			}
+			logger.Warn("plugin_channel_run_stopped", "retry_in", wait, "error", runErr.Error())
 			if cur.State == "online" || cur.State == "connecting" {
 				setStatus(StatusReport{State: "reconnecting", Account: cur.Account, Detail: runErr.Error(), Extra: cur.Extra})
 			}

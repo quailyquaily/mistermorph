@@ -282,3 +282,56 @@ func TestMorphSlackServesOverRelayWithoutListenAddress(t *testing.T) {
 		t.Fatalf("morph slack exited with %v", runErr)
 	}
 }
+
+// Standalone `morph slack` fails promptly with the Slack auth error when a token is refused
+// instead of waiting silently for a 60s retry timer.
+func TestMorphSlackFailsFastOnRefusedToken(t *testing.T) {
+	resetViper(t)
+	plugins.BuiltinsForTest(t)
+	stateDir := t.TempDir()
+	t.Setenv(plugins.EnvStateDir, stateDir)
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "MISTER_MORPH_SLACK_BOT_TOKEN", "MISTER_MORPH_SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
+
+	slackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_auth"})
+	}))
+	t.Cleanup(slackSrv.Close)
+
+	viper.Set("file_state_dir", stateDir)
+	viper.Set("file_cache_dir", t.TempDir())
+	viper.Set("contacts.agent_link.enabled", false)
+	viper.Set("slack.base_url", slackSrv.URL+"/api")
+	viper.Set("slack.bot_token", "xoxb-bad-cli-token")
+	viper.Set("slack.app_token", "xapp-bad-cli-token")
+	viper.Set("slack.serve_listen", "127.0.0.1:0")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	cmd := NewCommand(Dependencies{Dependencies: depsutil.CommonDependencies{
+		Logger:     func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+		LogOptions: func() agent.LogOptions { return agent.LogOptions{} },
+		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+			return llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-test"}}, nil
+		},
+		CreateLLMClient:   func(llmutil.ResolvedRoute) (llm.Client, error) { return stubSlackCmdLLM{}, nil },
+		Registry:          func() *tools.Registry { return tools.NewRegistry() },
+		AwarenessRegistry: func() *tools.Registry { return tools.NewRegistry() },
+		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+			return agent.DefaultPromptSpec(), nil, nil
+		},
+	}})
+	cmd.SetArgs(nil)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+
+	err := cmd.ExecuteContext(ctx)
+	if err == nil || !strings.Contains(err.Error(), "invalid_auth") {
+		t.Fatalf("morph slack with refused token = %v, want invalid_auth error", err)
+	}
+	if strings.Contains(err.Error(), "xoxb-bad-cli-token") || strings.Contains(err.Error(), "xapp-bad-cli-token") {
+		t.Fatalf("morph slack error leaked token: %q", err.Error())
+	}
+}

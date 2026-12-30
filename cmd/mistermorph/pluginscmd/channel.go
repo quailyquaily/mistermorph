@@ -188,6 +188,7 @@ func RunChannel(ctx context.Context, d ChannelDependencies, o ChannelRunOptions)
 		EngineToolsConfig:             baseCfg.EngineToolsConfig,
 		InspectPrompt:                 o.InspectPrompt,
 		InspectRequest:                o.InspectRequest,
+		FailFastOffline:               true,
 	}
 
 	if addr := strings.TrimSpace(o.WebhookListen); addr != "" {
