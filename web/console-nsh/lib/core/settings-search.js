@@ -87,7 +87,6 @@ const CHANNEL_FIELDS = {
   ],
   mixin: ["settings_console_mixin_keystore_file_label", "settings_console_mixin_allowed_conversation_ids_label"],
   wechat: ["settings_console_wechat_account_label"],
-  whatsapp: ["settings_console_whatsapp_api_token_label"],
   bluesky: ["settings_console_bluesky_identifier_label", "settings_console_bluesky_app_password_label", "settings_console_bluesky_service_url_label"],
 };
 

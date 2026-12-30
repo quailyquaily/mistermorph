@@ -286,7 +286,6 @@ export const CHANNEL_CONFIG_GROUPS = [
   channelFields("lark", { title: "Lark", baseURL: true }),
   channelFields("mixin", { title: "Mixin", group: false }),
   channelFields("wechat", { title: "WeChat" }),
-  channelFields("whatsapp", { title: "WhatsApp" }),
   socialChannelFields("bluesky", "Bluesky"),
 ];
 
