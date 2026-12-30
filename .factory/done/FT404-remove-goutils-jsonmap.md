@@ -27,3 +27,6 @@ head: ca3114873675c6f4e86412f169844a33bff373c4
 verdict: pass
 notes:
 - [P3] providers/codex/client_test.go:403: the plain-map caller-immutability case only checks that origParams["openai"] is non-nil; it would not catch the outer caller map being given a different non-empty options map while the original inner map is preserved. Production code satisfies the invariant; only the test assertion is incomplete.
+
+## factory · 2026-12-30 22:18
+Merged as 159ed77eb4ca5200553148f253c553e759991787 into master and pushed without a tag at the owner’s request. No linked issues or pull requests to close. The feature branch was retained.

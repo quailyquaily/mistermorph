@@ -67,3 +67,6 @@ notes:
 - [P2] internal/workspace/worktree.go:1512: the previous production calls forced GIT_CONFIG_NOSYSTEM=1; the default env no longer guarantees it, so system-level Git config may again affect worktree operations. Test helpers still set the old value.
 - [P3] internal/workspace/worktree.go:509: branch^0, branch~0 and branch^{commit} do not return a symbolic branch name, so branch-based trust inheritance is not triggered for them. The ticket scopes inheritance to the branch, so noted only.
 Tests: coder review ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` at this head (GOTOOLCHAIN=auto, go1.27.5, throwaway HOME) — all pass, exit 0. Installs: none. Not checked: Windows/macOS filesystem, COW and case-insensitive paths; DB write-failure injection.
+
+## factory · 2026-12-30 22:18
+Merged as 69e886f3d8233f2822259e67dcc420ee792553a4 into master and pushed without a tag at the owner’s request. No linked issues or pull requests to close. The feature branch was retained.

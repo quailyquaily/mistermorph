@@ -78,3 +78,6 @@ Reviewed `origin/master...HEAD` (both commits, all 19 changed files) with Codex 
 Validation: factory test `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (exit 0, 185 packages), plus targeted `-race` tests for coderusage, llmstats, codersessions, agent and integration (8 tests). Installs: none. Worktree clean, head unchanged.
 Not checked: opt-in live signed-in CLI tests (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=codex`); no dynamic reproduction of the queued-event/refresh interleaving or exit-with-tail-event cases above (source-traced); Console and awareness lack dedicated immediate-write tests, relying on shared code paths and existing tests.
 Moved review/ → ready/.
+
+## factory · 2026-12-30 22:18
+Merged as 5f4fac17c8fe81c5515d2529229ae89c3bd49d09 into master and pushed without a tag at the owner’s request. No linked issues or pull requests to close. The feature branch was retained.
