@@ -1,12 +1,6 @@
 package mixincmd
 
-import (
-	awarenessruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
-	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
-)
+import "github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 
-type Dependencies struct {
-	awarenessruntime.Dependencies
-	HandleModelCommand mixinruntime.HandleModelCommandFunc
-	HandleSkillCommand mixinruntime.HandleSkillCommandFunc
-}
+// Dependencies are those of `morph plugins channel`.
+type Dependencies = pluginscmd.ChannelDependencies

@@ -176,6 +176,34 @@ func TestSyntheticMixinReferenceIsChatTarget(t *testing.T) {
 	}
 }
 
+// A person named by the number on their Mixin profile is a Mixin target: the running channel
+// looks them up.
+func TestSyntheticMixinIdentityReference(t *testing.T) {
+	contact, ok, err := syntheticChatContact("mixin:@7000203")
+	if err != nil || !ok {
+		t.Fatalf("syntheticChatContact() = %#v, %v, %v", contact, ok, err)
+	}
+	if !contact.Synthetic || contact.Channel != ChannelMixin || contact.MixinIdentityNumber != "7000203" || len(contact.MixinChatIDs) != 0 {
+		t.Fatalf("synthetic Mixin contact = %#v", contact)
+	}
+	if channel, err := ResolveDecisionChannel(contact, ShareDecision{ContactID: contact.ContactID}); err != nil || channel != ChannelMixin {
+		t.Fatalf("ResolveDecisionChannel() = %q, %v", channel, err)
+	}
+	if _, _, err := syntheticChatContact("mixin:@not-a-number"); err == nil {
+		t.Fatal("a Mixin ID that is not a number was accepted")
+	}
+}
+
+// Mixin is a plugin channel with the contact protocol the Go runtime had.
+func TestMixinIsADefaultPluginChannel(t *testing.T) {
+	if !IsPluginChannel("mixin") {
+		t.Fatal("mixin is not a plugin channel")
+	}
+	if channel, ok := LookupPluginChannelByProtocol("mixin"); !ok || channel != "mixin" {
+		t.Fatalf("LookupPluginChannelByProtocol(mixin) = %q, %v", channel, ok)
+	}
+}
+
 func TestResolveDecisionChannel_DiscordAndXPluginTargets(t *testing.T) {
 	contact := Contact{ContactID: "discord_user:42", Channel: "discord"}
 	if channel, err := ResolveDecisionChannel(contact, ShareDecision{}); err != nil || channel != "discord" {

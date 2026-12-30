@@ -267,6 +267,25 @@ func ParseMixinContactID(raw string) (string, bool) {
 	return id, hasHint && err == nil
 }
 
+// ParseMixinIdentityContactID parses "mixin:@<Mixin ID>": a person named by the number on their
+// profile, which the running Mixin channel looks up.
+func ParseMixinIdentityContactID(raw string) (string, bool) {
+	value := strings.TrimSpace(raw)
+	if len(value) <= len("mixin:@") || !strings.EqualFold(value[:len("mixin:@")], "mixin:@") {
+		return "", false
+	}
+	number := value[len("mixin:@"):]
+	if len(number) > 20 {
+		return "", false
+	}
+	for _, c := range number {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	return number, true
+}
+
 // NormalizeDiscordID returns a Discord snowflake ID in canonical decimal form, or "".
 func NormalizeDiscordID(raw string) string {
 	id, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)

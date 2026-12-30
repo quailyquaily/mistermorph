@@ -30,6 +30,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
@@ -644,13 +645,18 @@ func waitForConsoleApprovalState(t *testing.T, timeout time.Duration, ready func
 }
 
 func TestConsoleLocalRoutesOptionsOverviewOmitsAwarenessRunning(t *testing.T) {
+	plugins.BuiltinsForTest(t)
 	reader := viper.New()
 	reader.Set("file_state_dir", t.TempDir())
 	reader.Set("file_cache_dir", t.TempDir())
 	reader.Set("telegram.bot_token", "tg-token")
 	reader.Set("slack.bot_token", "slack-bot")
 	reader.Set("slack.app_token", "slack-app")
-	reader.Set("mixin.keystore_file", "mixin.json")
+	keystorePath := filepath.Join(t.TempDir(), "mixin.json")
+	if err := os.WriteFile(keystorePath, []byte(`{"app_id":"773e5e77-4107-45c2-b648-8fc722ed77f5","session_id":"a34c07a9-755d-4b54-94c5-e45e9a2dd43e","session_private_key":"`+strings.Repeat("42", 32)+`"}`), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	reader.Set("mixin.keystore_file", keystorePath)
 	paths := runtimepaths.FromReader(reader)
 	rt := &consoleLocalRuntime{
 		generation: &consoleLocalRuntimeGeneration{
@@ -665,8 +671,8 @@ func TestConsoleLocalRoutesOptionsOverviewOmitsAwarenessRunning(t *testing.T) {
 		runtimePaths:          paths,
 		awarenessPokeRequests: make(chan awarenessloop.PokeRequest),
 	}
-	rt.SetManagedRuntimeRunning("mixin", true)
-	rt.mixinConnected.Store(true)
+	rt.SetManagedRuntimeRunning("plugin:mixin", true)
+	rt.SetAccountDMStatus("mixin", "online")
 
 	payload, err := rt.routesOptions("token").Overview(context.Background())
 	if err != nil {

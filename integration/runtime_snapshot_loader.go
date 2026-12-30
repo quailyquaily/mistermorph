@@ -16,6 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/logutil"
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
@@ -112,7 +113,7 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 		},
 		Slack:               slacklegacy.SettingsFrom(v),
 		PluginChannel:       channelopts.PluginChannelConfigFromReader(v),
-		Mixin:               channelopts.MixinConfigFromReader(v),
+		Mixin:               mixinlegacy.SettingsFrom(v),
 		WeChat:              channelopts.WeChatConfigFromReader(v),
 		WhatsApp:            channelopts.WhatsAppConfigFromReader(v),
 		MCPServers:          mcphost.MCPConfigFromReader(v),

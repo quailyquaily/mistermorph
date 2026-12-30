@@ -349,9 +349,19 @@ func TestManagedRuntimeSupervisorPrepareSkipsLarkMissingCredentials(t *testing.T
 	}
 }
 
+func clearMixinTestEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"MIXIN_KEYSTORE_JSON", "MISTER_MORPH_MIXIN_KEYSTORE_JSON", "MISTER_MORPH_MIXIN_KEYSTORE_FILE", "MISTER_MORPH_MIXIN_ALLOWED_CONVERSATION_IDS"} {
+		t.Setenv(name, "")
+	}
+}
+
 func TestManagedRuntimeSupervisorPrepareSkipsMixinMissingKeystore(t *testing.T) {
+	clearMixinTestEnv(t)
+	plugins.BuiltinsForTest(t)
 	supervisor := newManagedRuntimeSupervisor(nil, false, false)
 	reader := viper.New()
+	reader.Set("file_state_dir", t.TempDir())
 	reader.Set("console.managed_runtimes", []string{"mixin"})
 
 	prepared, err := supervisor.PrepareReload(reader)
@@ -372,7 +382,7 @@ func TestManagedRuntimeKindsFromReaderAcceptsSupportedChannels(t *testing.T) {
 		t.Fatalf("managedRuntimeKindsFromReader() error = %v, want nil", err)
 	}
 	// Telegram was a runtime of its own once; its name starts the plugin channel.
-	want := []string{"plugin:telegram", "lark", "mixin", "plugin:slack"}
+	want := []string{"plugin:telegram", "lark", "plugin:mixin", "plugin:slack"}
 	if len(got) != len(want) {
 		t.Fatalf("managedRuntimeKindsFromReader() = %#v, want %#v", got, want)
 	}
@@ -383,9 +393,49 @@ func TestManagedRuntimeKindsFromReaderAcceptsSupportedChannels(t *testing.T) {
 	}
 }
 
+// The built-in Mixin plugin runs with the keystore file and the allowlist the Go runtime read,
+// while its owner has saved no settings for it.
+func TestResolveManagedPluginChannelMixinTakesLegacyKeys(t *testing.T) {
+	clearMixinTestEnv(t)
+	plugins.BuiltinsForTest(t)
+	dir := t.TempDir()
+	keystore := `{"app_id":"773e5e77-4107-45c2-b648-8fc722ed77f5","session_id":"a34c07a9-755d-4b54-94c5-e45e9a2dd43e","session_private_key":"` + strings.Repeat("42", 32) + `"}`
+	if err := os.MkdirAll(filepath.Join(dir, "credentials"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "credentials", "mixin.json"), []byte(keystore+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader := viper.New()
+	reader.Set("file_state_dir", filepath.Join(dir, "state"))
+	// A relative keystore path is taken from the folder of the config file.
+	reader.Set("config", filepath.Join(dir, "config.yaml"))
+	reader.Set("mixin.keystore_file", "credentials/mixin.json")
+	reader.Set("mixin.allowed_conversation_ids", []string{"conversation-a", "conversation-b"})
+
+	plugin, values, secrets, missing, _, err := resolveManagedPluginChannel(reader, "mixin")
+	if err != nil || missing != "" || plugin == nil {
+		t.Fatalf("resolveManagedPluginChannel() = plugin %v, missing %q, err %v", plugin, missing, err)
+	}
+	if !plugin.Builtin || plugin.Name != "channel-mixin" {
+		t.Fatalf("plugin = %q (builtin %v), want the built-in channel-mixin", plugin.Name, plugin.Builtin)
+	}
+	if values["keystore_json"] != keystore || values["allowed_conversation_ids"] != "conversation-a,conversation-b" {
+		t.Fatalf("values = %#v", values)
+	}
+	if !slices.Contains(secrets, keystore) || !slices.Contains(secrets, strings.Repeat("42", 32)) {
+		t.Fatalf("secrets do not cover the keystore and its private key: %d entries", len(secrets))
+	}
+
+	reader.Set("mixin.keystore_file", "credentials/missing.json")
+	if plugin, _, _, missing, _, err := resolveManagedPluginChannel(reader, "mixin"); err != nil || plugin != nil || missing != "keystore_json" {
+		t.Fatalf("with an unreadable keystore file: plugin %v, missing %q, err %v", plugin, missing, err)
+	}
+}
+
 func TestNewManagedRuntimeTaskStoreAcceptsMixin(t *testing.T) {
 	dir := t.TempDir()
-	store, err := newManagedRuntimeTaskStore("mixin", 10, depsutil.CommonDependencies{
+	store, err := newManagedRuntimeTaskStore("plugin:mixin", 10, depsutil.CommonDependencies{
 		RuntimePaths: runtimepaths.Paths{
 			TasksDir:   filepath.Join(dir, "tasks"),
 			JournalDir: filepath.Join(dir, "journal"),

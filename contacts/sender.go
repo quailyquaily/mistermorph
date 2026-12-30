@@ -132,6 +132,9 @@ func (s *Service) ObservePluginChannelSender(ctx context.Context, sender Inbound
 			LastInteractionAt: &seen,
 		}, now)
 	}
+	if strings.EqualFold(strings.TrimSpace(sender.Channel), ChannelMixin) {
+		return s.observeMixinSender(ctx, sender, kind, nickname, now)
+	}
 	ids := PluginChannelSenderContactIDs(sender.Channel, userID, "")
 	if len(ids) == 0 {
 		return Contact{}, fmt.Errorf("%q is not a plugin channel sender", sender.Channel)
@@ -170,6 +173,42 @@ func (s *Service) ObservePluginChannelSender(ctx context.Context, sender Inbound
 		LastInteractionAt: &seen,
 	}
 	observeTelegramSender(&observed, byID, sender)
+	return s.UpsertContact(ctx, observed, now)
+}
+
+// observeMixinSender records the sender of a Mixin message as the Go runtime did: under
+// "mixin:<user UUID>", with the Mixin ID (the number on a profile, which the channel gives as the
+// username) and the conversation the message came in.
+func (s *Service) observeMixinSender(ctx context.Context, sender InboundSender, kind Kind, nickname string, now time.Time) (Contact, error) {
+	userID := refid.NormalizeMixinID(sender.UserID)
+	if userID == "" {
+		return Contact{}, fmt.Errorf("mixin sender requires a user UUID")
+	}
+	now = normalizeNow(now)
+	seen := now
+	identityNumber := strings.TrimPrefix(strings.TrimSpace(sender.Username), "@")
+	if strings.TrimSpace(nickname) == "" || strings.TrimSpace(nickname) == strings.TrimSpace(sender.UserID) {
+		nickname = userID
+		if identityNumber != "" {
+			nickname = "@" + identityNumber
+		}
+	}
+	observed := Contact{
+		ContactID:           "mixin:" + userID,
+		Kind:                kind,
+		Channel:             ChannelMixin,
+		ContactNickname:     nickname,
+		MixinUserID:         userID,
+		MixinIdentityNumber: identityNumber,
+		LastInteractionAt:   &seen,
+	}
+	if conversationID := refid.NormalizeMixinID(sender.ChatID); conversationID != "" {
+		existing, _, err := s.GetContact(ctx, observed.ContactID)
+		if err != nil {
+			return Contact{}, err
+		}
+		observed.MixinChatIDs = mergeMixinChatIDs(existing.MixinChatIDs, conversationID)
+	}
 	return s.UpsertContact(ctx, observed, now)
 }
 

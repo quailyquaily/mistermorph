@@ -36,6 +36,7 @@ var (
 		"x":        {channelID: "x", protocols: []string{"x", "x_user"}, directOnly: true},
 		"telegram": {channelID: "telegram", protocols: []string{"tg"}},
 		"bluesky":  {channelID: "bluesky", protocols: []string{"bluesky", "bluesky_user"}, directOnly: true},
+		"mixin":    {channelID: "mixin", protocols: []string{"mixin"}},
 	}
 	defaultPluginProtocols = map[string]string{
 		"slack":         "slack",
@@ -48,6 +49,7 @@ var (
 		"tg":            "telegram",
 		"bluesky":       "bluesky",
 		"bluesky_user":  "bluesky",
+		"mixin":         "mixin",
 	}
 )
 

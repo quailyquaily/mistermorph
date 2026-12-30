@@ -8,7 +8,6 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	larkruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/lark"
 	lineruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/line"
-	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
@@ -103,89 +102,6 @@ func CronConfigFromReader(r ConfigReader) CronConfig {
 
 func CronConfigFromViper() CronConfig {
 	return CronConfigFromReader(viper.GetViper())
-}
-
-type MixinConfig struct {
-	AllowedConversationIDs []string
-	TaskTimeout            time.Duration
-	GlobalTaskTimeout      time.Duration
-	MaxConcurrency         int
-	FileCacheDir           string
-	ServerListen           string
-	ServerAuthToken        string
-	ServerMaxQueue         int
-	ServerRelay            daemonruntime.RelayOptions
-	BusMaxInFlight         int
-	AgentLimits            agent.Limits
-	EngineToolsConfig      agent.EngineToolsConfig
-}
-
-type MixinInput struct {
-	KeystoreFile           string
-	AllowedConversationIDs []string
-	TaskTimeout            time.Duration
-	MaxConcurrency         int
-	InspectPrompt          bool
-	InspectRequest         bool
-}
-
-func MixinConfigFromReader(r ConfigReader) MixinConfig {
-	if r == nil {
-		return MixinConfig{}
-	}
-	return MixinConfig{
-		AllowedConversationIDs: append([]string(nil), r.GetStringSlice("mixin.allowed_conversation_ids")...),
-		TaskTimeout:            r.GetDuration("mixin.task_timeout"),
-		GlobalTaskTimeout:      r.GetDuration("timeout"),
-		MaxConcurrency:         r.GetInt("mixin.max_concurrency"),
-		FileCacheDir:           strings.TrimSpace(r.GetString("file_cache_dir")),
-		ServerListen:           strings.TrimSpace(r.GetString("mixin.serve_listen")),
-		ServerAuthToken:        strings.TrimSpace(r.GetString("server.auth_token")),
-		ServerMaxQueue:         r.GetInt("server.max_queue"),
-		ServerRelay:            RelayOptionsFromReader(r),
-		BusMaxInFlight:         r.GetInt("bus.max_inflight"),
-		AgentLimits:            agentLimitsFromReader(r),
-		EngineToolsConfig:      engineToolsConfigFromReader(r),
-	}
-}
-
-func MixinConfigFromViper() MixinConfig {
-	return MixinConfigFromReader(viper.GetViper())
-}
-
-func BuildMixinRunOptions(cfg MixinConfig, in MixinInput) mixinruntime.RunOptions {
-	allowedConversationIDs := normalizeTrimmedUniqueStrings(in.AllowedConversationIDs)
-	if len(allowedConversationIDs) == 0 {
-		allowedConversationIDs = normalizeTrimmedUniqueStrings(cfg.AllowedConversationIDs)
-	}
-	taskTimeout := in.TaskTimeout
-	if taskTimeout <= 0 {
-		taskTimeout = cfg.TaskTimeout
-	}
-	if taskTimeout <= 0 {
-		taskTimeout = cfg.GlobalTaskTimeout
-	}
-	maxConcurrency := in.MaxConcurrency
-	if maxConcurrency <= 0 {
-		maxConcurrency = cfg.MaxConcurrency
-	}
-
-	return mixinruntime.RunOptions{
-		KeystoreFile:           strings.TrimSpace(in.KeystoreFile),
-		AllowedConversationIDs: allowedConversationIDs,
-		TaskTimeout:            taskTimeout,
-		MaxConcurrency:         maxConcurrency,
-		FileCacheDir:           strings.TrimSpace(cfg.FileCacheDir),
-		ServerListen:           strings.TrimSpace(cfg.ServerListen),
-		ServerAuthToken:        cfg.ServerAuthToken,
-		ServerMaxQueue:         cfg.ServerMaxQueue,
-		ServerRelay:            cfg.ServerRelay,
-		BusMaxInFlight:         cfg.BusMaxInFlight,
-		AgentLimits:            cfg.AgentLimits,
-		EngineToolsConfig:      cfg.EngineToolsConfig,
-		InspectPrompt:          in.InspectPrompt,
-		InspectRequest:         in.InspectRequest,
-	}
 }
 
 type LineConfig struct {

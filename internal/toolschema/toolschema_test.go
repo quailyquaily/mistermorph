@@ -13,7 +13,6 @@ import (
 	dmtools "github.com/quailyquaily/mistermorph/tools/accountdm"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
 	larktools "github.com/quailyquaily/mistermorph/tools/lark"
-	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
 )
 
 func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
@@ -63,9 +62,9 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		larktools.NewSendFileTool(nil, "", "", 0),
 		larktools.NewSendPhotoTool(nil, "", "", 0),
 		larktools.NewSendVoiceTool(nil, "", "", 0),
-		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentFile),
-		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentPhoto),
-		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentAudio),
+		dmtools.NewSendFileTool("Mixin", nil, "", 0),
+		pluginchannel.NewSendPhotoToolForSchema("Mixin", 0),
+		pluginchannel.NewSendVoiceToolForSchema("Mixin", 0),
 		dmtools.NewSendFileTool("Discord", nil, "", 0),
 	}
 	for _, tool := range deferredTools {

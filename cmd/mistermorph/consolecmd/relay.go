@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"net/http"
 	"strings"
@@ -70,6 +71,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),
 		ConfigFallback: func(ctx context.Context, store *plugins.Store, p *plugins.Plugin) map[string]any {
+			if mixinlegacy.IsBuiltin(p) {
+				return mixinlegacy.ConfigFallback(store, p, s.currentRuntimeConfigReader())
+			}
 			return telegramlegacy.ConfigFallback(ctx, store, p, s.currentRuntimeConfigReader())
 		},
 		OnChange: func() {

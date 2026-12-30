@@ -2,6 +2,8 @@ package contacts
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -560,6 +562,41 @@ func TestObserveInboundBusMessage_MixinSender(t *testing.T) {
 	}
 	if len(contact.MixinChatIDs) != 1 || contact.MixinChatIDs[0] != conversationID {
 		t.Fatalf("mixin_chat_ids = %#v", contact.MixinChatIDs)
+	}
+}
+
+// The Mixin plugin channel records its senders as the Go runtime did: under the user's UUID, with
+// the Mixin ID and every conversation they were met in.
+func TestObservePluginChannelSender_Mixin(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(NewStore(t.TempDir()))
+	now := time.Date(2026, 12, 30, 10, 5, 0, 0, time.UTC)
+	const userID = "773e5e77-4107-45c2-b648-8fc722ed77f5"
+	const group = "8f7059b9-b1b2-4ed8-a99f-4ac2f07a9a34"
+	const direct = "0fd3794c-a497-4c5b-8845-c82c9d7814d1"
+
+	for i, chat := range []string{group, direct, group} {
+		sender := InboundSender{Channel: ChannelMixin, UserID: strings.ToUpper(userID), Username: "7000123456", ChatID: chat, ChatType: "group"}
+		if _, err := svc.ObservePluginChannelSender(ctx, sender, KindHuman, "Alice Mixin", now.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatalf("ObservePluginChannelSender() error = %v", err)
+		}
+	}
+	contact, ok, err := svc.GetContact(ctx, "mixin:"+userID)
+	if err != nil || !ok {
+		t.Fatalf("GetContact() ok=%v err=%v", ok, err)
+	}
+	if contact.Channel != ChannelMixin || contact.Kind != KindHuman || contact.MixinUserID != userID || contact.MixinIdentityNumber != "7000123456" || contact.ContactNickname != "Alice Mixin" {
+		t.Fatalf("contact = %#v", contact)
+	}
+	if len(contact.MixinChatIDs) != 2 || !slices.Contains(contact.MixinChatIDs, group) || !slices.Contains(contact.MixinChatIDs, direct) {
+		t.Fatalf("mixin_chat_ids = %#v", contact.MixinChatIDs)
+	}
+	found, ok, err := svc.LookupSender(ctx, InboundSender{Channel: ChannelMixin, UserID: userID})
+	if err != nil || !ok || found.ContactID != "mixin:"+userID {
+		t.Fatalf("LookupSender() = %q, %v, %v", found.ContactID, ok, err)
+	}
+	if _, err := svc.ObservePluginChannelSender(ctx, InboundSender{Channel: ChannelMixin, UserID: "not-a-uuid"}, KindHuman, "x", now); err == nil {
+		t.Fatal("a sender without a user UUID was recorded")
 	}
 }
 

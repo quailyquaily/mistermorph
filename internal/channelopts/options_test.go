@@ -1,7 +1,6 @@
 package channelopts
 
 import (
-	"reflect"
 	"testing"
 	"time"
 
@@ -10,31 +9,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
-
-func TestMixinOptionsDoNotExposeUnavailableGroupTriggerBehavior(t *testing.T) {
-	t.Parallel()
-
-	fields := []string{
-		"DefaultGroupTriggerMode",
-		"RecordUntriggered",
-		"DefaultAddressingConfidenceThreshold",
-		"DefaultAddressingInterjectThreshold",
-		"GroupTriggerMode",
-		"AddressingConfidenceThreshold",
-		"AddressingInterjectThreshold",
-	}
-	for _, typ := range []reflect.Type{
-		reflect.TypeOf(MixinConfig{}),
-		reflect.TypeOf(MixinInput{}),
-		reflect.TypeOf(BuildMixinRunOptions(MixinConfig{}, MixinInput{})),
-	} {
-		for _, field := range fields {
-			if _, found := typ.FieldByName(field); found {
-				t.Fatalf("%s unexpectedly exposes %s", typ.Name(), field)
-			}
-		}
-	}
-}
 
 type stubConfigReader map[string]any
 
@@ -92,7 +66,6 @@ func TestConfigReadersKeepServeListenAsExplicitOverride(t *testing.T) {
 	}{
 		{name: "line", read: func(r ConfigReader) string { return LineConfigFromReader(r).ServerListen }},
 		{name: "lark", read: func(r ConfigReader) string { return LarkConfigFromReader(r).ServerListen }},
-		{name: "mixin", read: func(r ConfigReader) string { return MixinConfigFromReader(r).ServerListen }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -172,7 +145,6 @@ func TestConfigReadersShareEngineToolsConfig(t *testing.T) {
 		PluginChannelConfigFromReader(r).EngineToolsConfig,
 		LineConfigFromReader(r).EngineToolsConfig,
 		LarkConfigFromReader(r).EngineToolsConfig,
-		MixinConfigFromReader(r).EngineToolsConfig,
 	}
 	for i, got := range configs {
 		if got.SpawnEnabled != want.SpawnEnabled || got.CoderEnabled != want.CoderEnabled || len(got.CoderEnv.PathExtra) != 1 || got.CoderEnv.PathExtra[0] != want.CoderEnv.PathExtra[0] {
@@ -320,36 +292,6 @@ func TestBuildLarkRunOptionsInputOverridesAndDedupesChats(t *testing.T) {
 	)
 	if len(opts.AllowedChatIDs) != 2 || opts.AllowedChatIDs[0] != "oc_groupB" || opts.AllowedChatIDs[1] != "oc_groupC" {
 		t.Fatalf("allowed chats = %#v, want [oc_groupB oc_groupC]", opts.AllowedChatIDs)
-	}
-}
-
-func TestBuildMixinRunOptions(t *testing.T) {
-	opts := BuildMixinRunOptions(
-		MixinConfig{
-			AllowedConversationIDs: []string{"conversation-a"},
-			TaskTimeout:            0,
-			GlobalTaskTimeout:      6 * time.Minute,
-			MaxConcurrency:         3,
-			FileCacheDir:           "/tmp/morph-cache",
-			AgentLimits:            agent.Limits{ToolRepeatLimit: 15},
-		},
-		MixinInput{
-			KeystoreFile:           " mixin-keystore.json ",
-			AllowedConversationIDs: []string{" conversation-b ", "conversation-b", "conversation-c"},
-		},
-	)
-
-	if opts.KeystoreFile != "mixin-keystore.json" {
-		t.Fatalf("keystore file = %q, want mixin-keystore.json", opts.KeystoreFile)
-	}
-	if opts.TaskTimeout != 6*time.Minute {
-		t.Fatalf("task timeout = %v, want 6m", opts.TaskTimeout)
-	}
-	if len(opts.AllowedConversationIDs) != 2 || opts.AllowedConversationIDs[0] != "conversation-b" || opts.AllowedConversationIDs[1] != "conversation-c" {
-		t.Fatalf("allowed conversations = %#v, want [conversation-b conversation-c]", opts.AllowedConversationIDs)
-	}
-	if opts.AgentLimits.ToolRepeatLimit != 15 || opts.FileCacheDir != "/tmp/morph-cache" {
-		t.Fatalf("shared runtime options = %+v", opts)
 	}
 }
 

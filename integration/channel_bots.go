@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,7 +15,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelopts"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
-	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
@@ -23,6 +23,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/mixinapi"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
@@ -234,11 +235,18 @@ func (rt *Runtime) NewMixinBot(opts MixinOptions) (BotRunner, error) {
 	if err := rt.snapshot().InitErr; err != nil {
 		return nil, err
 	}
-	credentials, err := mixinapi.ParseCredentials(opts.ClientID, opts.SessionID, opts.PrivateKey)
+	if _, err := mixinapi.ParseCredentials(opts.ClientID, opts.SessionID, opts.PrivateKey); err != nil {
+		return nil, fmt.Errorf("mixin credentials: %w", err)
+	}
+	keystore, err := json.Marshal(map[string]string{
+		"app_id":              strings.TrimSpace(opts.ClientID),
+		"session_id":          strings.TrimSpace(opts.SessionID),
+		"session_private_key": strings.TrimSpace(opts.PrivateKey),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("mixin credentials: %w", err)
 	}
-	return &mixinBotRunner{rt: rt, opts: opts, credentials: credentials}, nil
+	return &mixinBotRunner{rt: rt, opts: opts, keystore: string(keystore)}, nil
 }
 
 func (rt *Runtime) NewWeChatBot(opts WeChatOptions) (BotRunner, error) {
@@ -537,7 +545,7 @@ func runChannelLoop(ctx context.Context, state *runState, name string, rt *Runti
 type channelRunners struct {
 	telegram func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 	slack    func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
-	mixin    func(context.Context, mixinruntime.Dependencies, mixinruntime.RunOptions) error
+	mixin    func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 	wechat   func(context.Context, accountdm.Dependencies, wechatruntime.RunOptions) error
 	whatsapp func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 }
@@ -550,7 +558,7 @@ func normalizeChannelRunners(in channelRunners) channelRunners {
 		in.slack = pluginchannel.Run
 	}
 	if in.mixin == nil {
-		in.mixin = mixinruntime.Run
+		in.mixin = pluginchannel.Run
 	}
 	if in.wechat == nil {
 		in.wechat = wechatruntime.Run
@@ -568,11 +576,13 @@ func (r *slackBotRunner) Close() error {
 	return r.state.close()
 }
 
+// mixinBotRunner runs the built-in channel-mixin plugin with the bot's credentials.
 type mixinBotRunner struct {
-	rt          *Runtime
-	opts        MixinOptions
-	credentials mixinapi.Credentials
-	state       runState
+	rt   *Runtime
+	opts MixinOptions
+	// keystore is the bot's credentials as the plugin reads them: a keystore, as JSON.
+	keystore string
+	state    runState
 }
 
 func (r *mixinBotRunner) Run(ctx context.Context) error {
@@ -585,21 +595,80 @@ func (r *mixinBotRunner) Run(ctx context.Context) error {
 			return err
 		}
 		defer func() { runErr = errors.Join(runErr, cleanup()) }()
-		runOpts := channelopts.BuildMixinRunOptions(snap.Mixin, channelopts.MixinInput{
-			AllowedConversationIDs: append([]string(nil), r.opts.AllowedConversationIDs...),
-			TaskTimeout:            r.opts.TaskTimeout,
-			MaxConcurrency:         r.opts.MaxConcurrency,
-			InspectPrompt:          r.rt.inspect.Prompt,
-			InspectRequest:         r.rt.inspect.Request,
-		})
-		runOpts.Credentials = r.credentials
-		runOpts.EngineToolsConfig.SpawnEnabled = runOpts.EngineToolsConfig.SpawnEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinSpawn)
-		runOpts.EngineToolsConfig.CoderEnabled = runOpts.EngineToolsConfig.CoderEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinCoder)
-		// Mixin takes no job triggers; the bot still keeps the runtime's job loop running.
+		// The program's own plugin, whatever else the state folder has installed.
+		plugin, err := plugins.NewStore(snap.Paths.StateDir).LoadBuiltin(mixinlegacy.PluginName)
+		if err != nil {
+			return fmt.Errorf("mixin: %w", err)
+		}
+		if !mixinlegacy.IsBuiltin(plugin) || plugin.ChannelProblem != "" {
+			return fmt.Errorf("mixin: the built-in %s plugin has no usable channel", mixinlegacy.PluginName)
+		}
+		runOpts := r.runOptions(snap, plugin)
+		runOpts.Poke, runOpts.CronRun, runOpts.JobTriggers = jobs.Poke, jobs.CronRun, jobs.Triggers
 		deps := r.rt.mixinDependencies(snap)
 		deps.CommonDependencies = common
 		return r.rt.buildDeps.channels.mixin(runCtx, deps, runOpts)
 	})
+}
+
+// runOptions are the plugin's run: the bot's options, and the mixin.* config keys for what they
+// leave empty. The settings saved for the plugin in the state folder are not read; a program that
+// embeds the runtime says what its bot runs with.
+func (r *mixinBotRunner) runOptions(snap runtimeSnapshot, plugin *plugins.Plugin) pluginchannel.RunOptions {
+	values := map[string]any{}
+	for key, value := range snap.Mixin.Values {
+		values[key] = value
+	}
+	values[mixinlegacy.KeystoreField] = r.keystore
+	var allowed []string
+	for _, id := range r.opts.AllowedConversationIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			allowed = append(allowed, id)
+		}
+	}
+	if len(allowed) > 0 {
+		values[mixinlegacy.AllowedConversationsField] = strings.Join(allowed, ",")
+	}
+	groupTriggerMode, _ := values["group_trigger_mode"].(string)
+
+	cfg, legacy := snap.PluginChannel, snap.Mixin.Run
+	taskTimeout := r.opts.TaskTimeout
+	if taskTimeout <= 0 {
+		taskTimeout = legacy.TaskTimeout
+	}
+	if taskTimeout <= 0 {
+		taskTimeout = cfg.GlobalTaskTimeout
+	}
+	maxConcurrency := r.opts.MaxConcurrency
+	if maxConcurrency <= 0 {
+		maxConcurrency = legacy.MaxConcurrency
+	}
+	if maxConcurrency <= 0 {
+		maxConcurrency = cfg.MaxConcurrency
+	}
+	engineTools := cfg.EngineToolsConfig
+	engineTools.SpawnEnabled = engineTools.SpawnEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinSpawn)
+	engineTools.CoderEnabled = engineTools.CoderEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinCoder)
+	return pluginchannel.RunOptions{
+		Plugin:                        plugin,
+		Config:                        values,
+		RedactSecrets:                 mixinlegacy.RedactSecrets(r.keystore),
+		GroupTriggerMode:              groupTriggerMode,
+		AddressingConfidenceThreshold: cfg.DefaultAddressingConfidenceThreshold,
+		AddressingInterjectThreshold:  cfg.DefaultAddressingInterjectThreshold,
+		TaskTimeout:                   taskTimeout,
+		MaxConcurrency:                maxConcurrency,
+		FileCacheDir:                  cfg.FileCacheDir,
+		ServerListen:                  legacy.ServerListen,
+		ServerAuthToken:               cfg.ServerAuthToken,
+		ServerMaxQueue:                cfg.ServerMaxQueue,
+		ServerRelay:                   cfg.ServerRelay,
+		BusMaxInFlight:                cfg.BusMaxInFlight,
+		AgentLimits:                   cfg.AgentLimits,
+		EngineToolsConfig:             engineTools,
+		InspectPrompt:                 r.rt.inspect.Prompt,
+		InspectRequest:                r.rt.inspect.Request,
+	}
 }
 
 func (r *mixinBotRunner) Close() error {
@@ -1010,15 +1079,12 @@ func (rt *Runtime) slackDependencies(snap runtimeSnapshot) pluginchannel.Depende
 	}
 }
 
-func (rt *Runtime) mixinDependencies(snap runtimeSnapshot) mixinruntime.Dependencies {
+func (rt *Runtime) mixinDependencies(snap runtimeSnapshot) pluginchannel.Dependencies {
 	base := rt.sharedDependencies(snap)
-	return mixinruntime.Dependencies{
+	return pluginchannel.Dependencies{
 		CommonDependencies: base,
 		HandleModelCommand: func(text string) (string, bool, error) {
 			return llmselect.ExecuteCommandText(snap.LLMValues, rt.selection, text)
-		},
-		HandleSkillCommand: func(currentLoaded []string) (string, error) {
-			return skillsutil.RenderSkillStatus(snap.SkillsConfig, currentLoaded)
 		},
 	}
 }

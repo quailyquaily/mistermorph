@@ -17,7 +17,6 @@ import (
 	dmtools "github.com/quailyquaily/mistermorph/tools/accountdm"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
 	larktools "github.com/quailyquaily/mistermorph/tools/lark"
-	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
 )
 
 // Tool is one tool as the model sees it.
@@ -77,9 +76,9 @@ func Build() Catalog {
 			larktools.NewReactTool(nil, ""),
 		},
 		"mixin": {
-			mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentFile),
-			mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentPhoto),
-			mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentAudio),
+			dmtools.NewSendFileTool("Mixin", nil, "", 20<<20),
+			pluginchannel.NewSendPhotoToolForSchema("Mixin", 20<<20),
+			pluginchannel.NewSendVoiceToolForSchema("Mixin", 20<<20),
 		},
 		"wechat": {dmtools.NewSendFileTool("WeChat", nil, "", 0)},
 		"whatsapp": {

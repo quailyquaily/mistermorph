@@ -42,15 +42,20 @@ type SenderOptions struct {
 	// SlackBotToken and SlackBaseURL are what a Slack message is sent with when no Slack channel
 	// runs in this process. SlackCredentials, when set, is asked first, at the first such send:
 	// the token and address it gives come before these, each when it is not empty.
-	SlackBotToken     string
-	SlackBaseURL      string
-	SlackCredentials  func() (botToken, baseURL string)
-	LineChannelToken  string
-	LineBaseURL       string
-	LarkAppID         string
-	LarkAppSecret     string
-	LarkBaseURL       string
+	SlackBotToken    string
+	SlackBaseURL     string
+	SlackCredentials func() (botToken, baseURL string)
+	LineChannelToken string
+	LineBaseURL      string
+	LarkAppID        string
+	LarkAppSecret    string
+	LarkBaseURL      string
+	// MixinKeystoreFile is the keystore file a Mixin message is sent with when no Mixin channel
+	// runs in this process. MixinCredentials, when set, is asked first, at the first such send:
+	// the keystore it gives (as JSON) comes before the file, and its API address is used when it
+	// is not empty.
 	MixinKeystoreFile string
+	MixinCredentials  func() (keystoreJSON, apiBaseURL string)
 	// AgentLinkStateDir is the state dir of the runtime whose Agent Link node sends to mm: contacts.
 	AgentLinkStateDir string
 	BusMaxInFlight    int
@@ -79,6 +84,7 @@ type RoutingSender struct {
 	mixinBotID        string
 	mixinMessages     *mixinapi.MessageSender
 	mixinKeystoreFile string
+	mixinCredentials  func() (string, string)
 	mixinOnce         sync.Once
 	mixinInitErr      error
 	agentLinkStateDir string
@@ -102,6 +108,9 @@ type larkSendTarget struct {
 type mixinSendTarget struct {
 	UserID         string
 	ConversationID string
+	// IdentityNumber is the Mixin ID (the number on a profile) of a person whose UUID is not
+	// known: only the running Mixin channel can look them up.
+	IdentityNumber string
 }
 
 type mixinSenderClient interface {
@@ -167,6 +176,7 @@ func NewRoutingSender(ctx context.Context, opts SenderOptions) (*RoutingSender, 
 		logger:            logger,
 		pending:           make(map[string]chan deliveryResult),
 		mixinKeystoreFile: strings.TrimSpace(opts.MixinKeystoreFile),
+		mixinCredentials:  opts.MixinCredentials,
 	}
 	larkHTTP := &http.Client{Timeout: 30 * time.Second}
 	larkTokens := larkapi.NewTenantTokenClient(larkHTTP, larkBaseURL, strings.TrimSpace(opts.LarkAppID), strings.TrimSpace(opts.LarkAppSecret))
@@ -350,6 +360,16 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 		if resolveErr != nil {
 			return false, false, resolveErr
 		}
+		if livesend.Running(channel) {
+			// The Mixin channel runs in this process: it sends, as it does its own replies.
+			peer := MixinLiveTarget(target)
+			if decision.File != nil {
+				return s.sendAccountDMFile(ctx, channel, peer, decision)
+			}
+			return s.publishAccountDM(ctx, channel, peer, decision)
+		}
+		// No Mixin channel runs here (a one-shot `morph run`, a Console without Mixin switched
+		// on): the Mixin API is called with the bot's keystore directly.
 		if decision.File != nil {
 			return s.sendMixinFile(ctx, target, decision)
 		}
@@ -669,6 +689,9 @@ func (s *RoutingSender) mixinConversationID(ctx context.Context, target mixinSen
 			return "", err
 		}
 		conversationID = strings.TrimSpace(conversation.ConversationID)
+	}
+	if conversationID == "" && strings.TrimSpace(target.IdentityNumber) != "" {
+		return "", fmt.Errorf("sending to Mixin ID %s needs the Mixin channel running in this process; use the user's UUID (mixin:<user_uuid>) otherwise", strings.TrimSpace(target.IdentityNumber))
 	}
 	if conversationID == "" {
 		return "", fmt.Errorf("mixin conversation_id is required")
@@ -1227,17 +1250,29 @@ func (s *RoutingSender) sendMixinTarget(ctx context.Context, target mixinbus.Del
 
 func (s *RoutingSender) ensureMixinClient() error {
 	s.mixinOnce.Do(func() {
-		if s.mixinClient == nil && s.mixinKeystoreFile == "" {
-			s.mixinInitErr = fmt.Errorf("mixin sender is not configured")
-			return
-		}
 		if s.mixinClient == nil {
-			credentials, err := mixinapi.LoadKeystore(s.mixinKeystoreFile)
+			// The Mixin plugin's own keystore comes before the keystore file of the Go runtime.
+			keystore, baseURL := "", ""
+			if s.mixinCredentials != nil {
+				keystore, baseURL = s.mixinCredentials()
+			}
+			var credentials mixinapi.Credentials
+			var err error
+			switch {
+			case strings.TrimSpace(keystore) != "":
+				if credentials, err = mixinapi.ParseKeystore([]byte(keystore)); err != nil {
+					err = fmt.Errorf("parse mixin keystore: %w", err)
+				}
+			case s.mixinKeystoreFile != "":
+				credentials, err = mixinapi.LoadKeystore(s.mixinKeystoreFile)
+			default:
+				err = fmt.Errorf("mixin sender is not configured")
+			}
 			if err != nil {
 				s.mixinInitErr = err
 				return
 			}
-			s.mixinClient, s.mixinInitErr = mixinapi.NewClient(credentials, mixinapi.ClientOptions{})
+			s.mixinClient, s.mixinInitErr = mixinapi.NewClient(credentials, mixinapi.ClientOptions{BaseURL: strings.TrimSpace(baseURL)})
 			if s.mixinInitErr == nil {
 				s.mixinBotID = credentials.ClientID
 			}
@@ -1499,6 +1534,9 @@ func ResolveMixinTarget(contact contacts.Contact) (mixinSendTarget, error) {
 	if id, ok := refid.ParseMixinContactID(contact.ContactID); ok {
 		return mixinSendTarget{UserID: id}, nil
 	}
+	if number, ok := refid.ParseMixinIdentityContactID(contact.ContactID); ok {
+		return mixinSendTarget{IdentityNumber: number}, nil
+	}
 	return mixinSendTarget{}, fmt.Errorf("mixin target not found in mixin_user_id/mixin_chat_ids/contact_id")
 }
 
@@ -1519,6 +1557,18 @@ func ResolveMixinTargetWithChatID(contact contacts.Contact, chatIDHint string) (
 		return mixinSendTarget{UserID: userID}, nil
 	}
 	return mixinSendTarget{}, fmt.Errorf("mixin chat_id %q not found in mixin_chat_ids and no mixin_user_id fallback", chatID)
+}
+
+// MixinLiveTarget is target as the running Mixin channel reads one: "mixin:conversation:<uuid>"
+// for a conversation and "mixin:user:<uuid>" for a person, whose conversation the channel opens.
+func MixinLiveTarget(target mixinSendTarget) string {
+	if conversationID := refid.NormalizeMixinID(target.ConversationID); conversationID != "" {
+		return "mixin:conversation:" + conversationID
+	}
+	if userID := refid.NormalizeMixinID(target.UserID); userID != "" {
+		return "mixin:user:" + userID
+	}
+	return "mixin:@" + strings.TrimSpace(target.IdentityNumber)
 }
 
 // ResolveSlackTarget is where a message to contact goes when no chat is named: the contact's

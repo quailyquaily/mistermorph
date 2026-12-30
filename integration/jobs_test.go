@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
-	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	cronstore "github.com/quailyquaily/mistermorph/internal/cron"
@@ -23,6 +22,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
@@ -60,6 +60,8 @@ func jobsTestConfig(t *testing.T) Config {
 
 func newJobsHarness(t *testing.T, cfg Config) *jobsHarness {
 	t.Helper()
+	// The Mixin bot runs the program's own channel-mixin plugin.
+	plugins.BuiltinsForTest(t)
 	h := &jobsHarness{t: t, started: map[string]chan jobHooks{}}
 	for _, name := range []string{"telegram", "slack", "mixin", "wechat", "whatsapp"} {
 		h.started[name] = make(chan jobHooks, 8)
@@ -89,8 +91,8 @@ func newJobsHarness(t *testing.T, cfg Config) *jobsHarness {
 			slack: func(ctx context.Context, _ pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
 				return h.fakeBot(ctx, "slack", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun, Triggers: opts.JobTriggers})
 			},
-			mixin: func(ctx context.Context, _ mixinruntime.Dependencies, _ mixinruntime.RunOptions) error {
-				return h.fakeBot(ctx, "mixin", jobHooks{})
+			mixin: func(ctx context.Context, _ pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
+				return h.fakeBot(ctx, "mixin", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun, Triggers: opts.JobTriggers})
 			},
 			wechat: func(ctx context.Context, _ accountdm.Dependencies, opts wechatruntime.RunOptions) error {
 				return h.fakeBot(ctx, "wechat", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun})
@@ -369,13 +371,7 @@ func TestChannelBotsShareOneJobLoop(t *testing.T) {
 	}
 	for _, name := range names {
 		hooks := bots[name].hooks
-		wantTriggers := name == "telegram" || name == "slack"
-		if name == "mixin" {
-			if hooks.CronRun != nil || hooks.Poke != nil {
-				t.Fatalf("mixin got hooks %+v", hooks)
-			}
-			continue
-		}
+		wantTriggers := name == "telegram" || name == "slack" || name == "mixin"
 		if hooks.CronRun == nil || hooks.Poke == nil || (hooks.Triggers != nil) != wantTriggers {
 			t.Fatalf("%s hooks = %+v", name, hooks)
 		}

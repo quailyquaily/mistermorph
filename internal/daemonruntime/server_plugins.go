@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
@@ -76,6 +77,18 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 				return whatsapplegacy.FallbackKeys(reader, p)
 			}
 			return slacklegacy.FallbackKeys(reader, plugins.NewStore(currentPaths().StateDir), p)
+		},
+		// The mixin.* keys of the Go runtime the built-in Mixin plugin replaced: shown as that
+		// plugin's settings until its owner saves others.
+		ConfigFallback: func(_ context.Context, store *plugins.Store, p *plugins.Plugin) map[string]any {
+			if !mixinlegacy.IsBuiltin(p) {
+				return nil
+			}
+			var reader mixinlegacy.Reader
+			if liveReader != nil {
+				reader = agentsettings.NewReaderSnapshot(liveReader)
+			}
+			return mixinlegacy.ConfigFallback(store, p, reader)
 		},
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)

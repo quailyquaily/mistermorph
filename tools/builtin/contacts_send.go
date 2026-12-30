@@ -16,6 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/contactsruntime"
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
@@ -231,6 +232,11 @@ func executeContactSendTool(ctx context.Context, params map[string]any, opts Con
 		LarkAppSecret:     strings.TrimSpace(opts.LarkAppSecret),
 		LarkBaseURL:       strings.TrimSpace(opts.LarkBaseURL),
 		MixinKeystoreFile: strings.TrimSpace(opts.MixinKeystoreFile),
+		// The Mixin plugin's own keystore comes before the legacy file above. It is read when a
+		// Mixin message is sent without a running Mixin channel, and not before.
+		MixinCredentials: func() (string, string) {
+			return mixinlegacy.SendCredentials(nil, pathutil.ExpandHomePath(strings.TrimSpace(opts.StateDir)))
+		},
 		AgentLinkStateDir: strings.TrimSpace(opts.StateDir),
 	})
 	if err != nil {
