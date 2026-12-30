@@ -455,6 +455,13 @@ export interface InboundEvent {
   senderUsername?: string;
   /** True when another bot sent it. */
   senderIsBot?: boolean;
+  /**
+   * True when the channel knows the sender for one of the owners its settings name. A direct
+   * message from them is the owner's, as it is when `senderId` itself is listed in the
+   * `owner_user_ids` setting. For a channel whose owners are written in another form than
+   * `senderId` (a handle that has to be resolved). Ignored in groups and public mentions.
+   */
+  senderIsOwner?: boolean;
   text: string;
   /** Earlier messages of the thread, oldest first, for the agent to read. */
   threadContext?: string[];

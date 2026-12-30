@@ -32,6 +32,7 @@ type InboundEvent struct {
 	SenderName       string      `json:"senderName,omitempty"`
 	SenderUsername   string      `json:"senderUsername,omitempty"` // the service's handle, with or without "@"
 	SenderIsBot      bool        `json:"senderIsBot,omitempty"`
+	SenderIsOwner    bool        `json:"senderIsOwner,omitempty"` // the channel knows the sender for one of its configured owners
 	Text             string      `json:"text"`
 	ThreadContext    []string    `json:"threadContext,omitempty"`
 	MentionedSelf    bool        `json:"mentionedSelf,omitempty"`

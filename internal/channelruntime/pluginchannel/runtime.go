@@ -825,7 +825,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			Group:           ev.ChatType == "group" || ev.Mode == "mention",
 			Sender:          sender,
 		})
-		if ev.ChatType != "group" && ev.Mode != "mention" && isConfiguredOwnerSender(opts.Config, ev.SenderID) {
+		if ev.ChatType != "group" && ev.Mode != "mention" && (ev.SenderIsOwner || isConfiguredOwnerSender(opts.Config, ev.SenderID)) {
 			taskAud = audience.Owner()
 		}
 		chatKind := "private"
