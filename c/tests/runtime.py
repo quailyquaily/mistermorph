@@ -46,7 +46,7 @@ def peer():
 
 
 @contextmanager
-def listener(binary, *args):
+def listener(binary, *args, secondary=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -61,6 +61,8 @@ def listener(binary, *args):
         response = conn.getresponse()
         result = json.loads(response.read() or b"null")
         conn.close()
+        if status is None:
+            return response.status
         assert response.status == status, (path, result, response.status)
         return result
 
@@ -152,8 +154,11 @@ def listener(binary, *args):
             web("api/topics", token=key, status=401)
         request.url = f"http://127.0.0.1:{port}/runtime"
         yield request, wait
-        subprocess.run([binary,"console","stop"],env=env,check=True,timeout=6)
-        assert process.wait(5)==0 and not Path("console/runtime.json").exists()
+        if secondary:
+            request("shutdown",{})
+        else:
+            subprocess.run([binary,"console","stop"],env=env,check=True,timeout=6)
+        assert process.wait(5)==0 and secondary==Path("console/runtime.json").exists()
     finally:
         process.terminate()
         try:
@@ -388,6 +393,29 @@ def check(binary, mock):
         with listener(binary,"--config","config.json") as (api,_):
             assert not api("tasks?topic_id=chat-test")["items"]
             assert not any(t["id"]=="chat-test" for t in api("topics")["items"])
+        # Both restored servers see the same approval. SQLite must allow
+        # only one of them to consume it, even after a clean restart.
+        args = ("--config","config.json","--dir",".")
+        Path("edit.txt").write_text("one two")
+        with listener(binary,*args) as (api,wait):
+            job=api("tasks",{"task":"edit","timeout":"10s"})
+            approval=wait(job,"pending")["approval_request_id"]
+            assert Path("edit.txt").read_text()=="one two"
+        with listener(binary,*args) as (api,wait):
+            assert api("approvals/"+approval)["task_id"]==job["id"]
+            with listener(binary,*args,secondary=True) as (other,other_wait):
+                from concurrent.futures import ThreadPoolExecutor
+                assert other("approvals/"+approval)["task_id"]==job["id"]
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    decisions=[pool.submit(call,"approvals/"+approval+"/approve",{},None) for call in (api,other)]
+                    statuses=[decision.result() for decision in decisions]
+                assert sorted(statuses)==[200,404],statuses
+                (wait,other_wait)[statuses.index(200)](job)
+                assert not api("approvals")["items"] and not other("approvals")["items"]
+                assert Path("edit.txt").read_text()=="one three"
+        with listener(binary,*args) as (api,_):
+            assert not api("approvals")["items"]
+            api("approvals/"+approval+"/approve",{},status=404)
     Path("acp.json").write_text(json.dumps({"command": sys.executable, "args": [str(Path(__file__).resolve())]}))
     with listener(binary, "--acp", "acp.json", "--concurrency", "2") as (api, wait):
         first = api("tasks", {"task": "wait"})

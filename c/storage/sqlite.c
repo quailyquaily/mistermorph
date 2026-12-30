@@ -145,6 +145,44 @@ void morph_state_close(morph_state *s) {
     free(s);
 }
 
+// One suspended head per topic. DELETE RETURNING performs the claim
+// atomically across processes, before the external action is dispatched.
+static int approval(void *data, const char *topic, const char *record, bool consume) {
+    sqlite3 *db = ((morph_state *)data)->agent;
+    const char *sql = consume ? "DELETE FROM meta WHERE key='c.pending.'||?1 AND value=?2 RETURNING 1"
+                              : "INSERT INTO meta(key,value) VALUES('c.pending.'||?1,?2) RETURNING 1";
+    sqlite3_stmt *q = NULL;
+    int result = -1;
+    if (!sqlite3_prepare_v2(db, sql, -1, &q, NULL) && !sqlite3_bind_text(q, 1, topic, -1, SQLITE_STATIC) &&
+        !sqlite3_bind_text(q, 2, record, -1, SQLITE_STATIC)) {
+        int rc = sqlite3_step(q);
+        if (rc == SQLITE_DONE)
+            result = 0;
+        else if (rc == SQLITE_ROW && sqlite3_step(q) == SQLITE_DONE)
+            result = 1;
+    }
+    return sqlite3_finalize(q) == SQLITE_OK ? result : -1;
+}
+
+static bool recover(void *data, void *ctx, bool (*visit)(void *, const char *, const char *)) {
+    sqlite3 *db = ((morph_state *)data)->agent;
+    sqlite3_stmt *q = NULL;
+    if (!sql_exec(db, "DELETE FROM meta WHERE key GLOB 'c.pending.*' AND "
+                      "json_extract(value,'$.paused')<=unixepoch()-86400") ||
+        sqlite3_prepare_v2(
+            db, "SELECT substr(key,11),value FROM meta WHERE key GLOB 'c.pending.*' ORDER BY rowid", -1, &q,
+            NULL))
+        return false;
+    int rc;
+    while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+        const char *topic = (const char *)sqlite3_column_text(q, 0),
+                   *record = (const char *)sqlite3_column_text(q, 1);
+        if (!topic || !record || !visit(ctx, topic, record)) break;
+    }
+    sqlite3_finalize(q);
+    return rc == SQLITE_DONE;
+}
+
 bool morph_state_bind(morph_state *s, morph_config *cfg, morph_store *store) {
     if (!s || !cfg || !store || !read_identity(s, cfg)) return false;
     *store = (morph_store){.data = s,
@@ -152,6 +190,10 @@ bool morph_state_bind(morph_state *s, morph_config *cfg, morph_store *store) {
                            .event = journal_event,
                            .topics = journal_topics,
                            .topic = journal_topic};
+    if (cfg->guard) {
+        store->approval = approval;
+        store->recover = recover;
+    }
     cfg->report = record_usage;
     cfg->report_data = s;
     return true;

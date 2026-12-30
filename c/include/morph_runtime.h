@@ -15,6 +15,11 @@ typedef struct {
     char *(*topics)(void *data);
     // Optional topic metadata as JSON. A missing or deleted topic returns NULL.
     char *(*topic)(void *data, const char *id);
+    // Optional private approval store. Create only if absent, consume only
+    // when the entire record matches. Never publish these snapshots as events.
+    // Return 1 on success, 0 on a stale claim, -1 on storage errors.
+    int (*approval)(void *data, const char *topic, const char *record, bool consume);
+    bool (*recover)(void *data, void *ctx, bool (*visit)(void *, const char *, const char *));
 } morph_store;
 
 typedef struct morph_runtime morph_runtime;

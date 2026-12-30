@@ -1,5 +1,6 @@
 #include "runtime_internal.h"
 #include <sys/random.h>
+#include <sys/stat.h>
 
 static bool identifier(char *out, const char *kind) {
     uint64_t value;
@@ -18,6 +19,7 @@ static void release(task *t) {
     morph_run_free(t->run);
     free(t->text);
     free(t->output);
+    free(t->checkpoint);
     free(t);
 }
 
@@ -37,9 +39,99 @@ static void finish(task *t, state status) {
     t->run = NULL;
 }
 
+// A resumed turn must not inherit a different workspace or model endpoint.
+// Include the fallback, since the next model call can use it too.
+static char *approval_scope(morph_engine *e) {
+    struct stat st = {0};
+    if (e->dir >= 0 && fstat(e->dir, &st)) return NULL;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *a = yyjson_mut_arr(d);
+    yyjson_mut_arr_add_uint(d, a, st.st_dev);
+    yyjson_mut_arr_add_uint(d, a, st.st_ino);
+    chacha_config *models[] = {&e->cfg.model, &e->cfg.fallback};
+    for (int i = 0; i < 2; i++) {
+        yyjson_mut_arr_add_str(d, a, models[i]->provider ?: "");
+        yyjson_mut_arr_add_str(d, a, models[i]->base_url ?: "");
+        yyjson_mut_arr_add_str(d, a, models[i]->model ?: "");
+    }
+    char *out = yyjson_mut_val_write(a, 0, NULL);
+    yyjson_mut_doc_free(d);
+    return out;
+}
+
+static bool suspend_task(morph_runtime *rt, task *t) {
+    if (!rt->store.approval) return true;
+    char *snapshot = morph_snapshot(t->run), *scope = approval_scope(rt->engine);
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *o = yyjson_mut_obj(d);
+    if (snapshot && scope && yyjson_mut_obj_add_str(d, o, "scope", scope) &&
+        yyjson_mut_obj_add_str(d, o, "id", t->id) && yyjson_mut_obj_add_str(d, o, "approval", t->approval) &&
+        yyjson_mut_obj_add_str(d, o, "task", t->text) &&
+        yyjson_mut_obj_add_sint(d, o, "created", t->created) &&
+        yyjson_mut_obj_add_sint(d, o, "paused", t->paused) &&
+        yyjson_mut_obj_add_int(d, o, "timeout", t->timeout) &&
+        yyjson_mut_obj_add_str(d, o, "snapshot", snapshot))
+        t->checkpoint = yyjson_mut_val_write(o, 0, NULL);
+    yyjson_mut_doc_free(d);
+    free(snapshot);
+    free(scope);
+    return t->checkpoint && rt->store.approval(rt->store.data, t->owner->chat.id, t->checkpoint, false) == 1;
+}
+
+static int consume_task(morph_runtime *rt, task *t) {
+    if (!t->checkpoint) return true;
+    int result = rt->store.approval(rt->store.data, t->owner->chat.id, t->checkpoint, true);
+    if (result != 1) return result;
+    free(t->checkpoint);
+    t->checkpoint = NULL;
+    return true;
+}
+
+static topic *conversation(morph_runtime *, const char *);
+static void enqueue(morph_runtime *, task *);
+
+static bool restore_task(void *data, const char *name, const char *record) {
+    morph_runtime *rt = data;
+    yyjson_doc *doc = yyjson_read(record, strlen(record), 0);
+    V *v = yyjson_doc_get_root(doc);
+    const char *id = json_string(v, "id"), *approval = json_string(v, "approval"),
+               *text = json_string(v, "task"), *scope = json_string(v, "scope");
+    char *current = approval_scope(rt->engine);
+    bool ok = false;
+    task *t = NULL;
+    if (!scope || !current) goto done;
+    if (!eq(current, scope)) {
+        ok = true;
+        goto done;
+    }
+    if (!*name || strlen(name) > 128 || rt->count >= TASK_CAP || !id || !approval || !text ||
+        strlen(id) >= sizeof t->id || strlen(approval) >= sizeof t->approval || runtime_find_task(rt, id))
+        goto done;
+    t = calloc(1, sizeof(*t));
+    if (!t || !(t->run = morph_restore(rt->engine, json_string(v, "snapshot"))) || !t->run->waiting ||
+        !(t->checkpoint = strdup(record)) || !(t->text = strdup(text)) ||
+        !(t->owner = conversation(rt, name)))
+        goto done;
+    strcpy(t->id, id);
+    strcpy(t->approval, approval);
+    t->created = yyjson_get_sint(yyjson_obj_get(v, "created"));
+    t->paused = yyjson_get_sint(yyjson_obj_get(v, "paused"));
+    t->timeout = yyjson_get_int(yyjson_obj_get(v, "timeout"));
+    t->remaining = morph_remaining_ms(t->run);
+    t->status = PENDING;
+    enqueue(rt, t);
+    t = NULL;
+    ok = true;
+done:
+    if (t) release(t);
+    free(current);
+    yyjson_doc_free(doc);
+    return ok;
+}
+
 // A suspended task has a journal entry but no worker to close it.
 static void cancel_waiting(morph_runtime *rt, task *t) {
-    if (t->run && rt->store.event) {
+    if (t->run && rt->store.event && consume_task(rt, t) == 1) {
         t->committing = true;
         t->status = RUNNING;
         pthread_mutex_unlock(&rt->lock);
@@ -112,7 +204,13 @@ static void *worker(void *data) {
         } else if (result == MORPH_PENDING && identifier(t->approval, "approval")) {
             t->paused = time(NULL);
             t->remaining = morph_remaining_ms(r);
-            t->status = PENDING;
+            if (suspend_task(rt, t))
+                t->status = PENDING;
+            else {
+                t->output = strdup("cannot persist pending approval");
+                runtime_record(rt, t, FAILED, t->output);
+                finish(t, FAILED);
+            }
         } else {
             t->committing = true;
             pthread_mutex_unlock(&rt->lock);
@@ -144,6 +242,10 @@ morph_runtime *morph_runtime_new(morph_engine *e, const morph_store *store, unsi
     if (store) rt->store = *store;
     pthread_mutex_init(&rt->lock, NULL);
     pthread_cond_init(&rt->changed, NULL);
+    if (rt->store.recover && (!rt->store.approval || !rt->store.recover(rt->store.data, rt, restore_task))) {
+        morph_runtime_free(rt);
+        return NULL;
+    }
     while (rt->nworkers < workers) {
         if (pthread_create(&rt->workers[rt->nworkers], NULL, worker, rt)) {
             morph_runtime_free(rt);
@@ -172,7 +274,7 @@ void morph_runtime_free(morph_runtime *rt) {
     for (unsigned i = 0; i < rt->nworkers; i++) pthread_join(rt->workers[i], NULL);
     while (rt->first) {
         task *next = rt->first->next;
-        if (rt->first->run) runtime_record(rt, rt->first, CANCELED, NULL);
+        if (rt->first->run && !rt->first->checkpoint) runtime_record(rt, rt->first, CANCELED, NULL);
         release(rt->first);
         rt->first = next;
     }
@@ -332,6 +434,13 @@ char *morph_decide(morph_runtime *rt, const char *id, bool approve) {
         if (time(NULL) >= t->paused + 86400)
             cancel_waiting(rt, t);
         else {
+            int claimed = consume_task(rt, t);
+            if (claimed < 0) break;
+            if (!claimed) {
+                finish(t, CANCELED);
+                pthread_cond_broadcast(&rt->changed);
+                break;
+            }
             t->decision = approve ? 1 : -1;
             t->status = QUEUED;
             if (asprintf(

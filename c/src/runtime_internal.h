@@ -16,7 +16,7 @@ typedef enum { QUEUED, RUNNING, PENDING, DONE, FAILED, CANCELED } state;
 struct task {
     task *next, *following;
     topic *owner;
-    char id[32], approval[32], *text, *output;
+    char id[32], approval[32], *text, *output, *checkpoint;
     time_t created, paused;
     state status;
     int timeout, remaining, decision;
