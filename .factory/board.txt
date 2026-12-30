@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
 3 at your gates | 1 with the agent | 377 done | 110 sent back
-Drawn Dec 30, 17:50 | https://github.com/quailyquaily/mistermorph
+Drawn Dec 30, 17:56 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (7)                                 never built
     FT351    4d  iOS share extension: verify nsh embedding and App Group handoff
@@ -19,12 +19,12 @@ BACKLOG (7)                                 never built
     FT403    8h  Replace native Go Mixin runtime with built-in channel-mixin JS
                  plugin
 
-NEW (0)                                     avg stay 2h
-    Nothing here
-
-REVIEW (1)                                  avg stay 31m
+NEW (1)                                     avg stay 2h
     FT399    1m  Replace native Go Slack runtime with built-in channel-slack JS
                  plugin (round 2)
+
+REVIEW (0)                                  avg stay 31m
+    Nothing here
 
 READY (3) [!]                               avg stay 5h
   * FT398    2h  Replace native Go WhatsApp runtime with built-in
