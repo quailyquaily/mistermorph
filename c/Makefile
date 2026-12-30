@@ -52,7 +52,7 @@ build/zlib-1.3.1/zlib.h:
 ZOBJ = $(addprefix $(OUT)/z-,adler32.o crc32.o deflate.o inflate.o inffast.o inftrees.o trees.o zutil.o)
 $(OUT)/z-%.o: $(ZLIB)/zlib.h | $(OUT)
 	$(CC) -std=gnu23 -O2 -DZ_SOLO -I$(ZLIB) -c $(ZLIB)/$*.c -o $@
-$(OUT)/schema.inc: schema_gen.go $(foreach pkg,agentdb domainjournal memories llmstats sqlitedb statepaths stateimport,$(wildcard ../internal/$(pkg)/*.go)) | $(OUT)
+$(OUT)/schema.inc: schema_gen.go $(foreach pkg,agentdb domainjournal memories memorytools llmstats sqlitedb statepaths stateimport,$(wildcard ../internal/$(pkg)/*.go)) | $(OUT)
 	go run schema_gen.go > $@.tmp && mv $@.tmp $@
 STORAGE = $(patsubst storage/%.c,$(OUT)/store-%.o,$(wildcard storage/*.c))
 $(OUT)/store-%.o: storage/%.c storage/state.h $(OUT)/schema.inc $(ZLIB)/zlib.h $(SQLITE)/sqlite3.c $(wildcard include/*.h src/*.h)

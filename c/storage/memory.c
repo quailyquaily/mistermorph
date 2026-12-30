@@ -17,6 +17,7 @@ const char *memory_rule(V *v, const char *audience, bool speaker_owner) {
                *type = json_string(v, "type");
     const char *desc = json_string(v, "description"), *body = json_string(v, "body"),
                *visibility = json_string(v, "visibility");
+    if (!subject || !*subject) subject = audience;
     if (!subject || !type || !slug(name) || !desc || !*desc || strpbrk(desc, "\r\n") || !body || !*body ||
         strlen(body) > 4096 || yyjson_arr_size(yyjson_obj_get(v, "source_events")) > 20)
         return NULL;
@@ -45,94 +46,98 @@ const char *memory_rule(V *v, const char *audience, bool speaker_owner) {
     return NULL;
 }
 
-static char *save(morph_run *r, const char *args, void *data) {
+static char *memory_save(morph_run *r, const char *args, void *data) {
     sqlite3 *db = ((morph_state *)data)->memory;
     yyjson_doc *d = yyjson_read(args, strlen(args), 0);
     V *v = yyjson_doc_get_root(d);
     char stamp[32], id[41];
     utc_now(stamp);
+    V *sources = yyjson_obj_get(v, "source_events");
+    char *events = sources ? yyjson_val_write(sources, 0, NULL) : strdup("[]");
+    const char *subject = json_string(v, "subject");
     const char *values[] = {id,
-                            json_string(v, "subject"),
+                            subject && *subject ? subject : "owner",
                             json_string(v, "name"),
                             json_string(v, "type"),
                             json_string(v, "description"),
                             json_string(v, "body"),
                             memory_rule(v, "owner", true),
                             stamp,
-                            r->task_id ?: ""};
+                            r->task_id ?: "",
+                            events};
     const char *sql =
         "INSERT INTO memories(id,subject,name,type,description,body,visibility,learned_in,"
-        "created_at,updated_at,updated_by_task) SELECT ?1,?2,?3,?4,?5,?6,?7,'owner',?8,?8,?9 "
+        "created_at,updated_at,updated_by_task,source_events) SELECT ?1,?2,?3,?4,?5,?6,?7,'owner',?8,?8,?9,"
+        "(SELECT json_group_array(trim(value)) FROM json_each(?10) WHERE type='text' AND trim(value)!='') "
         "WHERE EXISTS(SELECT 1 FROM memories WHERE subject=?2 AND name=?3 AND learned_in='owner') OR "
         "((SELECT count(*) FROM memories WHERE subject=?2 AND learned_in='owner')<64 AND "
         "(SELECT count(*) FROM memories WHERE learned_in='owner')<256) "
         "ON CONFLICT(subject,learned_in,name) DO UPDATE SET "
         "type=excluded.type,description=excluded.description,"
         "body=excluded.body,visibility=excluded.visibility,updated_at=excluded.updated_at,"
-        "updated_by_task=excluded.updated_by_task,source_events='[]' RETURNING id";
+        "updated_by_task=excluded.updated_by_task,source_events=excluded.source_events,told_by='' "
+        "RETURNING json_object('status',CASE WHEN id=?1 THEN 'created' ELSE 'replaced' END,"
+        "'id',id,'subject',subject,'name',name,'visibility',visibility,'notes',NULL)";
     sqlite3_stmt *q = NULL;
-    bool ok = values[6] && record_id(id, "mem_") && !sqlite3_prepare_v2(db, sql, -1, &q, NULL);
-    for (int i = 0; ok && i < 9; i++) ok = !sqlite3_bind_text(q, i + 1, values[i], -1, SQLITE_STATIC);
+    sqlite3_mutex *mutex = sqlite3_db_mutex(db);
+    sqlite3_mutex_enter(mutex);
+    bool begun =
+        values[6] && events && (!sources || yyjson_is_arr(sources)) && sql_exec(db, "BEGIN IMMEDIATE");
+    bool ok = begun && record_id(id, "mem_") && !sqlite3_prepare_v2(db, sql, -1, &q, NULL);
+    for (int i = 0; ok && i < 10; i++) ok = !sqlite3_bind_text(q, i + 1, values[i], -1, SQLITE_STATIC);
     char *out = NULL;
     if (ok && sqlite3_step(q) == SQLITE_ROW) out = strdup((const char *)sqlite3_column_text(q, 0));
+    ok = sqlite3_finalize(q) == SQLITE_OK && out;
+    if (ok) {
+        const char *review =
+            "INSERT INTO memory_review(audience,turns_since_save,updated_at) VALUES('owner',0,?) "
+            "ON CONFLICT(audience) DO UPDATE SET turns_since_save=0,updated_at=excluded.updated_at";
+        q = NULL;
+        ok = !sqlite3_prepare_v2(db, review, -1, &q, NULL) &&
+             !sqlite3_bind_text(q, 1, stamp, -1, SQLITE_STATIC) && sqlite3_step(q) == SQLITE_DONE;
+        sqlite3_finalize(q);
+    }
+    if (!ok || !sql_exec(db, "COMMIT")) {
+        if (begun) sql_exec(db, "ROLLBACK");
+        free(out);
+        out = NULL;
+    }
+    sqlite3_mutex_leave(mutex);
+    free(events);
+    yyjson_doc_free(d);
+    return out ?: strdup("invalid memory or save failed");
+}
+
+static char *memory_forget(morph_run *r, const char *args, void *data) {
+    (void)r;
+    sqlite3 *db = ((morph_state *)data)->memory;
+    yyjson_doc *d = yyjson_read(args, strlen(args), 0);
+    const char *id = json_string(yyjson_doc_get_root(d), "id");
+    sqlite3_stmt *q = NULL;
+    char *out = NULL;
+    if (id && *id &&
+        !sqlite3_prepare_v2(db, "DELETE FROM memories WHERE id=? RETURNING json_object('forgotten',id)", -1,
+                            &q, NULL) &&
+        !sqlite3_bind_text(q, 1, id, -1, SQLITE_STATIC) && sqlite3_step(q) == SQLITE_ROW)
+        out = strdup((const char *)sqlite3_column_text(q, 0));
     if (sqlite3_finalize(q) != SQLITE_OK) {
         free(out);
         out = NULL;
     }
     yyjson_doc_free(d);
-    return out ?: strdup("invalid memory or save failed");
-}
-
-static char *search(morph_run *r, const char *args, void *data) {
-    (void)r;
-    sqlite3 *db = ((morph_state *)data)->memory;
-    yyjson_doc *d = yyjson_read(args, strlen(args), 0);
-    const char *term = json_string(yyjson_doc_get_root(d), "query");
-    const char *sql =
-        "SELECT json_object('id',id,'subject',subject,'name',name,'type',type,'description',description,"
-        "'body',body,'visibility',visibility,'learned_in',learned_in) FROM memories WHERE "
-        "(length(?1)<3 AND instr(lower(name||char(10)||description||char(10)||body),lower(?1))>0) OR "
-        "(length(?1)>=3 AND rowid IN (SELECT rowid FROM memory_text WHERE memory_text MATCH "
-        "char(34)||replace(?1,char(34),char(34)||char(34))||char(34))) ORDER BY updated_at DESC LIMIT 10";
-    sqlite3_stmt *q = NULL;
-    bool ok = term && *term && !sqlite3_prepare_v2(db, sql, -1, &q, NULL) &&
-              !sqlite3_bind_text(q, 1, term, -1, SQLITE_STATIC);
-    yyjson_mut_doc *results = yyjson_mut_doc_new(NULL);
-    J *items = yyjson_mut_arr(results);
-    while (ok) {
-        int rc = sqlite3_step(q);
-        if (rc == SQLITE_DONE) break;
-        ok =
-            rc == SQLITE_ROW &&
-            yyjson_mut_arr_append(items, yyjson_mut_rawcpy(results, (const char *)sqlite3_column_text(q, 0)));
-    }
-    char *out = ok ? yyjson_mut_val_write(items, 0, NULL) : NULL;
-    sqlite3_finalize(q);
-    yyjson_mut_doc_free(results);
-    yyjson_doc_free(d);
-    return out;
+    return out ?: strdup("memory not found or delete failed");
 }
 
 bool morph_state_install_memory(morph_engine *e, morph_state *s) {
-    static const char schema[] = "{\"type\":\"object\",\"properties\":{\"subject\":{\"type\":\"string\"},"
-                                 "\"name\":{\"type\":\"string\"},\"type\":{\"enum\":[\"person\",\"feedback\","
-                                 "\"context\",\"reference\"]},"
-                                 "\"description\":{\"type\":\"string\"},\"body\":{\"type\":\"string\"},"
-                                 "\"visibility\":{\"enum\":[\"private\",\"conversation\",\"public\"]}},"
-                                 "\"required\":[\"subject\",\"name\",\"type\",\"description\",\"body\"]}";
-    return morph_register(e,
-                          (morph_tool){.definition = {.name = "memory_search",
-                                                      .description = "Find saved owner memories",
-                                                      .parameters_json =
-                                                          "{\"type\":\"object\",\"properties\":{\"query\":{"
-                                                          "\"type\":\"string\"}},\"required\":[\"query\"]}"},
-                                       .execute = search,
-                                       .data = s}) &&
-           morph_register(
-               e, (morph_tool){.definition = {.name = "memory_save",
-                                              .description =
-                                                  "Save a fact for owner or general using a kebab-case name",
-                                              .parameters_json = schema},
-                               .execute = save,
-                               .data = s});
+#define MORPH_MEMORY_TOOLS
+    static const morph_tool catalog[] = {
+#include "schema.inc"
+    };
+#undef MORPH_MEMORY_TOOLS
+    for (size_t i = 0; i < sizeof catalog / sizeof *catalog; i++) {
+        morph_tool tool = catalog[i];
+        tool.data = s;
+        if (!morph_register(e, tool)) return false;
+    }
+    return true;
 }

@@ -157,7 +157,7 @@ C 版读取旧文件的目录设置，不自动导入或重命名旧文件。未
 | --- | --- |
 | `agent.db` | 读取角色和默认模型配置，记录话题上下文用量。指定 `--config` 后以配置文件为准。外部指定提供商或地址时不读取库中的密钥。 |
 | `journal/journal.db` | `chat` 和 `console serve` 保存任务事件，按话题恢复最近 256 组已完成的用户输入和最终回复。排队任务、审批和工具过程不会跨进程恢复。 |
-| `memory.db` | 加 `--memory` 后启用 `memory_search` 和 `memory_save`。调用者按所有者处理，能读取私有记忆。`console serve` 写入需要审批。 |
+| `memory.db` | 加 `--memory` 后启用 `memory_search`、`memory_save`、`memory_forget`、`journal_search` 和 `journal_read`。调用者按所有者处理，能读取私有记忆和日志，仅供受信任的所有者使用。`console serve` 写入和删除需要审批。 |
 | `usage.db` | 记录成功的模型请求、用量、费用和耗时。 |
 
 [生成器](schema_gen.go) 从 Go 包读取迁移 SQL。每个库单独提交事务。遇到需要导入的旧 JSONL 文件时停止，需先用 Go 版导入。日志载荷使用原始 DEFLATE 格式。日志和记忆表用 SQLite FTS5 建立全文索引。trigram 按连续三个字符切分，记忆搜索对不足三个字符的词用子串匹配。C 版尚未提供日志搜索接口或 Go 版的记忆相关性排序。

@@ -28,7 +28,7 @@ static morph_decision approval(void *data, const char *name, const char *args) {
     (void)data;
     (void)args;
     return eq(name, "write_file") || eq(name, "edit_file") || eq(name, "bash") || eq(name, "memory_save") ||
-                   !strncmp(name, "mcp_", 4)
+                   eq(name, "memory_forget") || !strncmp(name, "mcp_", 4)
                ? MORPH_ASK
                : MORPH_ALLOW;
 }

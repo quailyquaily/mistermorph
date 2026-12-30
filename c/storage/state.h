@@ -26,4 +26,7 @@ bool save_context(morph_state *, const morph_request_info *, const char *, const
 void *raw_deflate(const char *, size_t *);
 char *raw_inflate(const void *, size_t);
 char *index_text(const char *, const char *, V *);
+char *memory_search(morph_run *, const char *, void *);
+char *journal_search(morph_run *, const char *, void *);
+char *journal_read(morph_run *, const char *, void *);
 #endif
