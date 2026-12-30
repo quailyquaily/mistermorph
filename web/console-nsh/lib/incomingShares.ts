@@ -10,11 +10,17 @@
 // let go once they are in the composer (chatController `attachShare`). It is offered to the
 // chat page once per run of the app: the app starting, coming back, or being told twice of the
 // same share puts its files in a composer once.
+//
+// What waits is asked for when the app starts, when the host tells of a share
+// (`morph.share.arrived`), and each time the app comes back to the front: a host that cannot
+// bring the app forward after a share, or tell a running app of one, still has it taken when the
+// user comes back, with no restart. All of it is only for a host that is a share target
+// (`hasFeature("shareTarget")`): no other is ever asked.
 import { effect, signal, untracked } from "nsh";
 import { authValid, endpointState } from "./core/context.js";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "./core/endpoints.js";
 import { endpointRoutePath } from "./core/endpoint-routes.js";
-import { type IncomingShare, localStore, onShareArrived, pendingShares, releaseShare, serverAddress } from "./platform";
+import { hasFocus, type IncomingShare, isVisible, localStore, onShareArrived, onVisibilityChange, pendingShares, releaseShare, serverAddress } from "./platform";
 
 const ORIGINS_KEY = "morph-console-share-origins";
 
@@ -108,6 +114,15 @@ export function discardShare(share: IncomingShare) {
 }
 
 let installed = false;
+let stopWatchingFront: (() => void) | null = null;
+
+// Back in front, shown and taking input: a share made while the app was away may wait. Not while
+// it is only shown (a system question over it), and not on its way to the background. Asking
+// again gives nothing twice: a share the chat page took is in `taken`, and one still offered
+// stays the one offered.
+function checkWhenInFront() {
+  if (isVisible() && hasFocus()) void checkIncomingShares();
+}
 
 /**
  * Starts taking shares. `router` is `{ push(path) }` and `page` the page shown: a share that waits brings the chat page of
@@ -118,6 +133,7 @@ export function installIncomingShares(router: { push(path: string): unknown }, p
   if (installed) return;
   installed = true;
   onShareArrived(() => void checkIncomingShares());
+  stopWatchingFront = onVisibilityChange(checkWhenInFront);
   void checkIncomingShares();
   effect(() => {
     const share = incomingShare();
@@ -135,5 +151,7 @@ export function installIncomingShares(router: { push(path: string): unknown }, p
 export function resetIncomingShares() {
   taken.clear();
   incomingShare.set(null);
+  stopWatchingFront?.();
+  stopWatchingFront = null;
   installed = false;
 }
