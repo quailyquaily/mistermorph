@@ -1,6 +1,6 @@
 ---
 branch: factory/FT400-builtin-channel-lark-plugin-and-retire-go-runtime
-round: 2
+round: 3
 ---
 # Replace native Go Lark/Feishu runtime with built-in channel-lark JS plugin and drop oapi-sdk-go
 
@@ -90,3 +90,6 @@ notes:
 - [P2] web/console-nsh/lib/core/config-field-groups.js:282: unchanged from round 1; removed legacy Lark settings still have no plugin-config equivalent in Settings.
 - [P2] docs/channels/lark.md:106: unchanged from round 1; docs restrict approvals to owner_user_ids while the callback only validates the chat; no evidence any of the four round-1 P2s worsened.
 Tests in review: gofmt clean, `go vet ./...` clean, `go test ./...` passed (182 packages ok); `nsh check` clean and `web/console-nsh/scripts/test.sh` 278 files 0 failed after script retries (round 2 touched no `web/console-nsh` source). Production-snapshot flavour reproduced with a Go overlay test (values above); round-1 fix holds on the live-reader path. `AwayRecap` passed alone on this head, `origin/master` and `master` in this review; the round-1 baseline failure did not reproduce. No `oapi-sdk-go` in Go sources or module files, old Lark dirs deleted, `never` paths untouched, `git diff --check` clean. Not checked: live Feishu/Lark tenant. No installs. Outside dir: the Console test script auto-created `/tmp/nsh.F4lq10` (symlink into this run's TMPDIR, auto-removed). Worktree clean at the reviewed head; review made no file changes.
+
+## factory · 2026-12-31 07:46
+Fix round 3 built on `factory/FT400-builtin-channel-lark-plugin-and-retire-go-runtime` (97fac8975), pushed. The round-2 review P1 is fixed at its shared root cause: `agentsettings.ReaderSnapshot` now keeps the source's config layer (`InConfig` provenance and `ConfigValue`) through every copy and the file owner's reload, and `larklegacy` reads a config value from that layer, so the standalone runtime's Plugins page — which production feeds a snapshot (`FileOwner.CurrentReader()` / `NewReaderSnapshot`) — displays the non-secret config the run actually uses. Reproduced cases now agree: plugin credentials only no longer show the default `talkative`, and a legacy config `lark.app_id` wins over `MISTER_MORPH_LARK_APP_ID` on the page as it does at runtime. The daemonruntime surface-local wrapper was removed; the earlier plan holds, no replan. Tests pass: gofmt clean, `go vet` clean on changed packages, coder full gate `go test ./...` EXIT=0 (182 packages ok) in its log, and manager re-ran `internal/agentsettings`, `internal/larklegacy`, `internal/daemonruntime`, `cmd/mistermorph/consolecmd` — all ok. `nsh check`/Console script not run: no `web/console-nsh` source changed. Not checked: live Feishu/Lark tenant; real Console UI in a browser. The four P2 notes were left untouched, as instructed. No installs beyond repo-pinned dependencies. Outside dir: none new in `/tmp` from this round (Console test script not run).
