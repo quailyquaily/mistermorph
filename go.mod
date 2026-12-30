@@ -25,7 +25,6 @@ require (
 	github.com/hashicorp/yamux v0.1.2
 	github.com/hinshun/vt10x v0.0.0-20220301184237-5011da428d02
 	github.com/larksuite/oapi-sdk-go/v3 v3.15.0
-	github.com/lyricat/goutils v1.2.6
 	github.com/mattn/go-runewidth v0.0.34
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/openai/openai-go/v3 v3.53.0
@@ -91,7 +90,6 @@ require (
 	github.com/sagikazarmark/locafero v0.11.0 // indirect
 	github.com/segmentio/asm v1.2.0 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
-	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect

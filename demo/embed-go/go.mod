@@ -5,6 +5,7 @@ go 1.27.5
 require github.com/quailyquaily/mistermorph v0.0.0
 
 require (
+	filippo.io/edwards25519 v1.1.1 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.0 // indirect
 	github.com/MoeForge/moego v0.1.0-alpha.3 // indirect
@@ -43,7 +44,6 @@ require (
 	github.com/hinshun/vt10x v0.0.0-20220301184237-5011da428d02 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/larksuite/oapi-sdk-go/v3 v3.15.0 // indirect
-	github.com/lyricat/goutils v1.2.6 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.9.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
@@ -51,12 +51,11 @@ require (
 	github.com/nickalie/go-webpbin v0.0.0-20260302110202-4584fd694f25 // indirect
 	github.com/openai/openai-go/v3 v3.53.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
-	github.com/quailyquaily/uniai v0.1.92 // indirect
+	github.com/quailyquaily/uniai v0.1.94 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/sagikazarmark/locafero v0.11.0 // indirect
 	github.com/segmentio/asm v1.2.0 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
-	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
 	github.com/spf13/cast v1.11.0 // indirect
@@ -86,6 +85,7 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
+	mvdan.cc/sh/v3 v3.15.0 // indirect
 )
 
 replace github.com/quailyquaily/mistermorph => ../../
