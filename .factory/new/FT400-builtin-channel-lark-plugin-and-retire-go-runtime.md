@@ -43,3 +43,6 @@ Create `internal/plugins/builtin/channel-lark` with `.morph-plugin/plugin.json`,
 - Update `AGENTS.md`, `assets/config/config.example.yaml`, `docs/channels/lark.md`, and `web/vitepress/docs/guide/*`.
 - Add offline mock Feishu HTTP + binary Protobuf WebSocket tests (`internal/channelruntime/pluginchannel/lark_plugin_test.go`) testing `pbbp2.Frame` ping/event/fragmented-payload handling, ack frames, text/post/image/audio inbound, `send_photo`/`send_voice`/`send_file`, card `approvals` & `questions`, and proactive `contacts_send`.
 - Run `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`, plus `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`.
+
+## factory · 2026-12-31 00:19
+Moved from backlog/ to new/ at the owner's request on 2026-12-31.

@@ -39,3 +39,6 @@ Create `internal/plugins/builtin/channel-wechat` with `.morph-plugin/plugin.json
 - Update `AGENTS.md`, `assets/config/config.example.yaml`, `docs/channels/wechat.md`, and `web/vitepress/docs/guide/*`.
 - Add offline `httptest.NewServer` integration tests (`internal/channelruntime/pluginchannel/wechat_plugin_test.go`) covering QR login (`wait -> scaned_but_redirect -> need_verifycode -> confirmed`), `getupdates` + `context_token` replies, AES-128-ECB CDN download decryption & upload encryption, and proactive `contacts_send`.
 - Run `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`, plus `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`.
+
+## factory · 2026-12-31 00:19
+Moved from backlog/ to new/ at the owner's request on 2026-12-31.

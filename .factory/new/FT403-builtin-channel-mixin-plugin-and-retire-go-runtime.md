@@ -40,3 +40,6 @@ Create `internal/plugins/builtin/channel-mixin` with `.morph-plugin/plugin.json`
 - Update `AGENTS.md`, `assets/config/config.example.yaml`, `docs/channels/mixin.md`, and `web/vitepress/docs/guide/*`.
 - Add offline mock Blaze WebSocket + Mixin REST API integration tests (`internal/channelruntime/pluginchannel/mixin_plugin_test.go`) testing EdDSA JWT auth, `Mixin-Blaze-1` gzip binary frames, `PLAIN_TEXT` and `ENCRYPTED_TEXT` E2EE round-trip (cross-checked against `internal/mixinapi` encryption/decryption!), attachment upload/download, `APP_BUTTON_GROUP` approvals, `mixin.keystore_file` legacy fallback, and proactive `contacts_send`.
 - Run `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`, plus `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`.
+
+## factory · 2026-12-31 00:19
+Moved from backlog/ to new/ at the owner's request on 2026-12-31.

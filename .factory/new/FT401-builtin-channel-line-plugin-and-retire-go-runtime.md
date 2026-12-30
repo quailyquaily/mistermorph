@@ -41,3 +41,6 @@ Create `internal/plugins/builtin/channel-line` with `.morph-plugin/plugin.json`,
 - Update `AGENTS.md`, `assets/config/config.example.yaml`, `docs/channels/line.md`, and `web/vitepress/docs/guide/*`.
 - Add offline integration tests (`internal/channelruntime/pluginchannel/line_plugin_test.go`) testing `X-Line-Signature` HMAC validation (`401` vs `200`), `replyToken` reply + `push` fallback, inbound image & audio transcription, postback `approvals`/`questions`, and proactive `contacts_send`.
 - Run `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`, plus `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`.
+
+## factory · 2026-12-31 00:19
+Moved from backlog/ to new/ at the owner's request on 2026-12-31.
