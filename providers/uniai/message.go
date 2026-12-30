@@ -5,9 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 )
@@ -260,16 +260,29 @@ func mergeProviderOptions(raw any, dst uniaiapi.JSONMap) {
 				dst[key] = value
 			}
 		}
-	case structs.JSONMap:
+	case map[string]any:
 		for key, value := range values {
 			if strings.TrimSpace(key) != "" {
 				dst[key] = value
 			}
 		}
-	case map[string]any:
-		for key, value := range values {
+	default:
+		rv := reflect.ValueOf(raw)
+		if !rv.IsValid() || rv.Kind() != reflect.Map {
+			return
+		}
+		rt := rv.Type()
+		if rt.Key().Kind() != reflect.String || rt.Elem().Kind() != reflect.Interface || rt.Elem().NumMethod() != 0 {
+			return
+		}
+		if rv.Len() == 0 {
+			return
+		}
+		iter := rv.MapRange()
+		for iter.Next() {
+			key := iter.Key().String()
 			if strings.TrimSpace(key) != "" {
-				dst[key] = value
+				dst[key] = iter.Value().Interface()
 			}
 		}
 	}

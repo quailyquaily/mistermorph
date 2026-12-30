@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/mistermorph/internal/codexauth"
 	"github.com/quailyquaily/mistermorph/internal/testhttp"
 	"github.com/quailyquaily/mistermorph/llm"
+	uniaiapi "github.com/quailyquaily/uniai"
 )
+
+// legacyJSONMap mirrors goutils structs.JSONMap and caller-defined named option maps.
+type legacyJSONMap map[string]any
 
 func TestPrepareCodexRequestMovesSystemMessagesToInstructions(t *testing.T) {
 	req := llm.Request{
@@ -23,7 +27,7 @@ func TestPrepareCodexRequestMovesSystemMessagesToInstructions(t *testing.T) {
 			{Role: "user", Content: "hello"},
 		},
 		Parameters: map[string]any{
-			"openai": structs.JSONMap{
+			"openai": map[string]any{
 				"parallel_tool_calls": true,
 			},
 		},
@@ -36,7 +40,7 @@ func TestPrepareCodexRequestMovesSystemMessagesToInstructions(t *testing.T) {
 	if len(got.Messages) != 1 || got.Messages[0].Role != "user" {
 		t.Fatalf("messages = %+v", got.Messages)
 	}
-	options, ok := got.Parameters["openai"].(structs.JSONMap)
+	options, ok := got.Parameters["openai"].(map[string]any)
 	if !ok {
 		t.Fatalf("openai options type = %T", got.Parameters["openai"])
 	}
@@ -60,7 +64,7 @@ func TestPrepareCodexRequestLeavesCompatibilityFilteringToUniai(t *testing.T) {
 		Parameters: map[string]any{
 			"max_tokens":  1024,
 			"temperature": 0.2,
-			"openai": structs.JSONMap{
+			"openai": map[string]any{
 				"prompt_cache_key":        "mistermorph",
 				"prompt_cache_retention":  "24h",
 				"prompt_cache_options":    map[string]any{"mode": "explicit"},
@@ -72,7 +76,7 @@ func TestPrepareCodexRequestLeavesCompatibilityFilteringToUniai(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareCodexRequest() error = %v", err)
 	}
-	options, ok := got.Parameters["openai"].(structs.JSONMap)
+	options, ok := got.Parameters["openai"].(map[string]any)
 	if !ok {
 		t.Fatalf("openai options type = %T", got.Parameters["openai"])
 	}
@@ -102,7 +106,7 @@ func TestPrepareCodexRequestLeavesJSONModeToUniai(t *testing.T) {
 		Parameters: map[string]any{
 			"max_tokens":  1024,
 			"temperature": 0,
-			"openai": structs.JSONMap{
+			"openai": map[string]any{
 				"max_output_tokens": 512,
 			},
 		},
@@ -114,7 +118,7 @@ func TestPrepareCodexRequestLeavesJSONModeToUniai(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareCodexRequest() error = %v", err)
 	}
-	options, ok := got.Parameters["openai"].(structs.JSONMap)
+	options, ok := got.Parameters["openai"].(map[string]any)
 	if !ok {
 		t.Fatalf("openai options type = %T", got.Parameters["openai"])
 	}
@@ -182,7 +186,7 @@ func TestClientUsesOpenAICodexTransport(t *testing.T) {
 		Parameters: map[string]any{
 			"temperature": 0.2,
 			"max_tokens":  512,
-			"openai": structs.JSONMap{
+			"openai": map[string]any{
 				"prompt_cache_options": map[string]any{"mode": "explicit"},
 			},
 		},
@@ -270,7 +274,7 @@ func TestPrepareCodexRequestCapsInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareCodexRequest() error = %v", err)
 	}
-	options, ok := got.Parameters["openai"].(structs.JSONMap)
+	options, ok := got.Parameters["openai"].(map[string]any)
 	if !ok {
 		t.Fatalf("openai options type = %T", got.Parameters["openai"])
 	}
@@ -283,6 +287,275 @@ func TestPrepareCodexRequestCapsInstructions(t *testing.T) {
 	}
 	if !strings.Contains(got.Messages[0].Content, "尾部") {
 		t.Fatalf("overflow message missing tail: %+v", got.Messages[0])
+	}
+}
+
+func TestPrepareCodexRequestOptionShapesAndCallerImmutability(t *testing.T) {
+	type marker struct{ id string }
+	ptrVal := &marker{id: "identity"}
+
+	t.Run("nil parameters", func(t *testing.T) {
+		got, err := prepareCodexRequest(llm.Request{
+			Messages: []llm.Message{
+				{Role: "system", Content: "sys"},
+				{Role: "user", Content: "hi"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("prepareCodexRequest() error = %v", err)
+		}
+		opts, ok := got.Parameters["openai"].(map[string]any)
+		if !ok {
+			t.Fatalf("openai options type = %T, want map[string]any", got.Parameters["openai"])
+		}
+		if opts["instructions"] != "sys" || opts["store"] != false || len(opts) != 2 {
+			t.Fatalf("options = %#v", opts)
+		}
+	})
+
+	t.Run("nil and non-map openai entries", func(t *testing.T) {
+		var typedNilLegacy legacyJSONMap
+		var typedNilUniai uniaiapi.JSONMap
+		var typedNilPlain map[string]any
+		for _, tc := range []struct {
+			name string
+			raw  any
+		}{
+			{"untyped nil", nil},
+			{"typed nil plain map", typedNilPlain},
+			{"typed nil uniai JSONMap", typedNilUniai},
+			{"typed nil legacy JSONMap", typedNilLegacy},
+			{"non-map value", "not-a-map"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				origParams := map[string]any{"openai": tc.raw}
+				got, err := prepareCodexRequest(llm.Request{
+					Messages: []llm.Message{
+						{Role: "system", Content: "sys"},
+						{Role: "user", Content: "hi"},
+					},
+					Parameters: origParams,
+				})
+				if err != nil {
+					t.Fatalf("prepareCodexRequest() error = %v", err)
+				}
+				opts, ok := got.Parameters["openai"].(map[string]any)
+				if !ok {
+					t.Fatalf("openai options type = %T, want map[string]any", got.Parameters["openai"])
+				}
+				if opts["instructions"] != "sys" || opts["store"] != false || len(opts) != 2 {
+					t.Fatalf("options = %#v", opts)
+				}
+				if !reflect.DeepEqual(origParams["openai"], tc.raw) {
+					t.Fatalf("caller Parameters mutated: %#v", origParams)
+				}
+			})
+		}
+	})
+
+	t.Run("plain map preserves values without mutating caller", func(t *testing.T) {
+		origOpenAI := map[string]any{
+			"parallel_tool_calls": true,
+			"max_output_tokens":   512,
+			"marker":              ptrVal,
+			"explicit_nil":        nil,
+			"store":               true,
+		}
+		origParams := map[string]any{
+			"temperature": 0.1,
+			"openai":      origOpenAI,
+		}
+		got, err := prepareCodexRequest(llm.Request{
+			Messages: []llm.Message{
+				{Role: "system", Content: "sys"},
+				{Role: "user", Content: "hi"},
+			},
+			Parameters: origParams,
+		})
+		if err != nil {
+			t.Fatalf("prepareCodexRequest() error = %v", err)
+		}
+		opts, ok := got.Parameters["openai"].(map[string]any)
+		if !ok {
+			t.Fatalf("openai options type = %T, want map[string]any", got.Parameters["openai"])
+		}
+		if opts["instructions"] != "sys" || opts["store"] != false {
+			t.Fatalf("instructions/store not set: %#v", opts)
+		}
+		if opts["parallel_tool_calls"] != true {
+			t.Fatalf("parallel_tool_calls = %#v", opts["parallel_tool_calls"])
+		}
+		if gotInt, ok := opts["max_output_tokens"].(int); !ok || gotInt != 512 {
+			t.Fatalf("max_output_tokens = %T(%#v), want int(512)", opts["max_output_tokens"], opts["max_output_tokens"])
+		}
+		if opts["marker"] != ptrVal {
+			t.Fatalf("pointer identity lost: got %#v, want %p", opts["marker"], ptrVal)
+		}
+		if val, exists := opts["explicit_nil"]; !exists || val != nil {
+			t.Fatalf("explicit_nil = (%#v, %v), want (nil, true)", val, exists)
+		}
+		if _, leaked := origOpenAI["instructions"]; leaked {
+			t.Fatalf("caller map gained instructions: %#v", origOpenAI)
+		}
+		if origOpenAI["store"] != true || len(origOpenAI) != 5 {
+			t.Fatalf("caller map mutated: %#v", origOpenAI)
+		}
+		if origParams["openai"] == nil {
+			t.Fatalf("caller outer map mutated: %#v", origParams)
+		}
+	})
+
+	t.Run("uniai JSONMap and legacy named map preserve values without mutating caller", func(t *testing.T) {
+		origUniai := uniaiapi.JSONMap{
+			"prompt_cache_key": "cache-u",
+			"count":            7,
+			"marker":           ptrVal,
+			"explicit_nil":     nil,
+		}
+		origLegacy := legacyJSONMap{
+			"prompt_cache_key": "cache-l",
+			"count":            9,
+			"marker":           ptrVal,
+			"explicit_nil":     nil,
+		}
+		for _, tc := range []struct {
+			name    string
+			raw     any
+			wantKey string
+			wantCnt int
+			check   func(t *testing.T)
+		}{
+			{
+				name:    "uniai JSONMap",
+				raw:     origUniai,
+				wantKey: "cache-u",
+				wantCnt: 7,
+				check: func(t *testing.T) {
+					if _, leaked := origUniai["instructions"]; leaked {
+						t.Fatalf("uniai JSONMap gained instructions: %#v", origUniai)
+					}
+					if _, leaked := origUniai["store"]; leaked {
+						t.Fatalf("uniai JSONMap gained store: %#v", origUniai)
+					}
+					if len(origUniai) != 4 {
+						t.Fatalf("uniai JSONMap mutated: %#v", origUniai)
+					}
+				},
+			},
+			{
+				name:    "legacy goutils-shaped JSONMap",
+				raw:     origLegacy,
+				wantKey: "cache-l",
+				wantCnt: 9,
+				check: func(t *testing.T) {
+					if _, leaked := origLegacy["instructions"]; leaked {
+						t.Fatalf("legacyJSONMap gained instructions: %#v", origLegacy)
+					}
+					if _, leaked := origLegacy["store"]; leaked {
+						t.Fatalf("legacyJSONMap gained store: %#v", origLegacy)
+					}
+					if len(origLegacy) != 4 {
+						t.Fatalf("legacyJSONMap mutated: %#v", origLegacy)
+					}
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				origParams := map[string]any{"openai": tc.raw}
+				got, err := prepareCodexRequest(llm.Request{
+					Messages: []llm.Message{
+						{Role: "system", Content: "sys"},
+						{Role: "user", Content: "hi"},
+					},
+					Parameters: origParams,
+				})
+				if err != nil {
+					t.Fatalf("prepareCodexRequest() error = %v", err)
+				}
+				opts, ok := got.Parameters["openai"].(map[string]any)
+				if !ok {
+					t.Fatalf("openai options type = %T, want map[string]any", got.Parameters["openai"])
+				}
+				if opts["instructions"] != "sys" || opts["store"] != false {
+					t.Fatalf("instructions/store not set: %#v", opts)
+				}
+				if opts["prompt_cache_key"] != tc.wantKey {
+					t.Fatalf("prompt_cache_key = %#v, want %q", opts["prompt_cache_key"], tc.wantKey)
+				}
+				if gotCnt, ok := opts["count"].(int); !ok || gotCnt != tc.wantCnt {
+					t.Fatalf("count = %T(%#v), want int(%d)", opts["count"], opts["count"], tc.wantCnt)
+				}
+				if opts["marker"] != ptrVal {
+					t.Fatalf("pointer identity lost: got %#v, want %p", opts["marker"], ptrVal)
+				}
+				if val, exists := opts["explicit_nil"]; !exists || val != nil {
+					t.Fatalf("explicit_nil = (%#v, %v), want (nil, true)", val, exists)
+				}
+				tc.check(t)
+			})
+		}
+	})
+}
+
+func TestClientPreservesNamedMapOptionsInOutgoingRequest(t *testing.T) {
+	captured := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		select {
+		case captured <- payload:
+		default:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"stop after capture"}}`))
+	}))
+	defer server.Close()
+
+	client := New(Config{
+		Endpoint: server.URL,
+		APIKey:   "provider-key",
+		Model:    "gpt-5.5",
+		StateDir: t.TempDir(),
+	})
+	callerOpenAI := legacyJSONMap{
+		"prompt_cache_key":    "caller-cache-key",
+		"parallel_tool_calls": false,
+	}
+	callerParams := map[string]any{
+		"openai": callerOpenAI,
+	}
+	_, chatErr := client.Chat(context.Background(), llm.Request{
+		Messages: []llm.Message{
+			{Role: "system", Content: "system prompt"},
+			{Role: "user", Content: "hello"},
+		},
+		Parameters: callerParams,
+	})
+
+	select {
+	case payload := <-captured:
+		if payload["instructions"] != "system prompt" || payload["store"] != false {
+			t.Fatalf("Codex metadata = %#v", payload)
+		}
+		if payload["prompt_cache_key"] != "caller-cache-key" {
+			t.Fatalf("prompt_cache_key = %#v, want caller-cache-key", payload["prompt_cache_key"])
+		}
+		if payload["parallel_tool_calls"] != false {
+			t.Fatalf("parallel_tool_calls = %#v, want false", payload["parallel_tool_calls"])
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("Codex request did not reach endpoint: %v", chatErr)
+	}
+
+	if _, leaked := callerOpenAI["instructions"]; leaked {
+		t.Fatalf("caller named map gained instructions: %#v", callerOpenAI)
+	}
+	if _, leaked := callerOpenAI["store"]; leaked {
+		t.Fatalf("caller named map gained store: %#v", callerOpenAI)
+	}
+	if len(callerOpenAI) != 2 {
+		t.Fatalf("caller named map mutated: %#v", callerOpenAI)
 	}
 }
 

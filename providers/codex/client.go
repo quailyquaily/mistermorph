@@ -3,11 +3,11 @@ package codex
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/mistermorph/internal/codexauth"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiProvider "github.com/quailyquaily/mistermorph/providers/uniai"
@@ -185,28 +185,41 @@ func messageText(msg llm.Message) string {
 }
 
 func cloneAnyMap(in map[string]any) map[string]any {
-	out := map[string]any{}
+	out := make(map[string]any, len(in))
 	for key, value := range in {
 		out[key] = value
 	}
 	return out
 }
 
-func cloneOpenAIOptions(raw any) structs.JSONMap {
-	out := structs.JSONMap{}
+func cloneOpenAIOptions(raw any) map[string]any {
 	switch v := raw.(type) {
 	case nil:
-		return out
-	case structs.JSONMap:
-		for key, value := range v {
-			out[key] = value
-		}
+		return map[string]any{}
 	case map[string]any:
-		for key, value := range v {
-			out[key] = value
+		return cloneAnyMap(v)
+	case uniaiapi.JSONMap:
+		return cloneAnyMap(v)
+	default:
+		out := map[string]any{}
+		rv := reflect.ValueOf(raw)
+		if !rv.IsValid() || rv.Kind() != reflect.Map {
+			return out
 		}
+		rt := rv.Type()
+		if rt.Key().Kind() != reflect.String || rt.Elem().Kind() != reflect.Interface || rt.Elem().NumMethod() != 0 {
+			return out
+		}
+		if rv.Len() == 0 {
+			return out
+		}
+		out = make(map[string]any, rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			out[iter.Key().String()] = iter.Value().Interface()
+		}
+		return out
 	}
-	return out
 }
 
 func sanitizeHeaders(headers map[string]string) map[string]string {
