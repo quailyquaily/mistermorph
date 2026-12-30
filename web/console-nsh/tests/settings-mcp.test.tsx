@@ -131,10 +131,10 @@ test("the Tools page saves its tools alone, lists channel and Console tools sepa
   expect(app.shows("id:settings-agent-name-set")).toBe(false);
   expect(app.shows("id:settings-tool-matrix")).toBe(false);
   // Channel tools list their supported channel badges; Console-only tools live in their own group.
-  for (const badge of ["send_file-console", "send_file-discord", "send_file-whatsapp", "ask_user-console", "ask_user-telegram", "ask_user-slack", "channel_post-x"]) {
+  for (const badge of ["send_file-console", "send_file-discord", "send_file-whatsapp", "ask_user-console", "ask_user-telegram", "ask_user-slack", "ask_user-lark", "channel_post-x"]) {
     expect(app.shows(`id:settings-tool-channel-${badge}`)).toBe(true);
   }
-  expect(app.shows("id:settings-tool-channel-ask_user-lark")).toBe(false);
+  expect(app.shows("id:settings-tool-channel-ask_user-mixin")).toBe(false);
   for (const consoleTool of ["workspace_list", "workspace_use", "topic_search", "topic_read", "work_thread", "skill_install", "plugin_install"]) {
     expect(app.shows(`id:settings-tool-${consoleTool}`)).toBe(true);
   }

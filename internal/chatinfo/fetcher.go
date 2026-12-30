@@ -9,10 +9,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 	"github.com/quailyquaily/mistermorph/internal/larkapi"
+	"github.com/quailyquaily/mistermorph/internal/larklegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/quailyquaily/mistermorph/internal/telegramapi"
@@ -37,9 +39,13 @@ type FetcherOptions struct {
 	SlackStateDir    string
 	LineChannelToken string
 	LineBaseURL      string
-	LarkAppID        string
-	LarkAppSecret    string
-	LarkBaseURL      string
+	// LarkAppID, LarkAppSecret and LarkBaseURL are what a Lark chat is looked up with. When
+	// LarkStateDir is set, the built-in Lark plugin's own credentials and address in that state
+	// folder come first.
+	LarkAppID     string
+	LarkAppSecret string
+	LarkBaseURL   string
+	LarkStateDir  string
 }
 
 type FetcherOptionsReader interface {
@@ -57,6 +63,11 @@ func FetcherOptionsFromReader(reader FetcherOptionsReader) FetcherOptions {
 	if full, ok := reader.(slacklegacy.TokenReader); ok {
 		slackBotToken = slacklegacy.BotToken(full)
 	}
+	// The legacy Lark credentials: lark.* as the config has them, then the environment variables.
+	larkAppID, larkAppSecret := strings.TrimSpace(reader.GetString("lark.app_id")), strings.TrimSpace(reader.GetString("lark.app_secret"))
+	if full, ok := reader.(larklegacy.TokenReader); ok {
+		larkAppID, larkAppSecret = larklegacy.AppID(full), larklegacy.AppSecret(full)
+	}
 	return FetcherOptions{
 		TelegramBotToken: telegramToken,
 		TelegramBaseURL:  telegramBaseURL,
@@ -65,9 +76,10 @@ func FetcherOptionsFromReader(reader FetcherOptionsReader) FetcherOptions {
 		SlackStateDir:    pathutil.ResolveStateDir(reader.GetString("file_state_dir")),
 		LineChannelToken: strings.TrimSpace(reader.GetString("line.channel_access_token")),
 		LineBaseURL:      strings.TrimSpace(reader.GetString("line.base_url")),
-		LarkAppID:        strings.TrimSpace(reader.GetString("lark.app_id")),
-		LarkAppSecret:    strings.TrimSpace(reader.GetString("lark.app_secret")),
+		LarkAppID:        larkAppID,
+		LarkAppSecret:    larkAppSecret,
 		LarkBaseURL:      strings.TrimSpace(reader.GetString("lark.base_url")),
+		LarkStateDir:     pathutil.ResolveStateDir(reader.GetString("file_state_dir")),
 	}
 }
 
@@ -80,8 +92,12 @@ type Fetcher struct {
 	slackStateDir    string
 	lineChannelToken string
 	lineBaseURL      string
-	larkBaseURL      string
-	larkTokenClient  *larkapi.TenantTokenClient
+	larkStateDir     string
+
+	// larkMu guards the Lark credentials in use and the token client made with them.
+	larkMu          sync.Mutex
+	larkCreds       larklegacy.Credentials
+	larkTokenClient *larkapi.TenantTokenClient
 }
 
 func NewFetcher(opts FetcherOptions) *Fetcher {
@@ -89,7 +105,11 @@ func NewFetcher(opts FetcherOptions) *Fetcher {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	larkBaseURL := baseURLOrDefault(opts.LarkBaseURL, defaultLarkBaseURL)
+	larkCreds := larklegacy.Credentials{
+		AppID:     strings.TrimSpace(opts.LarkAppID),
+		AppSecret: strings.TrimSpace(opts.LarkAppSecret),
+		BaseURL:   baseURLOrDefault(opts.LarkBaseURL, defaultLarkBaseURL),
+	}
 	return &Fetcher{
 		client:           client,
 		telegramBotToken: strings.TrimSpace(opts.TelegramBotToken),
@@ -99,9 +119,36 @@ func NewFetcher(opts FetcherOptions) *Fetcher {
 		slackStateDir:    strings.TrimSpace(opts.SlackStateDir),
 		lineChannelToken: strings.TrimSpace(opts.LineChannelToken),
 		lineBaseURL:      baseURLOrDefault(opts.LineBaseURL, defaultLineBaseURL),
-		larkBaseURL:      larkBaseURL,
-		larkTokenClient:  larkapi.NewTenantTokenClient(client, larkBaseURL, opts.LarkAppID, opts.LarkAppSecret),
+		larkStateDir:     strings.TrimSpace(opts.LarkStateDir),
+		larkCreds:        larkCreds,
+		larkTokenClient:  larkapi.NewTenantTokenClient(client, larkCreds.BaseURL, larkCreds.AppID, larkCreds.AppSecret),
 	}
+}
+
+// larkAccess is the token client and Open API address a Lark chat is looked up with: the ones
+// the fetcher was made with, under the built-in Lark plugin's own settings, which may have been
+// saved since.
+func (f *Fetcher) larkAccess() (*larkapi.TenantTokenClient, string) {
+	f.larkMu.Lock()
+	defer f.larkMu.Unlock()
+	if f.larkStateDir != "" {
+		creds := f.larkCreds
+		own := larklegacy.OwnSendCredentials(f.larkStateDir)
+		if own.AppID != "" {
+			creds.AppID = own.AppID
+		}
+		if own.AppSecret != "" {
+			creds.AppSecret = own.AppSecret
+		}
+		if own.BaseURL != "" {
+			creds.BaseURL = baseURLOrDefault(own.BaseURL, defaultLarkBaseURL)
+		}
+		if creds != f.larkCreds {
+			f.larkCreds = creds
+			f.larkTokenClient = larkapi.NewTenantTokenClient(f.client, creds.BaseURL, creds.AppID, creds.AppSecret)
+		}
+	}
+	return f.larkTokenClient, f.larkCreds.BaseURL
 }
 
 func (f *Fetcher) RefreshChatInfo(ctx context.Context, chatID string) (Info, error) {
@@ -298,7 +345,8 @@ func (f *Fetcher) fetchLark(ctx context.Context, chatID string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	token, err := f.larkTokenClient.Token(ctx)
+	tokenClient, larkBaseURL := f.larkAccess()
+	token, err := tokenClient.Token(ctx)
 	if err != nil {
 		return Info{}, err
 	}
@@ -311,7 +359,7 @@ func (f *Fetcher) fetchLark(ctx context.Context, chatID string) (Info, error) {
 			ChatType string `json:"chat_type"`
 		} `json:"data"`
 	}
-	reqURL := joinURL(f.larkBaseURL, "/im/v1/chats/"+url.PathEscape(larkID))
+	reqURL := joinURL(larkBaseURL, "/im/v1/chats/"+url.PathEscape(larkID))
 	if err := f.doJSON(ctx, http.MethodGet, reqURL, "Bearer "+token, nil, &resp); err != nil {
 		return Info{}, err
 	}

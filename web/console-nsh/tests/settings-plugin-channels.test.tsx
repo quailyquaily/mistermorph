@@ -66,11 +66,9 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
 
   const consolePayload = () => ({
     config_revision: "rev-1",
-    managed_runtimes: savedManagedRuntimes.length ? savedManagedRuntimes : ["lark"],
-    lark: { app_id: "cli_1", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
-    secret_fields: {
-      lark: { app_secret: { configured: true, editable: true } },
-    },
+    managed_runtimes: savedManagedRuntimes.length ? savedManagedRuntimes : ["mixin"],
+    mixin: { keystore_file: "/keys/mixin.json", allowed_conversation_ids: ["42"] },
+    secret_fields: {},
     env_managed: {},
     config_values: {},
     field_states: {},
@@ -118,7 +116,7 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
   await app.waitFor("id:settings-save-bar-save");
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => savedManagedRuntimes.includes("plugin:discord"));
-  expect(savedManagedRuntimes).toEqual(["lark", "plugin:discord"]);
+  expect(savedManagedRuntimes).toEqual(["mixin", "plugin:discord"]);
   await app.waitFor("id:settings-channel-plugin:discord-running");
 });
 
@@ -305,7 +303,7 @@ test("Settings › Channels without any channel plugin has no Add Plugin button"
     },
   });
 
-  await app.waitFor("id:settings-channel-lark");
+  await app.waitFor("id:settings-channel-mixin");
   expect(app.shows("id:settings-channels-add-plugin")).toBe(false);
   expect(app.shows("text:Add Plugin")).toBe(false);
 });
@@ -527,4 +525,88 @@ test("Slack is a plugin channel: one tile, the plugin's fields, and a legacy run
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => (saved || []).includes("plugin:slack"));
   expect(saved).toEqual(["plugin:slack"]);
+});
+
+test("Lark is a plugin channel: one tile, the plugin's fields, and a legacy runtime entry saved as plugin:lark", async () => {
+  let saved: string[] | null = null;
+  const lark = {
+    name: "channel-lark",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "0.1.0",
+    description: "Lark / Feishu long connection JS channel plugin.",
+    skills: [],
+    hooks: [],
+    channel: {
+      id: "lark",
+      title: "Lark / Feishu",
+      entry: "channel.js",
+      contact_protocols: ["lark", "lark_user"],
+      capabilities: ["dm", "group", "files"],
+    },
+    config_fields: [
+      { key: "app_id", label: "App ID", type: "string", required: true },
+      { key: "app_secret", label: "App Secret", type: "secret", required: true },
+      { key: "group_trigger_mode", label: "Group Trigger Mode", type: "select", options: ["strict", "smart", "talkative"], default: "strict" },
+      { key: "allowed_chat_ids", label: "Allowed Chat IDs", type: "string" },
+      { key: "owner_user_ids", label: "Owner User IDs", type: "string" },
+      { key: "base_url", label: "API Base URL", type: "string" },
+    ],
+    config: { app_id: "cli_1", allowed_chat_ids: "oc_1" },
+    // The secret set before the plugin existed (lark.app_secret) still counts.
+    config_secrets: { app_secret: { configured: true, source: "legacy" } },
+    config_missing: [],
+  };
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      // "lark" is how the runtime was listed before it became a plugin; a `lark` section an
+      // older runtime still sends is ignored.
+      "GET /settings/console": () => ({
+        body: { ...channelsConsolePayload(saved || ["lark"]), lark: { app_id: "cli_old", allowed_chat_ids: ["42"], group_trigger_mode: "smart" } },
+      }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [lark] } }),
+      "PUT /settings/console": (req: any) => {
+        const body = req.json || (typeof req.body === "string" ? JSON.parse(req.body) : req.body);
+        saved = Array.isArray(body?.managed_runtimes) ? body.managed_runtimes : [];
+        expect("lark" in body).toBe(false);
+        return { body: { ...channelsConsolePayload(saved || []), apply_mode: "runtime_restart" } };
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-channel-plugin:lark");
+  await app.waitFor("id:settings-channel-plugin:lark-running");
+  // No tile of the Console's own beside the plugin's.
+  expect(app.shows("id:settings-channel-lark")).toBe(false);
+
+  await app.press("id:settings-channel-plugin:lark");
+  await app.waitFor("id:settings-channel-plugin-lark");
+  for (const label of ["App ID", "App Secret", "Group Trigger Mode", "Allowed Chat IDs", "Owner User IDs", "API Base URL"]) {
+    await app.waitFor(`text:${label}`);
+  }
+  // The Console's own Lark fields are gone.
+  expect(app.shows("id:settings-lark-allowed_chat_ids_text")).toBe(false);
+  expect(app.shows("id:settings-lark-group-trigger")).toBe(false);
+
+  // Turning it off and on again saves the plugin's own runtime name.
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => saved !== null);
+  expect(saved).toEqual([]);
+  await app.waitFor("id:settings-channel-plugin:lark-running", { state: "gone" });
+
+  await app.press("id:settings-channel-plugin:lark");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => (saved || []).includes("plugin:lark"));
+  expect(saved).toEqual(["plugin:lark"]);
 });

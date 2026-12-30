@@ -300,7 +300,7 @@ func TestTelegramChannelBelongsToTheBuiltinPlugin(t *testing.T) {
 	if !ValidChannelID("telegram") {
 		t.Fatal(`ValidChannelID("telegram") = false: the built-in plugin could not serve it`)
 	}
-	for _, id := range []string{"line", "lark", "console"} {
+	for _, id := range []string{"line", "mixin", "console"} {
 		if ValidChannelID(id) {
 			t.Fatalf("ValidChannelID(%q) = true, want it reserved", id)
 		}

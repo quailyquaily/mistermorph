@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
+	"github.com/quailyquaily/mistermorph/internal/larklegacy"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
@@ -75,7 +76,18 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 			if whatsapplegacy.IsBuiltin(p) {
 				return whatsapplegacy.FallbackKeys(reader, p)
 			}
+			if larklegacy.IsBuiltin(p) {
+				return larklegacy.FallbackKeys(larkLegacyReader(liveReader), plugins.NewStore(currentPaths().StateDir), p)
+			}
 			return slacklegacy.FallbackKeys(reader, plugins.NewStore(currentPaths().StateDir), p)
+		},
+		// Lark's allowlist, group mode and API address may still be where the Go runtime read them:
+		// the page shows, and saves over, the values the channel runs with.
+		ConfigFallback: func(_ context.Context, store *plugins.Store, p *plugins.Plugin) map[string]any {
+			if !larklegacy.IsBuiltin(p) {
+				return nil
+			}
+			return larklegacy.ConfigFallback(store, p, larkLegacyReader(liveReader))
 		},
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)
@@ -135,4 +147,14 @@ func PluginCanvasWorkspace(get WorkspaceGetFunc) plugins.CanvasWorkspaceFunc {
 		}
 		return resolution.WorkspaceDir, resolution.Source, nil
 	}
+}
+
+// larkLegacyReader is the runtime's settings for the legacy lark.* keys; nil when the runtime has
+// none. The snapshot keeps which keys the runtime's config holds, and their values there, so the
+// page reads them as the run did (agentsettings.ReaderSnapshot).
+func larkLegacyReader(liveReader agentsettings.Reader) larklegacy.ConfigReader {
+	if liveReader == nil {
+		return nil
+	}
+	return agentsettings.NewReaderSnapshot(liveReader)
 }

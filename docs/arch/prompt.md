@@ -8,7 +8,7 @@ This document tracks where prompts are defined, how they are composed at runtime
 
 - `DefaultPromptSpec()` constructs the base `PromptSpec`.
 - `BuildSystemPrompt(...)` renders the final system prompt string.
-- `PromptBlock` contains only `Content` (there is no `Title` field); write section headers directly inside block templates (for example, `[[ Lark Policies ]]`).
+- `PromptBlock` contains only `Content` (there is no `Title` field); write section headers directly inside block templates (for example, `[[ LINE Policies ]]`).
 
 ### 2. Skill metadata
 
@@ -32,7 +32,6 @@ Runtime block appenders in `internal/promptprofile/`:
 - `AppendPlanCreateGuidanceBlock(...)`
 - `AppendTodoWorkflowBlock(...)`
 - `AppendLineRuntimeBlocks(...)`
-- `AppendLarkRuntimeBlocks(...)`
 - `AppendMixinRuntimeBlocks(...)`
 - `AppendConsoleRuntimeBlocks(...)`
 - Account channel blocks (`block_wechat.md`, `block_whatsapp.md` for the WhatsApp plugin)
@@ -61,7 +60,7 @@ These appenders run across the main task execution flows: awareness tasks (`inte
 When a `decision`-route pre-check has already chosen a text reply (`RunRequest.LightweightDecided`), `PromptSpec.LightweightDecided` is set on the run:
 
 - The base system prompt omits the `reaction` / `is_lightweight` final fields and lightweight-acknowledgment rules.
-- Channel blocks (`block_lark.md`, `block_console.md`) omit their reaction-only rules.
+- Channel blocks (`block_console.md`) omit their reaction-only rules.
 - The output parser ignores any `is_lightweight` claim unless the run has already executed a reaction.
 
 ## Template Index

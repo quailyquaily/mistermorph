@@ -69,6 +69,8 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 		{name: "slack-default-prefix", channel: "slack", problem: `channel.id "slack" is provided by the built-in plugin "channel-slack"`},
 		{name: "same-prefix", channel: "slack_other", prefixes: []string{"slack_other:", "slack:"}, problem: `channel contact prefix "slack" is held by the built-in plugin "channel-slack"`},
 		{name: "slack-its-own", channel: "slack_fine", prefixes: []string{"slack_fine:", "slack_fine_user:"}},
+		{name: "lark-same-id", channel: "lark", prefixes: []string{"lark_mine:"}, problem: `channel.id "lark" is provided by the built-in plugin "channel-lark"`},
+		{name: "lark-user-prefix", channel: "lark_other", prefixes: []string{"lark_other:", "lark_user:"}, problem: `channel contact prefix "lark_user" is held by the built-in plugin "channel-lark"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeChannelPluginDir(t, root, "claim-"+tc.name, tc.channel, tc.prefixes, "")

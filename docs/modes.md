@@ -40,8 +40,8 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 
 ## Lark
 
-- Command: `morph lark`
-- Purpose: Lark / Feishu WebSocket long-connection bot runtime.
+- Command: `morph lark` or `morph plugins channel lark` (or `plugin:lark` in `console.managed_runtimes`)
+- Purpose: Built-in JavaScript (`moejs`) Lark / Feishu WebSocket long-connection bot runtime.
 - Docs: [channels/lark.md](./channels/lark.md)
 
 ## Mixin Messenger
@@ -89,5 +89,5 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 ## JavaScript Channel Plugins
 
 - Command: `morph plugins channel <plugin-name|channel-id|folder>` (or `plugin:<id>` in `console.managed_runtimes`). A bare name is an installed or built-in plugin's name or a channel ID first, and a folder of the current directory only when no plugin matches; name a folder with a path (`./my-channel`).
-- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `bluesky`, `telegram`, `slack`, `whatsapp`, `discord` and `x` under `internal/plugins/builtin/`).
+- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `bluesky`, `telegram`, `slack`, `lark`, `whatsapp`, `discord` and `x` under `internal/plugins/builtin/`).
 - Docs: [plugins.md](./plugins.md)

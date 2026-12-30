@@ -71,12 +71,6 @@ const CHANNEL_FIELDS = {
     "settings_console_line_allowed_group_ids_label",
     "settings_console_group_trigger_label",
   ],
-  lark: [
-    "settings_console_lark_app_id_label",
-    "settings_console_lark_app_secret_label",
-    "settings_console_lark_allowed_chat_ids_label",
-    "settings_console_group_trigger_label",
-  ],
   mixin: ["settings_console_mixin_keystore_file_label", "settings_console_mixin_allowed_conversation_ids_label"],
   wechat: ["settings_console_wechat_account_label"],
 };

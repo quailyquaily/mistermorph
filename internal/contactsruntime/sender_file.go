@@ -117,15 +117,16 @@ func (s *RoutingSender) sendLarkFile(ctx context.Context, target larkSendTarget,
 	if err != nil {
 		return false, false, err
 	}
-	fileKey, err := s.lark.UploadFile(ctx, file.Path, file.Filename, "stream", 0)
+	lark := s.larkClient()
+	fileKey, err := lark.UploadFile(ctx, file.Path, file.Filename, "stream", 0)
 	if err != nil {
 		return false, false, err
 	}
-	if err := s.lark.SendMessage(ctx, resolved.ReceiveIDType, resolved.ReceiveID, "file", map[string]string{"file_key": fileKey}); err != nil {
+	if err := lark.SendMessage(ctx, resolved.ReceiveIDType, resolved.ReceiveID, "file", map[string]string{"file_key": fileKey}); err != nil {
 		return false, false, err
 	}
 	if caption != "" {
-		if err := s.lark.SendMessage(ctx, resolved.ReceiveIDType, resolved.ReceiveID, "text", map[string]string{"text": caption}); err != nil {
+		if err := lark.SendMessage(ctx, resolved.ReceiveIDType, resolved.ReceiveID, "text", map[string]string{"text": caption}); err != nil {
 			return true, false, &contacts.PartialDeliveryError{Err: err}
 		}
 	}

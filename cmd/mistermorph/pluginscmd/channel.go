@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/quailyquaily/mistermorph/internal/larklegacy"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"log/slog"
 	"net"
@@ -273,6 +274,7 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 	}
 	secrets, _ = whatsapplegacy.Apply(viper.GetViper(), plugin, values, secrets, nil)
 	secrets, _ = slacklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
+	secrets, _ = larklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	if err := applyCLIConfigOverrides(plugin, values, &secrets, overrides); err != nil {
 		return nil, nil, err
 	}

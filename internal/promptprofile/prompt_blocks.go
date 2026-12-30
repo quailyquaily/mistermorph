@@ -31,9 +31,6 @@ var consoleRuntimePromptBlockTemplateSource string
 //go:embed prompts/block_line.md
 var lineRuntimePromptBlockTemplateSource string
 
-//go:embed prompts/block_lark.md
-var larkRuntimePromptBlockTemplateSource string
-
 //go:embed prompts/block_mixin.md
 var mixinRuntimePromptBlockTemplateSource string
 
@@ -55,12 +52,6 @@ var lineRuntimePromptBlockTemplate = prompttmpl.MustParse(
 	template.FuncMap{},
 )
 
-var larkRuntimePromptBlockTemplate = prompttmpl.MustParse(
-	"lark_runtime_block",
-	larkRuntimePromptBlockTemplateSource,
-	template.FuncMap{},
-)
-
 var mixinRuntimePromptBlockTemplate = prompttmpl.MustParse(
 	"mixin_runtime_block",
 	mixinRuntimePromptBlockTemplateSource,
@@ -73,12 +64,6 @@ type consoleRuntimePromptBlockData struct {
 
 type lineRuntimePromptBlockData struct {
 	IsGroup bool
-}
-
-type larkRuntimePromptBlockData struct {
-	IsGroup            bool
-	ReactionEmojiTypes string
-	LightweightDecided bool
 }
 
 type mixinRuntimePromptBlockData struct {
@@ -269,24 +254,6 @@ func AppendConsoleRuntimeBlocks(spec *agent.PromptSpec) {
 func AppendLineRuntimeBlocks(spec *agent.PromptSpec, isGroup bool) {
 	content, err := prompttmpl.Render(lineRuntimePromptBlockTemplate, lineRuntimePromptBlockData{
 		IsGroup: isGroup,
-	})
-	if err != nil {
-		return
-	}
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return
-	}
-	spec.Blocks = append(spec.Blocks, agent.PromptBlock{
-		Content: content,
-	})
-}
-
-func AppendLarkRuntimeBlocks(spec *agent.PromptSpec, isGroup bool, reactionEmojiTypes string) {
-	content, err := prompttmpl.Render(larkRuntimePromptBlockTemplate, larkRuntimePromptBlockData{
-		IsGroup:            isGroup,
-		ReactionEmojiTypes: strings.TrimSpace(reactionEmojiTypes),
-		LightweightDecided: spec.LightweightDecided,
 	})
 	if err != nil {
 		return

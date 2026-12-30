@@ -301,7 +301,9 @@ Slack runs as the built-in `channel-slack` JavaScript channel plugin (configured
 - `line.max_concurrency`
 - `line.serve_listen`
 
-## Lark
+## Lark (Legacy Fallback & Runtime Settings)
+
+Lark / Feishu runs as the built-in `channel-lark` JavaScript channel plugin (configured in Console **Settings › Channels › Lark / Feishu**, `morph plugins config channel-lark`, or `LARK_APP_ID` / `LARK_APP_SECRET`). The `lark.*` keys below remain supported as legacy fallbacks when plugin fields are unset and for runtime concurrency/timeout tuning:
 
 - `lark.base_url`
 - `lark.app_id`
@@ -368,7 +370,7 @@ Bluesky is the built-in `channel-bluesky` plugin. These keys of the retired Go r
 - `bluesky.max_concurrency`
 - `bluesky.serve_listen`
 
-> Bluesky (`channel-bluesky`), Discord (`channel-discord`), Slack (`channel-slack`), Telegram (`channel-telegram`), WhatsApp (`channel-whatsapp`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
+> Bluesky (`channel-bluesky`), Discord (`channel-discord`), Lark / Feishu (`channel-lark`), Slack (`channel-slack`), Telegram (`channel-telegram`), WhatsApp (`channel-whatsapp`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
 
 ## Cron & Heartbeat
 

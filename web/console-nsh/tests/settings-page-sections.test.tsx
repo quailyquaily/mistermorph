@@ -37,10 +37,10 @@ function agentSettings(overrides: Record<string, unknown> = {}) {
 function consoleSettings(overrides: Record<string, unknown> = {}) {
   return {
     config_revision: "rev-1",
-    managed_runtimes: ["lark"],
-    lark: { app_id: "cli_1", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
+    managed_runtimes: ["mixin"],
+    mixin: { keystore_file: "/keys/mixin.json", allowed_conversation_ids: ["42"] },
     guard: { enabled: true, network: { url_fetch: { allowed_url_prefixes: ["https://"] } } },
-    secret_fields: { lark: { app_secret: { configured: true, editable: true } } },
+    secret_fields: {},
     env_managed: {},
     config_values: {},
     field_states: {},
@@ -81,43 +81,56 @@ test("Tools: a switch joins the save bar and Save sends the tools", async () => 
   await app.waitUntil(() => app.texts().some((text) => text.includes('"name": "bash"')));
 });
 
+const LINE = {
+  line: { allowed_group_ids: ["42"], group_trigger_mode: "smart" },
+  secret_fields: { line: { channel_access_token: { configured: true, editable: true }, channel_secret: { configured: true, editable: true } } },
+};
+
 test("Channels: tiles by state; a channel's pane edits its draft, and Save sends one request", async () => {
   let body: any = null;
   const { app } = await openConsole({
     location: "/e/default/settings/channels",
     api: {
-      "GET /settings/console": { body: consoleSettings() },
+      "GET /settings/console": { body: consoleSettings(LINE) },
       "PUT /settings/console": (request) => {
         body = request.json;
-        return { body: consoleSettings({ managed_runtimes: [] }) };
+        return { body: consoleSettings({ ...LINE, managed_runtimes: [] }) };
       },
     },
   });
-  await app.waitFor("id:settings-channel-lark");
-  // Lark has a stored secret: configured, and running in the console.
+  await app.waitFor("id:settings-channel-mixin");
+  // Mixin has its keystore: configured, and running in the console.
   await app.waitFor("text:/^configured$/i");
-  expect(app.shows("id:settings-channel-lark-running")).toBe(true);
-  await app.press("id:settings-channel-lark");
+  expect(app.shows("id:settings-channel-mixin-running")).toBe(true);
+  await app.press("id:settings-channel-mixin");
   await app.waitFor("id:settings-channel-pane");
-  expect(app.value("id:settings-lark-allowed_chat_ids_text")).toBe("42");
-  await app.type("id:settings-lark-allowed_chat_ids_text", "\n7");
+  expect(app.value("id:settings-mixin-allowed_conversation_ids_text")).toBe("42");
+  await app.type("id:settings-mixin-allowed_conversation_ids_text", "\n7");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.waitFor("id:settings-save-bar");
   // Closing the pane keeps the draft; the tile says it is unsaved.
   await app.press("id:settings-channel-close");
-  await app.waitFor("id:settings-channel-lark-dirty");
+  await app.waitFor("id:settings-channel-mixin-dirty");
+  // LINE has stored secrets; its list is edited too.
+  await app.press("id:settings-channel-line");
+  await app.waitFor("id:settings-line-allowed_group_ids_text");
+  expect(app.value("id:settings-line-allowed_group_ids_text")).toBe("42");
+  await app.type("id:settings-line-allowed_group_ids_text", "\n7");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-channel-line-dirty");
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => body !== null);
-  expect(body.lark.allowed_chat_ids).toEqual(["42", "7"]);
-  expect(body.lark.group_trigger_mode).toBe("smart");
+  expect(body.mixin.allowed_conversation_ids).toEqual(["42", "7"]);
+  expect(body.line.allowed_group_ids).toEqual(["42", "7"]);
+  expect(body.line.group_trigger_mode).toBe("smart");
   // A stored secret that was not edited is not sent.
-  expect(body.lark.app_secret).toBeUndefined();
+  expect(body.line.channel_secret).toBeUndefined();
   expect(body.managed_runtimes).toEqual([]);
   await app.waitFor("id:settings-save-bar", { state: "gone" });
 });
 
 test("Channels: WeCom's Run in Console switch alone saves, survives reload and can be turned off", async () => {
-  let runtimes = ["lark"];
+  let runtimes = ["mixin"];
   const writes: unknown[] = [];
   const settings = () => consoleSettings({
     managed_runtimes: runtimes,
@@ -134,7 +147,7 @@ test("Channels: WeCom's Run in Console switch alone saves, survives reload and c
   };
   for (const enable of [true, false]) {
     const { app } = await openConsole({ location: "/e/default/settings/channels", api });
-    await app.waitFor("id:settings-channel-lark-running");
+    await app.waitFor("id:settings-channel-mixin-running");
     expect(app.shows("id:settings-channel-wecom-running")).toBe(!enable);
     await app.press("id:settings-channel-wecom");
     await app.waitFor("id:settings-channel-run-in-console-switch");
@@ -147,8 +160,8 @@ test("Channels: WeCom's Run in Console switch alone saves, survives reload and c
     expect(app.shows("id:settings-channel-wecom-running")).toBe(enable);
   }
   expect(writes).toEqual([
-    { config_revision: "rev-1", managed_runtimes: ["lark", "wecom"] },
-    { config_revision: "rev-1", managed_runtimes: ["lark"] },
+    { config_revision: "rev-1", managed_runtimes: ["mixin", "wecom"] },
+    { config_revision: "rev-1", managed_runtimes: ["mixin"] },
   ]);
 });
 
@@ -187,7 +200,7 @@ test("Channels: WeCom confirmed chat saves and reflects active runtime status", 
 });
 
 test("Channels: closing the WeCom pane keeps its draft and saves enable with restrictive config in one request", async () => {
-  let runtimes = ["lark"];
+  let runtimes = ["mixin"];
   let confirmedChat = false;
   let failNextSave = true;
   const writes: any[] = [];
@@ -239,11 +252,11 @@ test("Channels: closing the WeCom pane keeps its draft and saves enable with res
   await app.waitUntil(() => writes.length === 1);
   expect(writes[0]).toEqual({
     config_revision: "rev-1",
-    managed_runtimes: ["lark", "wecom"],
+    managed_runtimes: ["mixin", "wecom"],
     config_changes: { "wecom.confirmed_chat": true },
     reset: [],
   });
-  expect(runtimes).toEqual(["lark"]);
+  expect(runtimes).toEqual(["mixin"]);
   expect(confirmedChat).toBe(false);
   expect(app.shows("id:settings-save-bar")).toBe(true);
 
@@ -253,7 +266,7 @@ test("Channels: closing the WeCom pane keeps its draft and saves enable with res
   await app.waitFor("id:settings-save-bar", { state: "gone" });
   expect(writes[1]).toEqual({
     config_revision: "rev-1",
-    managed_runtimes: ["lark", "wecom"],
+    managed_runtimes: ["mixin", "wecom"],
     config_changes: { "wecom.confirmed_chat": true },
     reset: [],
   });
@@ -912,8 +925,8 @@ test("a save that needs a restart shows the banner, and Restart now restarts", a
       },
     },
   });
-  await app.waitFor("id:settings-channel-lark");
-  await app.press("id:settings-channel-lark");
+  await app.waitFor("id:settings-channel-mixin");
+  await app.press("id:settings-channel-mixin");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-save-bar-save");
   await app.waitFor("id:settings-restart-banner");
@@ -939,8 +952,8 @@ test("a restart refused while tasks run offers Restart anyway", async () => {
       },
     },
   });
-  await app.waitFor("id:settings-channel-lark");
-  await app.press("id:settings-channel-lark");
+  await app.waitFor("id:settings-channel-mixin");
+  await app.press("id:settings-channel-mixin");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-save-bar-save");
   // The banner is on the page, behind the channel's drawer.

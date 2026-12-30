@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"github.com/quailyquaily/mistermorph/internal/larklegacy"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"net/http"
 	"strings"
@@ -61,6 +62,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			if slacklegacy.IsBuiltin(p) {
 				return slacklegacy.FallbackKeys(s.currentRuntimeConfigReader(), plugins.NewStore(s.cfg.stateDir), p)
 			}
+			if larklegacy.IsBuiltin(p) {
+				return larklegacy.FallbackKeys(s.currentRuntimeConfigReader(), plugins.NewStore(s.cfg.stateDir), p)
+			}
 			return whatsapplegacy.FallbackKeys(s.currentRuntimeConfigReader(), p)
 		},
 		Workspace: daemonruntime.PluginCanvasWorkspace(func(ctx context.Context, topicID string) (daemonruntime.WorkspaceResolution, error) {
@@ -70,6 +74,11 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),
 		ConfigFallback: func(ctx context.Context, store *plugins.Store, p *plugins.Plugin) map[string]any {
+			// Lark's allowlist, group mode and API address may still be where the Go runtime read
+			// them: the page shows, and saves over, the values the channel runs with.
+			if larklegacy.IsBuiltin(p) {
+				return larklegacy.ConfigFallback(store, p, s.currentRuntimeConfigReader())
+			}
 			return telegramlegacy.ConfigFallback(ctx, store, p, s.currentRuntimeConfigReader())
 		},
 		OnChange: func() {

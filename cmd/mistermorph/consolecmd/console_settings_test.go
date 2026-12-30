@@ -112,7 +112,7 @@ func TestHandleConsoleSettingsRotatesChannelSecretsIntoOSStore(t *testing.T) {
 func TestHandleConsoleSettingsKeepsSharedOSSecret(t *testing.T) {
 	const sharedID = "b_LsX7HLzAR3OShG7YjRcw"
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	config := "lark:\n  app_secret: " + secref.OSSecretRef(sharedID) + "\nslack:\n  bot_token: " + secref.OSSecretRef(sharedID) + "\n"
+	config := "line:\n  channel_secret: " + secref.OSSecretRef(sharedID) + "\nslack:\n  bot_token: " + secref.OSSecretRef(sharedID) + "\n"
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestHandleConsoleSettingsKeepsSharedOSSecret(t *testing.T) {
 		}
 	})
 	store := &consoleSettingsTestOSStore{values: map[string]string{sharedID: "shared-secret"}}
-	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", strings.NewReader(`{"lark":{"app_secret":""}}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", strings.NewReader(`{"line":{"channel_secret":""}}`))
 	rec := httptest.NewRecorder()
 
 	(&server{secretStore: store}).handleConsoleSettings(rec, req)
@@ -398,12 +398,6 @@ func TestReadConsoleSettings(t *testing.T) {
 	if len(got.Line.AllowedGroupIDs) != 2 || got.Line.AllowedGroupIDs[0] != "Cg123" || got.Line.AllowedGroupIDs[1] != "Cg456" {
 		t.Fatalf("line allowed groups = %#v", got.Line.AllowedGroupIDs)
 	}
-	if got.Lark.AppID != "cli_a123" || got.Lark.AppSecret != "lark-secret" || got.Lark.GroupTriggerMode != consoleGroupTriggerTalkative {
-		t.Fatalf("lark = %#v", got.Lark)
-	}
-	if len(got.Lark.AllowedChatIDs) != 2 || got.Lark.AllowedChatIDs[0] != "oc_123" || got.Lark.AllowedChatIDs[1] != "oc_456" {
-		t.Fatalf("lark allowed chats = %#v", got.Lark.AllowedChatIDs)
-	}
 	if got.Guard.Enabled {
 		t.Fatalf("guard.enabled = true, want false")
 	}
@@ -598,12 +592,6 @@ func TestWriteConsoleSettingsPreservesOtherConfig(t *testing.T) {
 			AllowedGroupIDs:    []string{"Cg123"},
 			GroupTriggerMode:   consoleGroupTriggerStrict,
 		},
-		Lark: consoleLarkSettingsPayload{
-			AppID:            "cli_a123",
-			AppSecret:        "lark-secret",
-			AllowedChatIDs:   []string{"oc_123"},
-			GroupTriggerMode: consoleGroupTriggerTalkative,
-		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: true,
 			Network: consoleGuardNetworkSettingsPayload{
@@ -628,10 +616,7 @@ func TestWriteConsoleSettingsPreservesOtherConfig(t *testing.T) {
 	if !strings.Contains(out, "channel_access_token: line-token") || !strings.Contains(out, "channel_secret: line-secret") {
 		t.Fatalf("serialized config missing line credentials: %s", out)
 	}
-	if !strings.Contains(out, "app_id: cli_a123") || !strings.Contains(out, "app_secret: lark-secret") {
-		t.Fatalf("serialized config missing lark credentials: %s", out)
-	}
-	if !strings.Contains(out, "group_trigger_mode: talkative") || !strings.Contains(out, "group_trigger_mode: strict") {
+	if !strings.Contains(out, "group_trigger_mode: strict") {
 		t.Fatalf("serialized config missing trigger modes: %s", out)
 	}
 	if !strings.Contains(out, "guard:\n") || !strings.Contains(out, "allowed_url_prefixes:\n") || !strings.Contains(out, "enabled: true") {
@@ -756,7 +741,6 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 	body := bytes.NewBufferString(`{
 		"managed_runtimes":["slack","telegram","plugin:slack"],
 		"line":{"channel_access_token":"line-token","channel_secret":"line-secret","allowed_group_ids":["Cg123"],"group_trigger_mode":"strict"},
-		"lark":{"app_id":"cli_a123","app_secret":"lark-secret","allowed_chat_ids":["oc_123"],"group_trigger_mode":"talkative"},
 		"guard":{"enabled":true,"network":{"url_fetch":{"allowed_url_prefixes":["https://api.openai.com","https://example.com"],"deny_private_ips":true,"follow_redirects":false,"allow_proxy":false}},"redaction":{"enabled":true},"approvals":{"enabled":true}}
 	}`)
 	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", body)
@@ -775,8 +759,8 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 	if !strings.Contains(serialized, "- plugin:slack") || !strings.Contains(serialized, "- plugin:telegram") {
 		t.Fatalf("config missing managed runtime update: %s", serialized)
 	}
-	if !strings.Contains(serialized, "channel_access_token: line-token") || !strings.Contains(serialized, "app_id: cli_a123") {
-		t.Fatalf("config missing line/lark update: %s", serialized)
+	if !strings.Contains(serialized, "channel_access_token: line-token") {
+		t.Fatalf("config missing line update: %s", serialized)
 	}
 	if !strings.Contains(serialized, "allowed_url_prefixes:") || !strings.Contains(serialized, "https://api.openai.com") {
 		t.Fatalf("config missing guard update: %s", serialized)
@@ -785,7 +769,6 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 		OK              bool                        `json:"ok"`
 		ManagedRuntimes []string                    `json:"managed_runtimes"`
 		Line            consoleLineSettingsPayload  `json:"line"`
-		Lark            consoleLarkSettingsPayload  `json:"lark"`
 		Guard           consoleGuardSettingsPayload `json:"guard"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
@@ -797,8 +780,8 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 	if len(payload.ManagedRuntimes) != 2 || payload.ManagedRuntimes[0] != "plugin:slack" || payload.ManagedRuntimes[1] != "plugin:telegram" {
 		t.Fatalf("payload.ManagedRuntimes = %#v, want [plugin:slack plugin:telegram]", payload.ManagedRuntimes)
 	}
-	if payload.Line.ChannelAccessToken != "" || payload.Line.ChannelSecret != "" || payload.Lark.AppSecret != "" || payload.Lark.AppID != "cli_a123" {
-		t.Fatalf("payload line/lark secret redaction mismatch: line=%#v lark=%#v", payload.Line, payload.Lark)
+	if payload.Line.ChannelAccessToken != "" || payload.Line.ChannelSecret != "" {
+		t.Fatalf("payload line secret redaction mismatch: line=%#v", payload.Line)
 	}
 	if !payload.Guard.Enabled || !payload.Guard.Redaction.Enabled || !payload.Guard.Approvals.Enabled {
 		t.Fatalf("payload guard not returned: %#v", payload.Guard)
@@ -901,8 +884,11 @@ func TestHandleConsoleSettingsPutPartialGuardUpdatePreservesChannels(t *testing.
 	if raw, _ := os.ReadFile(configPath); !strings.Contains(string(raw), "bot_token: old-tg") || !strings.Contains(string(raw), "bot_token: old-bot") {
 		t.Fatalf("legacy telegram key should be preserved:\n%s", raw)
 	}
-	if got.Line.ChannelAccessToken != "old-line" || got.Line.ChannelSecret != "old-line-secret" || got.Lark.AppID != "old-lark" || got.Lark.AppSecret != "old-lark-secret" {
-		t.Fatalf("line/lark should be preserved, got line=%#v lark=%#v", got.Line, got.Lark)
+	if got.Line.ChannelAccessToken != "old-line" || got.Line.ChannelSecret != "old-line-secret" {
+		t.Fatalf("line should be preserved, got line=%#v", got.Line)
+	}
+	if raw, _ := os.ReadFile(configPath); !strings.Contains(string(raw), "app_id: old-lark") || !strings.Contains(string(raw), "app_secret: old-lark-secret") {
+		t.Fatalf("legacy lark keys should be preserved:\n%s", raw)
 	}
 	if !got.Guard.Enabled || !got.Guard.Network.URLFetch.DenyPrivateIPs || !got.Guard.Network.URLFetch.FollowRedirects || got.Guard.Network.URLFetch.AllowProxy {
 		t.Fatalf("guard.network = %#v", got.Guard.Network.URLFetch)
@@ -916,14 +902,13 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
 		"line:\n  channel_access_token: ${MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN}\n  channel_secret: ${MISTER_MORPH_LINE_CHANNEL_SECRET}\n"+
-			"lark:\n  app_id: ${MISTER_MORPH_LARK_APP_ID}\n  app_secret: ${MISTER_MORPH_LARK_APP_SECRET}\n",
+			"mixin:\n  keystore_file: ${MISTER_MORPH_MIXIN_KEYSTORE_FILE}\n",
 	), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 	t.Setenv("MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN", "line-env")
 	t.Setenv("MISTER_MORPH_LINE_CHANNEL_SECRET", "line-secret-env")
-	t.Setenv("MISTER_MORPH_LARK_APP_ID", "cli_env")
-	t.Setenv("MISTER_MORPH_LARK_APP_SECRET", "lark-secret-env")
+	t.Setenv("MISTER_MORPH_MIXIN_KEYSTORE_FILE", "/env/keystore.json")
 
 	prevConfig, hadConfig := viper.Get("config"), viper.IsSet("config")
 	viper.Set("config", configPath)
@@ -948,20 +933,19 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 			ChannelAccessToken string `json:"channel_access_token"`
 			ChannelSecret      string `json:"channel_secret"`
 		} `json:"line"`
-		Lark struct {
-			AppID     string `json:"app_id"`
-			AppSecret string `json:"app_secret"`
-		} `json:"lark"`
+		Mixin struct {
+			KeystoreFile string `json:"keystore_file"`
+		} `json:"mixin"`
 		EnvManaged consoleSettingsEnvManagedPayload `json:"env_managed"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if payload.Line.ChannelAccessToken != "" || payload.Line.ChannelSecret != "" || payload.Lark.AppSecret != "" {
-		t.Fatalf("expected env-managed line/lark secrets to be hidden, got line=%q/%q lark_secret=%q", payload.Line.ChannelAccessToken, payload.Line.ChannelSecret, payload.Lark.AppSecret)
+	if payload.Line.ChannelAccessToken != "" || payload.Line.ChannelSecret != "" {
+		t.Fatalf("expected env-managed line secrets to be hidden, got line=%q/%q", payload.Line.ChannelAccessToken, payload.Line.ChannelSecret)
 	}
-	if payload.Lark.AppID != "cli_env" {
-		t.Fatalf("expected env-managed lark app id value, got %q", payload.Lark.AppID)
+	if payload.Mixin.KeystoreFile != "/env/keystore.json" {
+		t.Fatalf("expected env-managed mixin keystore value, got %q", payload.Mixin.KeystoreFile)
 	}
 	if got := payload.EnvManaged.Line["channel_access_token"].EnvName; got != "MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN" {
 		t.Fatalf("line token env = %q", got)
@@ -969,14 +953,8 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	if got := payload.EnvManaged.Line["channel_secret"].EnvName; got != "MISTER_MORPH_LINE_CHANNEL_SECRET" {
 		t.Fatalf("line secret env = %q", got)
 	}
-	if got := payload.EnvManaged.Lark["app_id"].EnvName; got != "MISTER_MORPH_LARK_APP_ID" {
-		t.Fatalf("lark app id env = %q", got)
-	}
-	if got := payload.EnvManaged.Lark["app_secret"].EnvName; got != "MISTER_MORPH_LARK_APP_SECRET" {
-		t.Fatalf("lark app secret env = %q", got)
-	}
-	if got := payload.EnvManaged.Lark["app_id"].Value; got != "cli_env" {
-		t.Fatalf("lark app id env value = %q", got)
+	if got := payload.EnvManaged.Mixin["keystore_file"]; got.EnvName != "MISTER_MORPH_MIXIN_KEYSTORE_FILE" || got.Value != "/env/keystore.json" {
+		t.Fatalf("mixin keystore env = %#v", got)
 	}
 }
 

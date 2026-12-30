@@ -1679,6 +1679,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			telegramPlugin, _, _, telegramMissing, _, _ := resolveManagedPluginChannel(reader, telegramlegacy.ChannelID)
 			whatsappPlugin, _, _, whatsappMissing, _, _ := resolveManagedPluginChannel(reader, "whatsapp")
 			slackPlugin, _, _, slackMissing, _, _ := resolveManagedPluginChannel(reader, "slack")
+			larkPlugin, _, _, larkMissing, _, _ := resolveManagedPluginChannel(reader, "lark")
 			blueskyPlugin, _, _, blueskyMissing, _, _ := resolveManagedPluginChannel(reader, "bluesky")
 			return map[string]any{
 				"llm": overviewLLMForGeneration(generation),
@@ -1686,8 +1687,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"configured":          true,
 					"telegram_configured": telegramPlugin != nil && telegramMissing == "",
 					"slack_configured":    slackPlugin != nil && slackMissing == "",
-					"lark_configured": strings.TrimSpace(reader.GetString("lark.app_id")) != "" &&
-						strings.TrimSpace(reader.GetString("lark.app_secret")) != "",
+					"lark_configured":     larkPlugin != nil && larkMissing == "",
 					"mixin_configured":    strings.TrimSpace(reader.GetString("mixin.keystore_file")) != "",
 					"discord_configured":  discordPlugin != nil && discordMissing == "",
 					"wechat_configured":   strings.TrimSpace(reader.GetString("wechat.bot_token")) != "",
@@ -1701,7 +1701,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"slack_running":       r.isManagedRuntimeRunning("plugin:slack"),
 					"slack_status":        r.accountDMStatusOf("slack"),
 					"slack_connected":     r.accountDMStatusOf("slack") == "online",
-					"lark_running":        r.isManagedRuntimeRunning("lark"),
+					"lark_running":        r.isManagedRuntimeRunning("plugin:lark"),
+					"lark_status":         r.accountDMStatusOf("lark"),
+					"lark_connected":      r.accountDMStatusOf("lark") == "online",
 					"mixin_running":       r.isManagedRuntimeRunning("mixin"),
 					"mixin_connected":     r.mixinConnected.Load(),
 					"discord_running":     r.isManagedRuntimeRunning("plugin:discord"),

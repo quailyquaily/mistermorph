@@ -312,40 +312,82 @@ func TestManagedRuntimeSupervisorPrepareSkipsSlackMissingTokens(t *testing.T) {
 	}
 }
 
-func TestManagedRuntimeSupervisorPrepareSkipsLarkMissingCredentials(t *testing.T) {
-	cases := []struct {
-		name    string
-		setNext func(*viper.Viper)
-	}{
-		{name: "missing app id"},
-		{
-			name: "missing app secret",
-			setNext: func(v *viper.Viper) {
-				v.Set("lark.app_id", "cli_test")
-			},
-		},
+// "lark" in console.managed_runtimes starts the built-in channel-lark plugin, and an app that was
+// configured with the lark.* keys is found by them.
+func TestManagedLarkRuntimeReadsLegacyKeys(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+	for _, name := range []string{"LARK_APP_ID", "LARK_APP_SECRET", "MISTER_MORPH_LARK_APP_ID", "MISTER_MORPH_LARK_APP_SECRET"} {
+		t.Setenv(name, "")
 	}
 
-	for _, tc := range cases {
+	for _, tc := range []struct {
+		name    string
+		appID   string
+		missing string
+	}{
+		{name: "missing app id", missing: "app_id,app_secret"},
+		{name: "missing app secret", appID: "cli_test", missing: "app_secret"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			supervisor := newManagedRuntimeSupervisor(nil, false, false)
 			reader := viper.New()
+			reader.Set("file_state_dir", t.TempDir())
 			reader.Set("console.managed_runtimes", []string{"lark"})
-			if tc.setNext != nil {
-				tc.setNext(reader)
+			if tc.appID != "" {
+				reader.Set("lark.app_id", tc.appID)
 			}
-
-			prepared, err := supervisor.PrepareReload(reader)
+			if plugin, _, _, missing, hint, err := resolveManagedPluginChannel(reader, "lark"); err != nil || plugin != nil || missing != tc.missing || hint == "" {
+				t.Fatalf("plugin=%v missing=%q hint=%q err=%v, want missing %q", plugin, missing, hint, err, tc.missing)
+			}
+			prepared, err := newManagedRuntimeSupervisor(nil, false, false).PrepareReload(reader)
 			if err != nil {
 				t.Fatalf("PrepareReload() error = %v, want nil", err)
 			}
-			if len(prepared.kinds) != 0 {
-				t.Fatalf("prepared.kinds = %#v, want empty", prepared.kinds)
-			}
-			if len(prepared.children) != 0 {
-				t.Fatalf("prepared.children len = %d, want 0", len(prepared.children))
+			if len(prepared.kinds) != 0 || len(prepared.children) != 0 {
+				t.Fatalf("prepared = %+v, want no Lark child", prepared)
 			}
 		})
+	}
+
+	reader := viper.New()
+	reader.Set("file_state_dir", t.TempDir())
+	reader.Set("lark.app_id", "cli_legacy")
+	reader.Set("lark.app_secret", "legacy-secret")
+	reader.Set("lark.allowed_chat_ids", []string{"oc_1", "oc_2"})
+	reader.Set("lark.group_trigger_mode", "talkative")
+	plugin, values, secrets, missing, _, err := resolveManagedPluginChannel(reader, "lark")
+	if err != nil || plugin == nil || !plugin.Builtin || missing != "" {
+		t.Fatalf("with the legacy keys: plugin=%v missing=%q err=%v", plugin, missing, err)
+	}
+	if plugin.Name != "channel-lark" || plugin.Channel == nil || plugin.Channel.ID != "lark" {
+		t.Fatalf("plugin = %q %+v", plugin.Name, plugin.Channel)
+	}
+	if values["app_id"] != "cli_legacy" || values["app_secret"] != "legacy-secret" || values["allowed_chat_ids"] != "oc_1,oc_2" || values["group_trigger_mode"] != "talkative" {
+		t.Fatalf("values = %#v", values)
+	}
+	if values["base_url"] != "https://open.feishu.cn/open-apis" {
+		t.Fatalf("base_url default = %v", values["base_url"])
+	}
+	if !slices.Contains(secrets, "legacy-secret") {
+		t.Fatalf("secrets = %v", secrets)
+	}
+	if _, _, isMissing := managedRuntimeMissingCredential("plugin:lark", reader); isMissing {
+		t.Fatal("an app with legacy credentials is reported as not configured")
+	}
+
+	// The older environment variables stand in the same way, and the plugin's own win over both.
+	env := viper.New()
+	env.Set("file_state_dir", t.TempDir())
+	t.Setenv("MISTER_MORPH_LARK_APP_ID", "cli_env")
+	t.Setenv("MISTER_MORPH_LARK_APP_SECRET", "env-secret")
+	if _, values, _, missing, _, _ := resolveManagedPluginChannel(env, "lark"); missing != "" || values["app_id"] != "cli_env" || values["app_secret"] != "env-secret" {
+		t.Fatalf("with MISTER_MORPH_LARK_*: values=%v missing=%q", values, missing)
+	}
+	t.Setenv("LARK_APP_ID", "cli_own")
+	t.Setenv("LARK_APP_SECRET", "own-secret")
+	_, values, secrets, _, _, _ = resolveManagedPluginChannel(reader, "lark")
+	if values["app_id"] != "cli_own" || values["app_secret"] != "own-secret" || slices.Contains(secrets, "legacy-secret") {
+		t.Fatalf("the plugin's own credentials did not win: values=%v secrets=%v", values, secrets)
 	}
 }
 
@@ -372,7 +414,7 @@ func TestManagedRuntimeKindsFromReaderAcceptsSupportedChannels(t *testing.T) {
 		t.Fatalf("managedRuntimeKindsFromReader() error = %v, want nil", err)
 	}
 	// Telegram was a runtime of its own once; its name starts the plugin channel.
-	want := []string{"plugin:telegram", "lark", "mixin", "plugin:slack"}
+	want := []string{"plugin:telegram", "plugin:lark", "mixin", "plugin:slack"}
 	if len(got) != len(want) {
 		t.Fatalf("managedRuntimeKindsFromReader() = %#v, want %#v", got, want)
 	}
@@ -429,8 +471,8 @@ func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
 	}
 
 	// Reserved built-in channel IDs cannot be smuggled under plugin:<id>.
-	if _, err := normalizeManagedRuntimeKinds([]string{"plugin:lark"}); err == nil {
-		t.Fatal("expected plugin:lark to be rejected")
+	if _, err := normalizeManagedRuntimeKinds([]string{"plugin:line"}); err == nil {
+		t.Fatal("expected plugin:line to be rejected")
 	}
 
 	dir := t.TempDir()

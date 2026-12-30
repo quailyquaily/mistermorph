@@ -195,7 +195,6 @@ function buildEmptyLLMForm() {
 
 const EMPTY_CHANNELS = {
   line: () => ({ channel_access_token: "", channel_secret: "", allowed_group_ids_text: "", group_trigger_mode: "talkative" }),
-  lark: () => ({ app_id: "", app_secret: "", allowed_chat_ids_text: "", group_trigger_mode: "talkative" }),
   // WeChat has nothing to edit: the bot comes from QR login (its token never reaches the browser),
   // and bot_id shows which bot is connected.
   wechat: () => ({ bot_id: "" }),
@@ -473,7 +472,6 @@ export function createSettingsStore() {
     mcp: reactiveRecord({ servers: [] as any[] }),
     managedRuntimes: reactiveRecord({ ...MANAGED_RUNTIME_DEFAULTS }) as unknown as Record<string, boolean>,
     line: reactiveRecord(EMPTY_CHANNELS.line()) as Record<string, any>,
-    lark: reactiveRecord(EMPTY_CHANNELS.lark()) as Record<string, any>,
     mixin: reactiveRecord(EMPTY_CHANNELS.mixin()) as Record<string, any>,
     wechat: reactiveRecord(EMPTY_CHANNELS.wechat()) as Record<string, any>,
     guard: reactiveRecord(EMPTY_CHANNELS.guard()) as Record<string, any>,
@@ -486,7 +484,7 @@ export function createSettingsStore() {
   // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
   const avatarNameSetSupported = signal(true);
-  type ChannelKind = "line" | "lark" | "mixin" | "wechat" | "guard";
+  type ChannelKind = "line" | "mixin" | "wechat" | "guard";
   const channelState = (kind: string) => (state as any)[kind] as Record<string, any> | undefined;
 
   /* --- agent --- */
@@ -676,7 +674,7 @@ export function createSettingsStore() {
   const pluginChannelConfigError = signal("");
   const pluginChannelWorking = signal(false);
   const loadedConsole: Record<string, ReturnType<typeof signal<string>>> = {};
-  for (const scope of ["runtimes", "line", "lark", "mixin", "guard"]) {
+  for (const scope of ["runtimes", "line", "mixin", "guard"]) {
     loadedConsole[scope] = signal("");
   }
 
@@ -885,13 +883,6 @@ export function createSettingsStore() {
         allowed_group_ids: parseConfigListText(state.line.allowed_group_ids_text),
         group_trigger_mode: normalizeConsoleGroupTriggerMode(state.line.group_trigger_mode),
       }),
-    lark: () =>
-      JSON.stringify({
-        app_id: trimText(state.lark.app_id),
-        app_secret: trimText(state.lark.app_secret),
-        allowed_chat_ids: parseConfigListText(state.lark.allowed_chat_ids_text),
-        group_trigger_mode: normalizeConsoleGroupTriggerMode(state.lark.group_trigger_mode),
-      }),
     mixin: () =>
       JSON.stringify({
         keystore_file: trimText(state.mixin.keystore_file),
@@ -915,7 +906,6 @@ export function createSettingsStore() {
   // Secret fields whose edit alone makes a scope dirty (a stored secret shows no value to compare).
   const CONSOLE_SECRET_KEYS: Record<string, string[]> = {
     line: ["line.channel_access_token", "line.channel_secret"],
-    lark: ["lark.app_secret"],
   };
   const consoleDirtyOf: Record<string, () => boolean> = {};
   for (const scope of Object.keys(CONSOLE_SNAPSHOTS)) {
@@ -1192,7 +1182,6 @@ export function createSettingsStore() {
   const CONSOLE_SECTION_TARGETS: Record<string, [string, string][]> = {
     channels: [
       ["line", "settings_console_line_title"],
-      ["lark", "settings_console_lark_title"],
       ["mixin", "settings_console_mixin_title"],
       ["runtimes", "settings_channel_run_in_console"],
     ],
@@ -2997,7 +2986,6 @@ export function createSettingsStore() {
   const CONSOLE_DRAFT_SCOPES = [
     { id: "runtimes", slice: () => state.managedRuntimes },
     { id: "line", slice: () => state.line },
-    { id: "lark", slice: () => state.lark },
     { id: "mixin", slice: () => state.mixin },
     { id: "guard", slice: () => state.guard },
   ].map((scope) => ({ ...scope, dirty: () => untracked(consoleDirtyOf[scope.id]), sync: () => {} }));
@@ -3015,12 +3003,11 @@ export function createSettingsStore() {
     for (const entry of values) {
       if (typeof entry === "string" && isPluginChannelId(entry)) {
         nextPluginRuntimes[entry] = true;
-      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack") {
+      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack" || entry === "lark") {
         nextPluginRuntimes[`plugin:${entry}`] = true;
       }
     }
     const line = obj(data?.line);
-    const lark = obj(data?.lark);
     const mixin = obj(data?.mixin);
     const wechat = obj(data?.wechat);
     const guard = obj(data?.guard);
@@ -3046,10 +3033,6 @@ export function createSettingsStore() {
       state.line.channel_secret = str(line.channel_secret);
       state.line.allowed_group_ids_text = formatConfigList(line.allowed_group_ids);
       state.line.group_trigger_mode = normalizeConsoleGroupTriggerMode(line.group_trigger_mode);
-      state.lark.app_id = str(lark.app_id);
-      state.lark.app_secret = str(lark.app_secret);
-      state.lark.allowed_chat_ids_text = formatConfigList(lark.allowed_chat_ids);
-      state.lark.group_trigger_mode = normalizeConsoleGroupTriggerMode(lark.group_trigger_mode);
       state.mixin.keystore_file = str(mixin.keystore_file);
       state.mixin.allowed_conversation_ids_text = formatConfigList(mixin.allowed_conversation_ids);
       state.wechat.bot_id = str(wechat.bot_id);
@@ -3502,12 +3485,6 @@ export function createSettingsStore() {
     };
     line.channel_access_token = secret("line", "channel_access_token");
     line.channel_secret = secret("line", "channel_secret");
-    const lark: Record<string, any> = {
-      app_id: consoleFieldRawValue(envOf("lark"), "app_id") || trimText(state.lark.app_id),
-      allowed_chat_ids: parseConfigListText(state.lark.allowed_chat_ids_text),
-      group_trigger_mode: normalizeConsoleGroupTriggerMode(state.lark.group_trigger_mode),
-    };
-    lark.app_secret = secret("lark", "app_secret");
     const mixin = {
       keystore_file: consoleFieldRawValue(envOf("mixin"), "keystore_file") || trimText(state.mixin.keystore_file),
       allowed_conversation_ids: parseConfigListText(state.mixin.allowed_conversation_ids_text),
@@ -3525,7 +3502,7 @@ export function createSettingsStore() {
       redaction: { enabled: !!state.guard.redaction_enabled },
       approvals: { enabled: !!state.guard.approvals_enabled },
     };
-    const all: Record<string, any> = { managed_runtimes, line, lark, mixin, guard };
+    const all: Record<string, any> = { managed_runtimes, line, mixin, guard };
     if (target === "runtimes") return { managed_runtimes };
     if (target in all) return { [target]: all[target] };
     return all;
@@ -3535,7 +3512,7 @@ export function createSettingsStore() {
     target: string | string[] = "all",
     { notify = true, configUpdate = null as ConfigUpdate | null } = {},
   ) {
-    const known = ["runtimes", "line", "lark", "mixin", "guard"];
+    const known = ["runtimes", "line", "mixin", "guard"];
     const requested = Array.isArray(target) ? target.map(String) : [String(target)];
     const targets = requested.includes("all") ? ["all"] : requested.filter((item) => known.includes(item));
     if (!untracked(selectedEndpointIsConsole) || targets.length === 0) return false;

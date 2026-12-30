@@ -487,6 +487,11 @@ func misterMorphEnvironmentOverride(path []string) (string, bool) {
 		(strings.EqualFold(path[1], "bot_token") || strings.EqualFold(path[1], "app_token")) {
 		return "", false
 	}
+	// The same holds for lark.app_id and lark.app_secret (see internal/larklegacy).
+	if len(path) == 2 && strings.EqualFold(path[0], "lark") &&
+		(strings.EqualFold(path[1], "app_id") || strings.EqualFold(path[1], "app_secret")) {
+		return "", false
+	}
 	name := "MISTER_MORPH_" + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(strings.Join(path, "_")))
 	return os.LookupEnv(name)
 }

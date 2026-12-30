@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configtools"
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/jobconfig"
+	"github.com/quailyquaily/mistermorph/internal/larklegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
@@ -301,12 +302,13 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 			TelegramBotToken: telegramToken,
 			TelegramBaseURL:  telegramBaseURL,
 			// The legacy token; the Slack plugin's own comes before it when the tool sends.
-			SlackBotToken:         slacklegacy.BotToken(reader),
-			SlackBaseURL:          strings.TrimSpace(reader.GetString("slack.base_url")),
-			LineChannelToken:      strings.TrimSpace(reader.GetString("line.channel_access_token")),
-			LineBaseURL:           strings.TrimSpace(reader.GetString("line.base_url")),
-			LarkAppID:             strings.TrimSpace(reader.GetString("lark.app_id")),
-			LarkAppSecret:         strings.TrimSpace(reader.GetString("lark.app_secret")),
+			SlackBotToken:    slacklegacy.BotToken(reader),
+			SlackBaseURL:     strings.TrimSpace(reader.GetString("slack.base_url")),
+			LineChannelToken: strings.TrimSpace(reader.GetString("line.channel_access_token")),
+			LineBaseURL:      strings.TrimSpace(reader.GetString("line.base_url")),
+			// The legacy credentials; the Lark plugin's own come before them when the tool sends.
+			LarkAppID:             larklegacy.AppID(reader),
+			LarkAppSecret:         larklegacy.AppSecret(reader),
 			LarkBaseURL:           strings.TrimSpace(reader.GetString("lark.base_url")),
 			MixinKeystoreFile:     pathutil.ResolveConfigRelativePath(reader.GetString("mixin.keystore_file"), reader.GetString("config")),
 			FailureCooldown:       failureCooldown,

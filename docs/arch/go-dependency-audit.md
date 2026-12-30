@@ -2,6 +2,8 @@
 
 2026-12-30，基于 `master` 的 `a32b51c12`。只评估根模块的依赖用途和替换成本。未扫描漏洞，未修改发布功能。
 
+> 更新（2026-12-31）：Lark / Feishu 的 Go 运行时（`internal/channelruntime/lark`）已由内置 `channel-lark` 插件取代，`github.com/larksuite/oapi-sdk-go/v3` 及其间接依赖 `github.com/gogo/protobuf` 已从 go.mod 移除。下文关于 Lark 的条目和数字描述的是审计时的 `a32b51c12`，所引文件已不存在。
+
 **建议先合并 Telegram 的两条 WebP 编码路径，再确认外部调用方是否还传入 `structs.JSONMap`。** 两项合并试编后，Linux 产物中的外部模块从 99 个降至 95 个，减少 140 KiB，约占 0.14%。主要收益是减少重复实现和类型分支。如果目标是缩小服务端产物，语法高亮和 Lark 长连接更值得单独评估。
 
 ## 统计范围
@@ -49,7 +51,7 @@ CLI 包图包括 195 个项目包和 526 个第三方包。用 `go version -m` �
 ### 3. 仅在有部署需求时拆分功能
 
 - [Chroma](../../internal/clifmt/syntax.go) 只有一个导入文件。无终端的部署可用纯文本实现替代 `highlightCode`。保留制表符展开、代码框、行号和 diff 可读性。仅增加运行时开关无法消除静态导入。
-- [Lark 连接](../../internal/channelruntime/lark/websocket.go) 和[事件转换](../../internal/channelruntime/lark/event_normalize.go) 是 SDK 的两个入口。去掉它们能少编译 146 个包，实际少约 2 MiB。若提供可选构建，应让被禁用的命令明确报错，并验证默认构建的重连与事件解析。自行维护长连接协议成本高。
+- Lark 连接（`internal/channelruntime/lark/websocket.go`）和事件转换（`internal/channelruntime/lark/event_normalize.go`）是 SDK 的两个入口（已移除，见文首更新）。去掉它们能少编译 146 个包，实际少约 2 MiB。若提供可选构建，应让被禁用的命令明确报错，并验证默认构建的重连与事件解析。自行维护长连接协议成本高。
 - [INI](../../internal/configutil/expand.go) 虽只注册一次，但已有[密钥引用展开测试](../../internal/configutil/expand_test.go)。只有决定停止支持该格式后才值得移除。
 
 ### 4. 保留成熟实现，减少重复工作
@@ -104,7 +106,7 @@ wc -c "$out/morph"
 | `github.com/gorilla/websocket` | [21](../../cmd/mistermorph/chatcmd/remote_stream.go) | `Conn`、`CloseGoingAway`、`CloseNormalClosure` | 0 / 0 | 保留，Console 和 Relay 等共用 |
 | `github.com/hashicorp/yamux` | [3](../../internal/relaytunnel/client.go) | `ErrSessionShutdown`、`Client`、`Config` | 1 / 1 | 保留，现有 Relay 流复用 |
 | `github.com/hinshun/vt10x` | [1](../../internal/coderusage/grok_dashboard_unix.go) | `New`、`WithSize` | 1 / 1 | 保留，解析 Grok 终端屏幕 |
-| `github.com/larksuite/oapi-sdk-go/v3` | [2](../../internal/channelruntime/lark/event_normalize.go) | `StringValue`、`P2MessageReceiveV1`、`EventDispatcher` | 146 / 2 | 可选，Lark 长连接 |
+| `github.com/larksuite/oapi-sdk-go/v3` | 2（`internal/channelruntime/lark/event_normalize.go`，已移除） | `StringValue`、`P2MessageReceiveV1`、`EventDispatcher` | 146 / 2 | 可选，Lark 长连接 |
 | `github.com/lyricat/goutils` | [2](../../providers/codex/client.go) | `JSONMap` | 2 / 2 | 优先，统一参数类型 |
 | `github.com/mattn/go-runewidth` | [2](../../internal/clifmt/diff.go) | `RuneWidth`、`StringWidth` | 0 / 0 | 保留，宽字符和表格对齐 |
 | `github.com/modelcontextprotocol/go-sdk` | [3](../../internal/mcphost/host.go) | `ClientSession`、`Transport`、`Error` | 27 / 6 | 保留，协议协商、传输与工具会话 |

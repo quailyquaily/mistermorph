@@ -107,7 +107,6 @@ business output / proactive sender
 - `internal/bus/adapters/telegram` (`inbound.go`, `delivery.go`)
 - `internal/bus/adapters/slack` (`inbound.go`, `delivery.go`)
 - `internal/bus/adapters/line` (`inbound.go`, `delivery.go` — `reply` token first, fallback `push`)
-- `internal/bus/adapters/lark` (`inbound.go`, `delivery.go`)
 - `internal/bus/adapters/mixin` (`inbound.go`, `delivery.go`)
 - `internal/bus/adapters/accountdm` (`accountdm.go` — shared inbound/delivery adapter for WeChat and WeCom)
 
@@ -122,7 +121,7 @@ Slack thread metadata travels in message payload/extensions rather than `convers
 
 `NewRoutingSender` initializes an internal `inproc` bus and routes proactive/contact messages across channels:
 - Bus delivery adapters for Telegram, Slack, LINE, and Mixin (`publishAndAwait` waits synchronously for the delivery outcome).
-- Direct/runtime senders for Lark, Agent Link (`mm:<instance_id>`), AccountDM channels (WeChat and WeCom), and embedded JavaScript channel plugins (including built-in `bluesky`, `discord`, `telegram`, `whatsapp` and `x`).
+- Direct/runtime senders for Agent Link (`mm:<instance_id>`), AccountDM channels (WeChat and WeCom), and embedded JavaScript channel plugins (including built-in `bluesky`, `discord`, `lark`, `telegram`, `whatsapp` and `x`).
 - Fail-fast rule: missing `idempotency_key` returns an immediate error.
 
 ## 5. Inbox, Outbox, and Idempotency (`contacts` & `agent.db`)
