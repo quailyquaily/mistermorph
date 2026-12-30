@@ -31,7 +31,7 @@ typedef struct {
     int64_t retention_ms;
     double ratio;
     bool force, profile_startup, listen_set;
-    const char *password, *password_hash;
+    const char *password, *password_hash, *console_user;
     log_options log;
     int64_t ttl;
     long started;

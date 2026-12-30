@@ -85,7 +85,7 @@ function requestUpgrade(port, reqPath) {
   });
 }
 
-test("dev-proxy forwards matching Host and Origin on both /ws and /api/stream/ws WebSocket upgrades", async () => {
+test("dev-proxy preserves Host and Origin on Console login and WebSocket upgrades", async () => {
   const apiUpstream = sameOriginUpgradeServer();
   const appUpstream = sameOriginUpgradeServer();
   await new Promise((r) => apiUpstream.server.listen(0, "127.0.0.1", r));
@@ -114,6 +114,23 @@ test("dev-proxy forwards matching Host and Origin on both /ws and /api/stream/ws
         reject(new Error(`dev-proxy exited early (${code})`));
       });
     });
+
+    const host = `localhost:${proxyPort}`;
+    let login;
+    apiUpstream.server.once("request", (req) => { login = req.headers; });
+    await new Promise((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1", port: proxyPort, path: "/api/auth/login", method: "POST",
+        headers: { Host: host, Origin: `http://${host}`, "Content-Length": "2" },
+      }, (res) => {
+        res.resume();
+        res.on("end", resolve);
+      });
+      req.on("error", reject);
+      req.end("{}");
+    });
+    assert.equal(login.host, host);
+    assert.equal(login.origin, `http://${host}`);
 
     const appStatus = await requestUpgrade(proxyPort, "/ws");
     const apiStatus = await requestUpgrade(proxyPort, "/api/stream/ws?ticket=t1&task_id=task-1");

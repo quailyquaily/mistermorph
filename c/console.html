@@ -87,6 +87,10 @@ async function api(path,body,method){
  }
  const r=await fetch(location.pathname.replace(/\/?$/,'/')+'api/'+path,{method:method||(body?'POST':'GET'),headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined,redirect:'error'})
  if(!r.ok){
+  if(r.status===403){
+   const detail=await r.json().catch(()=>null)
+   if(detail?.error)throw Error('HTTP 403: '+detail.error)
+  }
   if(r.status===409&&path.startsWith('settings/config'))throw Error('Cannot open configuration. Lite builds require --config.')
   if(r.status===409&&path==='workspace')throw Error('Wait for all tasks to finish before switching directories.')
   if(r.status===409&&path.endsWith('/replace'))throw Error('Cannot edit a busy or compacted conversation.')

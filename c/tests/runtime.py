@@ -101,6 +101,8 @@ def listener(binary, *args, secondary=False):
             web("api/auth/login", {"password": "local-fixture"}, status=401)
             assert json.loads(web("api/auth/config"))["password_required"]
             key = json.loads(web("api/auth/login", {"password": "console-fixture"}))["access_token"]
+            web("api/auth/me", status=401)
+            assert json.loads(web("api/auth/me", token=key))["expires_at"]
             web("api/topics", token=key)
             web("api/auth/renew", {}, key)
             assert json.loads(web("api/pwa/manifest.webmanifest"))["display"] == "standalone"
@@ -313,7 +315,12 @@ def check(binary, mock):
             conn.close()
             return response.status,body
         assert json.loads(auth("config")[1])["password_required"] is False
+        assert json.loads(auth("me")[1])["authenticated"]
+        forwarded = {"Host":"localhost:8443","Origin":"https://localhost:8443"}
+        assert json.loads(auth("login",forwarded)[1])["access_token"]
         assert auth("login",{"Origin":"https://example.invalid"})[0]==403
+        assert auth("login",{"Host":"localhost:8443","Origin":"http://localhost:8444"})[0]==403
+        assert auth("login",{"Host":"localhost.example.invalid"})[0]==403
         assert auth("login",{"Host":"example.invalid"})[0]==403
         assert json.loads(auth("login")[1])["access_token"]
     # bcrypt.GenerateFromPassword("console-fixture", bcrypt.MinCost)

@@ -358,16 +358,38 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
         if (!available || !console_secret(available->key)) return 503;
         current = available;
     }
-    if (!current && !matches(bearer, token)) return 401;
+    // Pairing exposes a reusable remote credential. Require a session even
+    // when the local browser obtains that session without a password.
+    bool pairing = !strncmp(resource, "settings/console/pairing", 24) || eq(resource, "pairing/reconnect");
+    if ((required || pairing) && !current && !matches(bearer, token)) return 401;
     if (change) return topic_change_route(rt, method, resource, body, out);
-    if (login || (post && eq(resource, "auth/renew"))) {
+    bool issue = login || (post && eq(resource, "auth/renew"));
+    if (issue) {
         if (!current) return 401;
         current->expires = now + o->ttl;
-        time_t when = time(NULL) + o->ttl / 1000;
-        char stamp[32];
+    }
+    bool whoami = !post && eq(resource, "auth/me");
+    char stamp[32] = "";
+    if ((issue || whoami) && current) {
+        time_t when = time(NULL) + (current->expires - now) / 1000;
         struct tm utc;
         gmtime_r(&when, &utc);
         strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    }
+    if (whoami) {
+        const char *user = o->console_user ?: "";
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        J *me = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_bool(d, me, "authenticated", true);
+        yyjson_mut_obj_add_str(d, me, "account", "console");
+        yyjson_mut_obj_add_str(d, me, "expires_at", stamp);
+        yyjson_mut_obj_add_str(d, me, "user_name", user);
+        yyjson_mut_obj_add_str(d, me, "display_name", *user ? user : "Console User");
+        *out = yyjson_mut_val_write(me, 0, NULL);
+        yyjson_mut_doc_free(d);
+        return *out ? 200 : 500;
+    }
+    if (issue) {
         if (asprintf(out,
                      "{\"ok\":true,\"authenticated\":true,\"access_token\":\"%s\",\"token_type\":\"Bearer\","
                      "\"expires_at\":\"%s\"}",
@@ -389,8 +411,7 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
         *out = morph_notifications_json(rt);
         return *out ? 200 : 500;
     }
-    if (!strncmp(resource, "settings/console/pairing", 24) || eq(resource, "pairing/reconnect"))
-        return pairing_api(host, post, resource, out);
+    if (pairing) return pairing_api(host, post, resource, out);
     if (!strncmp(resource, "shutdown", 8)) return 403;
     return console_admin(rt, o, post, resource, body, out);
 }

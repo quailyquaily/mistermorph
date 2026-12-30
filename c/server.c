@@ -120,10 +120,32 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
     return *out ? 200 : 404;
 }
 
+// A loopback proxy can publish the Console on a different port from our socket.
+// Check the browser's authority directly, never trust forwarded headers.
+static bool loopback_authority(const char *host) {
+    if (!host) return false;
+    const char *end;
+    if (!strncasecmp(host, "localhost", 9) || !strncmp(host, "127.0.0.1", 9))
+        end = host + 9;
+    else if (!strncmp(host, "[::1]", 5))
+        end = host + 5;
+    else
+        return false;
+    if (!*end) return true;
+    if (*end++ != ':' || !*end) return false;
+    unsigned port = 0;
+    for (; *end; end++) {
+        if (*end < '0' || *end > '9') return false;
+        port = port * 10 + (*end - '0');
+        if (port > 65535) return false;
+    }
+    return port != 0;
+}
+
 // One bounded request per loopback connection. Never accept chunked or
 // ambiguous framing. Workers continue while the listener handles a request.
-static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int fd, const char *token,
-                  char **out, bool *head) {
+static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, const char *token, char **out,
+                  bool *head) {
     char buf[8193];
     size_t used = 0;
     long end = now_ms() + 5000;
@@ -197,11 +219,23 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
     }
     // A passwordless browser session is only for the loopback Console.
     if (!local && !o->password && !o->password_hash) {
-        char ip[48], name[48];
-        snprintf(ip, sizeof ip, "127.0.0.1:%d", o->port);
-        snprintf(name, sizeof name, "localhost:%d", o->port);
-        if (!authority || (strcasecmp(authority, ip) && strcasecmp(authority, name))) return 403;
-        if (origin && (strncasecmp(origin, "http://", 7) || strcasecmp(origin + 7, authority))) return 403;
+        if (!loopback_authority(authority)) {
+            *out = strdup("{\"error\":\"Passwordless Console requires a loopback Host (localhost, 127.0.0.1 "
+                          "or [::1]).\"}");
+            CLI_LOG(o, MORPH_WARN, "console_host_rejected");
+            return 403;
+        }
+        if (origin) {
+            const char *source = !strncasecmp(origin, "http://", 7)    ? origin + 7
+                                 : !strncasecmp(origin, "https://", 8) ? origin + 8
+                                                                       : NULL;
+            if (!source || strcasecmp(source, authority)) {
+                *out = strdup("{\"error\":\"Console Origin does not match Host. Preserve the browser Host "
+                              "when forwarding.\"}");
+                CLI_LOG(o, MORPH_WARN, "console_origin_rejected");
+                return 403;
+            }
+        }
     }
     if (local && (!bearer || strcmp(bearer, token))) return 401;
     size_t have = used - (size_t)(body - buf);

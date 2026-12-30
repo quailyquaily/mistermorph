@@ -178,7 +178,7 @@ bool configure(cli_options *opts, yyjson_doc *doc) {
             opts->config_error = "console.password_hash requires a bcrypt hash";
             return false;
         }
-        if (!doc && !opts->password && !hash) opts->password = opts->server_token;
+        opts->console_user = json_string(console, "user_name");
         if (!opts->ttl) {
             const char *ttl = setting(console, "session_ttl", "MISTER_MORPH_CONSOLE_SESSION_TTL");
             opts->ttl = ttl ? duration_ms(ttl) : 604800000;
