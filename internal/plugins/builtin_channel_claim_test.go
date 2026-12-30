@@ -112,9 +112,85 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 	}
 
 	// Nor can the built-in plugin itself be replaced by one installed under its name.
-	own := writeChannelPluginDir(t, root, "channel-whatsapp", "whatsapp", []string{"whatsapp:", "whatsapp_user:"}, "")
+	own := writeChannelPluginDir(t, root, "channel-whatsapp", "whatsapp", []string{"whatsapp:", "whatsapp_user:"}, `[
+		{"key": "api_token", "type": "secret", "required": true}
+	]`)
 	if _, err := store.Install(context.Background(), InstallOptions{Source: own, FromPerson: true}); err == nil || !strings.Contains(err.Error(), "comes with the program") {
 		t.Fatalf("installing over the built-in channel-whatsapp: %v", err)
+	}
+
+	// Loading a same-named local folder directly with LoadDir still enforces the built-in claim
+	// guard, marks the plugin non-built-in, and does not read the built-in plugin's stored secrets.
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+	if err := store.SetConfig(context.Background(), "channel-whatsapp", ConfigUpdate{
+		Secrets: map[string]string{"api_token": "builtin-stored-secret"},
+	}); err != nil {
+		t.Fatalf("SetConfig(channel-whatsapp): %v", err)
+	}
+	localLoaded, err := store.LoadDir(own, "channel-whatsapp")
+	if err != nil {
+		t.Fatalf("LoadDir(same-named local folder): %v", err)
+	}
+	if localLoaded.Builtin {
+		t.Fatal("LoadDir marked a local folder as Builtin")
+	}
+	if localLoaded.Channel != nil || !strings.Contains(localLoaded.ChannelProblem, `provided by the built-in plugin "channel-whatsapp"`) {
+		t.Fatalf("LoadDir(same-named local folder) channel=%+v problem=%q", localLoaded.Channel, localLoaded.ChannelProblem)
+	}
+	vals, secrets, _, err := store.ResolveRuntimeConfig(context.Background(), localLoaded)
+	if err != nil {
+		t.Fatalf("ResolveRuntimeConfig(local folder): %v", err)
+	}
+	if vals["api_token"] != "" || len(secrets) != 0 {
+		t.Fatalf("uninstalled same-named local folder inherited stored built-in secret: vals=%v secrets=%v", vals, secrets)
+	}
+
+	// LoadBuiltin loads the genuine built-in plugin.
+	builtinLoaded, err := store.LoadBuiltin("channel-whatsapp")
+	if err != nil {
+		t.Fatalf("LoadBuiltin(channel-whatsapp): %v", err)
+	}
+	if !builtinLoaded.Builtin || builtinLoaded.Channel == nil || builtinLoaded.Channel.ID != "whatsapp" {
+		t.Fatalf("LoadBuiltin(channel-whatsapp) = %+v", builtinLoaded)
+	}
+
+	// A pre-upgrade installed plugin named channel-whatsapp (kept non-built-in in plugins.json by
+	// withBuiltins) cannot claim the built-in whatsapp channel and cannot be loaded by LoadBuiltin.
+	preUpgradeStore := NewStore(t.TempDir())
+	if err := preUpgradeStore.save([]Record{{
+		Name:    "channel-whatsapp",
+		Source:  own,
+		Linked:  true,
+		Builtin: false,
+		Enabled: true,
+	}}); err != nil {
+		t.Fatalf("save pre-upgrade index: %v", err)
+	}
+	preRecs, err := preUpgradeStore.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preRec Record
+	for _, r := range preRecs {
+		if r.Name == "channel-whatsapp" {
+			preRec = r
+		}
+	}
+	if preRec.Builtin {
+		t.Fatalf("expected pre-upgrade record to remain non-built-in, got %+v", preRec)
+	}
+	preLoaded, err := preUpgradeStore.Load(preRec)
+	if err != nil {
+		t.Fatalf("Load(pre-upgrade channel-whatsapp): %v", err)
+	}
+	if preLoaded.Builtin {
+		t.Fatal("pre-upgrade record loaded as Builtin")
+	}
+	if preLoaded.Channel != nil || !strings.Contains(preLoaded.ChannelProblem, `provided by the built-in plugin "channel-whatsapp"`) {
+		t.Fatalf("pre-upgrade channel-whatsapp bypassed claim guard: channel=%+v problem=%q", preLoaded.Channel, preLoaded.ChannelProblem)
+	}
+	if _, err := preUpgradeStore.LoadBuiltin("channel-whatsapp"); err == nil || !strings.Contains(err.Error(), "shadowed by an installed plugin") {
+		t.Fatalf("LoadBuiltin with pre-upgrade non-built-in record = %v, want shadowed error", err)
 	}
 }
 

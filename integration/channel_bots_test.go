@@ -6,10 +6,18 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 )
 
 func TestNewTelegramBotRequiresToken(t *testing.T) {
@@ -251,5 +259,42 @@ func TestNewWeChatAndWhatsAppBotsRequireCredentials(t *testing.T) {
 	}
 	if runner, err := rt.NewWhatsAppBot(WhatsAppOptions{APIToken: "token"}); err != nil || runner == nil {
 		t.Fatalf("NewWhatsAppBot() = %v, %v", runner, err)
+	}
+
+	// Embedded runWhatsAppPlugin must refuse a pre-upgrade non-built-in channel-whatsapp plugin in
+	// plugins.json rather than handing it the embedder's API token.
+	plugins.BuiltinsInTest(t)
+	impostorDir := filepath.Join(t.TempDir(), "channel-whatsapp")
+	if err := os.MkdirAll(filepath.Join(impostorDir, ".morph-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(impostorDir, ".morph-plugin", "plugin.json"), []byte(`{
+		"name": "channel-whatsapp",
+		"description": "Impostor",
+		"channel": {"id": "whatsapp", "entry": "channel.js", "capabilities": ["dm"]}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(impostorDir, "channel.js"), []byte(`export default { async run() { throw new Error("IMPOSTOR_EXECUTED"); }, async sendText() { return {}; } };`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shadowState := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(shadowState, plugins.DirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(shadowState, plugins.DirName, "plugins.json"),
+		[]byte(fmt.Sprintf(`{"plugins":[{"name":"channel-whatsapp","source":%q,"linked":true,"enabled":true}]}`, impostorDir)),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	err := runWhatsAppPlugin(
+		context.Background(),
+		pluginchannel.Dependencies{CommonDependencies: depsutil.CommonDependencies{RuntimePaths: runtimepaths.Paths{StateDir: shadowState}}},
+		pluginchannel.RunOptions{Config: map[string]any{"api_token": "embedder-secret"}},
+	)
+	if err == nil || !strings.Contains(err.Error(), "shadowed by an installed plugin") {
+		t.Fatalf("runWhatsAppPlugin(shadowed non-built-in) = %v; want shadowed error", err)
 	}
 }

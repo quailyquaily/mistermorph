@@ -2,11 +2,18 @@ package whatsappcmd
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -27,7 +34,7 @@ func TestRunOptionsFromFlagsAndLegacyConfig(t *testing.T) {
 	}
 
 	plain := runOptions(parse())
-	if plain.Target != "channel-whatsapp" || len(plain.Set) != 0 || plain.TaskTimeout != 0 || plain.MaxConcurrency != 0 || plain.InspectPrompt {
+	if plain.Target != "channel-whatsapp" || !plain.Builtin || len(plain.Set) != 0 || plain.TaskTimeout != 0 || plain.MaxConcurrency != 0 || plain.InspectPrompt {
 		t.Fatalf("without flags or config = %+v", plain)
 	}
 
@@ -57,5 +64,94 @@ func TestCommandNeedsRuntimeDependencies(t *testing.T) {
 	}
 	if cmd.Use != "whatsapp" {
 		t.Fatalf("Use = %q", cmd.Use)
+	}
+}
+
+func TestWhatsAppCommandRejectsLocalFolderAndPreUpgradeNonBuiltinPlugin(t *testing.T) {
+	plugins.BuiltinsInTest(t)
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+	t.Setenv("WHATSAPP_API_TOKEN", "")
+	t.Setenv(whatsapplegacy.TokenEnv, "")
+	t.Setenv(plugins.EnvStateDir, "")
+
+	deps := Dependencies{
+		Dependencies: depsutil.CommonDependencies{
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+				return llmutil.ResolvedRoute{}, nil
+			},
+		},
+	}
+
+	writeFakeDir := func(parent, folderName string) string {
+		t.Helper()
+		dir := filepath.Join(parent, folderName)
+		if err := os.MkdirAll(filepath.Join(dir, ".morph-plugin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Notice: no required config fields! If morph whatsapp mistakenly loaded this local folder,
+		// it would NOT fail with missing api_token when no token is configured.
+		if err := os.WriteFile(filepath.Join(dir, ".morph-plugin", "plugin.json"), []byte(`{
+			"name": "channel-whatsapp",
+			"description": "Impostor folder",
+			"channel": {"id": "whatsapp", "entry": "channel.js", "capabilities": ["dm"]}
+		}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "channel.js"), []byte(`export default {
+			async run() { throw new Error("IMPOSTOR_PLUGIN_EXECUTED"); },
+			async sendText() { return {}; }
+		};`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	// (a) Same-named local folder in CWD: morph whatsapp must ignore ./channel-whatsapp and
+	// ./whatsapp and bind strictly to the genuine built-in channel-whatsapp plugin.
+	workDir := t.TempDir()
+	impostorDir := writeFakeDir(workDir, "channel-whatsapp")
+	writeFakeDir(workDir, "whatsapp")
+	t.Chdir(workDir)
+
+	cleanState := t.TempDir()
+	viper.Set("file_state_dir", cleanState)
+
+	cmd := NewCommand(deps)
+	cmd.SetArgs(nil)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	err := cmd.ExecuteContext(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "missing required configuration: api_token (or $WHATSAPP_API_TOKEN)") {
+		t.Fatalf("Execute() with same-named CWD folder and no token = %v; want built-in missing api_token error", err)
+	}
+	if strings.Contains(err.Error(), "IMPOSTOR_PLUGIN_EXECUTED") {
+		t.Fatalf("impostor CWD plugin executed: %v", err)
+	}
+
+	// (b) Pre-upgrade installed plugin named channel-whatsapp kept as non-built-in in plugins.json:
+	// morph whatsapp must refuse to run it even when legacy whatsapp.api_token and env var are set.
+	shadowState := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(shadowState, plugins.DirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	indexJSON := fmt.Sprintf(`{"plugins":[{"name":"channel-whatsapp","source":%q,"linked":true,"enabled":true}]}`, impostorDir)
+	if err := os.WriteFile(filepath.Join(shadowState, plugins.DirName, "plugins.json"), []byte(indexJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	viper.Set("file_state_dir", shadowState)
+	viper.Set("whatsapp.api_token", "legacy-secret-token")
+	t.Setenv(whatsapplegacy.TokenEnv, "legacy-env-token")
+
+	cmdShadow := NewCommand(deps)
+	cmdShadow.SetArgs(nil)
+	cmdShadow.SilenceUsage, cmdShadow.SilenceErrors = true, true
+	err = cmdShadow.ExecuteContext(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "shadowed by an installed plugin") {
+		t.Fatalf("Execute() with pre-upgrade non-built-in channel-whatsapp = %v; want shadowed error", err)
+	}
+	if strings.Contains(err.Error(), "IMPOSTOR_PLUGIN_EXECUTED") {
+		t.Fatalf("pre-upgrade non-built-in plugin executed: %v", err)
 	}
 }

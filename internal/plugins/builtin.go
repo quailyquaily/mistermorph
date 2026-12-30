@@ -39,6 +39,14 @@ const BuiltinSource = "builtin"
 // ($MISTERMORPH_BIN) would run that package's tests again.
 var builtinsInTests bool
 
+// BuiltinsInTest turns the built-in plugins on for the rest of tb.
+func BuiltinsInTest(tb testing.TB) {
+	tb.Helper()
+	prev := builtinsInTests
+	builtinsInTests = true
+	tb.Cleanup(func() { builtinsInTests = prev })
+}
+
 // builtinNames are the built-in plugins, by name.
 func builtinNames() []string {
 	if testing.Testing() && !builtinsInTests {
@@ -55,44 +63,60 @@ func builtinNames() []string {
 	return names
 }
 
+func canonicalBuiltinName(name string) (string, bool) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", false
+	}
+	for _, builtin := range builtinNames() {
+		if strings.EqualFold(builtin, trimmed) {
+			return builtin, true
+		}
+	}
+	return "", false
+}
+
 // withBuiltins is the index's records with the built-in plugins among them: one the index does
 // not have is on, one it has keeps its switch, and one the program no longer has is dropped. A
 // plugin somebody installed under a built-in's name stays theirs.
 func withBuiltins(records []Record) []Record {
 	names := builtinNames()
-	known := map[string]bool{}
+	known := make(map[string]string, len(names))
 	for _, name := range names {
-		known[name] = true
+		known[strings.ToLower(name)] = name
 	}
 	out := make([]Record, 0, len(records)+len(names))
 	taken := map[string]bool{}
 	for _, r := range records {
-		if r.Builtin && !known[r.Name] {
-			continue
+		lower := strings.ToLower(r.Name)
+		if r.Builtin {
+			canon, ok := known[lower]
+			if !ok {
+				continue
+			}
+			r = Record{Name: canon, Source: BuiltinSource, Builtin: true, Enabled: r.Enabled}
+			lower = strings.ToLower(canon)
 		}
-		taken[strings.ToLower(r.Name)] = true
+		taken[lower] = true
 		out = append(out, r)
 	}
 	for _, name := range names {
-		if !taken[name] {
+		if !taken[strings.ToLower(name)] {
 			out = append(out, Record{Name: name, Source: BuiltinSource, Builtin: true, Enabled: true})
 		}
 	}
 	return out
 }
 
-// builtinChannelClaim says which built-in plugin holds a channel a plugin of another name declares:
+// builtinChannelClaim says which built-in plugin holds a channel a non-built-in plugin declares:
 // the same channel id, or one of its contact prefixes. A built-in channel is always there, so a
-// second plugin under its id would be picked or passed over by the order of a list, and one under
-// its contact prefix would take the built-in's contacts. The answer is "" when none does.
-func builtinChannelClaim(pluginName string, spec *ChannelSpec) string {
+// second plugin under its id (even one installed or loaded from a folder of the built-in's own
+// name) would collide with it or take its contacts. The answer is "" when none does.
+func builtinChannelClaim(spec *ChannelSpec) string {
 	if spec == nil {
 		return ""
 	}
 	for _, name := range builtinNames() {
-		if strings.EqualFold(name, pluginName) {
-			continue
-		}
 		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
 		if err != nil {
 			continue

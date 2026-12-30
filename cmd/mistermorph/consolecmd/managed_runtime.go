@@ -692,7 +692,7 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 			statusFn(st.State)
 		},
 	}
-	if channelID == whatsapplegacy.ChannelID {
+	if whatsapplegacy.IsBuiltin(plugin) {
 		// The whatsapp.* limits the Go runtime read still hold for the plugin.
 		limits := channelopts.BuildWhatsAppRunOptions(channelopts.WhatsAppConfigFromReader(reader), false, false)
 		if limits.TaskTimeout > 0 {

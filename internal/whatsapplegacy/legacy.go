@@ -39,11 +39,19 @@ func APIToken(r Reader) string {
 	return strings.TrimSpace(os.Getenv(TokenEnv))
 }
 
-// Apply gives a WhatsApp channel plugin the older API key when it has none of its own (saved in
-// its settings, or in its environment variable): values gets it, secrets names it for redaction,
-// and missing no longer lists the field. A plugin of another channel is left as it is.
+// IsBuiltin reports whether p is the genuine built-in channel-whatsapp plugin.
+// Neither a plugin of another name nor a non-built-in plugin installed or loaded from a folder
+// under the name channel-whatsapp qualifies.
+func IsBuiltin(p *plugins.Plugin) bool {
+	return p != nil && p.Builtin && p.Name == PluginName && p.Channel != nil && p.Channel.ID == ChannelID
+}
+
+// Apply gives the built-in channel-whatsapp plugin the older API key when it has none of its own
+// (saved in its settings, or in its environment variable): values gets it, secrets names it for
+// redaction, and missing no longer lists the field. Any non-built-in plugin or plugin of another
+// channel is left as it is.
 func Apply(r Reader, p *plugins.Plugin, values map[string]any, secrets, missing []string) ([]string, []string) {
-	if p == nil || p.Channel == nil || p.Channel.ID != ChannelID || values == nil {
+	if !IsBuiltin(p) || values == nil {
 		return secrets, missing
 	}
 	if own, _ := values[TokenField].(string); strings.TrimSpace(own) != "" {
@@ -64,40 +72,30 @@ func Apply(r Reader, p *plugins.Plugin, values map[string]any, secrets, missing 
 	return secrets, kept
 }
 
-// FallbackKeys are the plugin's settings the older API key stands in for, for a page that lists
-// which settings are set (plugins.HTTPHandlerOptions.ConfigFallback).
+// FallbackKeys are the built-in channel-whatsapp plugin's settings the older API key stands in
+// for, for a page that lists which settings are set (plugins.HTTPHandlerOptions.ConfigFallback).
 func FallbackKeys(r Reader, p *plugins.Plugin) []string {
-	if p == nil || p.Channel == nil || p.Channel.ID != ChannelID || APIToken(r) == "" {
+	if !IsBuiltin(p) || APIToken(r) == "" {
 		return nil
 	}
 	return []string{TokenField}
 }
 
-// LoadPlugin loads the plugin that is the WhatsApp channel from the store: the built-in one, or
-// one a person installed under its name.
+// LoadPlugin loads the built-in channel-whatsapp plugin from the store. It never loads a local
+// folder or a non-built-in plugin installed under the same name.
 func LoadPlugin(store *plugins.Store) (*plugins.Plugin, error) {
-	records, err := store.List()
+	if store == nil {
+		return nil, fmt.Errorf("the built-in %s plugin is not available", PluginName)
+	}
+	p, err := store.LoadBuiltin(PluginName)
 	if err != nil {
 		return nil, err
 	}
-	for _, record := range records {
-		if !strings.EqualFold(record.Name, PluginName) {
-			continue
-		}
-		if !record.Enabled {
-			return nil, fmt.Errorf("plugin %q is disabled (enable it with `morph plugins enable %s`)", record.Name, record.Name)
-		}
-		p, err := store.Load(record)
-		if err != nil {
-			return nil, err
-		}
-		if p.ChannelProblem != "" {
-			return nil, fmt.Errorf("plugin %q has an invalid channel specification: %s", p.Name, p.ChannelProblem)
-		}
-		if p.Channel == nil || p.Channel.ID != ChannelID {
-			return nil, fmt.Errorf("plugin %q does not provide the %s channel", p.Name, ChannelID)
-		}
-		return p, nil
+	if p.ChannelProblem != "" {
+		return nil, fmt.Errorf("plugin %q has an invalid channel specification: %s", p.Name, p.ChannelProblem)
 	}
-	return nil, fmt.Errorf("the built-in %s plugin is not available", PluginName)
+	if !IsBuiltin(p) {
+		return nil, fmt.Errorf("plugin %q does not provide the %s channel", p.Name, ChannelID)
+	}
+	return p, nil
 }

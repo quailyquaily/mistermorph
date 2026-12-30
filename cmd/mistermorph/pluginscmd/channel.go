@@ -39,6 +39,9 @@ type ChannelDependencies struct {
 type ChannelRunOptions struct {
 	// Target is an installed plugin's name, a channel ID, or a plugin folder.
 	Target string
+	// Builtin binds the run strictly to the compiled-in built-in plugin named Target, ignoring
+	// local folders and non-built-in installed plugins.
+	Builtin bool
 	// Set overrides the plugin's settings for this run, each as key=value.
 	Set               []string
 	GroupTriggerMode  string
@@ -79,6 +82,13 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 	return cmd
 }
 
+// RunBuiltinChannel runs the compiled-in built-in JavaScript channel plugin named o.Target,
+// never resolving a local folder or a non-built-in installed plugin of the same name.
+func RunBuiltinChannel(ctx context.Context, d ChannelDependencies, o ChannelRunOptions) error {
+	o.Builtin = true
+	return RunChannel(ctx, d, o)
+}
+
 // RunChannel runs a JavaScript channel plugin until ctx ends, with heartbeat and cron beside it
 // when they are enabled. It is `plugins channel`, and what `morph whatsapp` runs its built-in
 // plugin with.
@@ -88,7 +98,15 @@ func RunChannel(ctx context.Context, d ChannelDependencies, o ChannelRunOptions)
 	}
 	store := plugins.NewStore(stateDir())
 
-	plugin, err := loadChannelTarget(store, o.Target)
+	var (
+		plugin *plugins.Plugin
+		err    error
+	)
+	if o.Builtin {
+		plugin, err = store.LoadBuiltin(o.Target)
+	} else {
+		plugin, err = loadChannelTarget(store, o.Target)
+	}
 	if err != nil {
 		return err
 	}
@@ -290,11 +308,7 @@ func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, er
 		if report.Plugin != nil && report.Plugin.Name != "" {
 			name = report.Plugin.Name
 		}
-		return plugins.Load(absRoot, plugins.LoadOptions{
-			Name:     name,
-			DataDir:  store.DataDir(name),
-			StateDir: stateDir(),
-		})
+		return store.LoadDir(absRoot, name)
 	}
 
 	records, err := store.List()

@@ -25,7 +25,7 @@ func NewCommand(d Dependencies) *cobra.Command {
 			"WHATSAPP_API_TOKEN), then from whatsapp.api_token or MISTER_MORPH_WHATSAPP_API_TOKEN.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return pluginscmd.RunChannel(cmd.Context(), d, runOptions(cmd))
+			return pluginscmd.RunBuiltinChannel(cmd.Context(), d, runOptions(cmd))
 		},
 	}
 	cmd.Flags().String("whatsapp-api-token", "", "The agent's API key (WhatsApp > Settings > Agents, then Chat info > API key).")
@@ -42,6 +42,7 @@ func NewCommand(d Dependencies) *cobra.Command {
 func runOptions(cmd *cobra.Command) pluginscmd.ChannelRunOptions {
 	o := pluginscmd.ChannelRunOptions{
 		Target:         whatsapplegacy.PluginName,
+		Builtin:        true,
 		TaskTimeout:    configutil.FlagOrViperDuration(cmd, "whatsapp-task-timeout", "whatsapp.task_timeout"),
 		MaxConcurrency: configutil.FlagOrViperInt(cmd, "whatsapp-max-concurrency", "whatsapp.max_concurrency"),
 		ServerListen:   strings.TrimSpace(viper.GetString("whatsapp.serve_listen")),

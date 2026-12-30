@@ -124,12 +124,12 @@ func (s *Store) DataDir(name string) string { return filepath.Join(s.dir, ".data
 
 // Root is the folder the record's plugin is read from.
 func (s *Store) Root(r Record) string {
+	if r.Builtin {
+		return filepath.Join(s.builtinDir(), r.Name)
+	}
 	base := filepath.Join(s.dir, r.Name)
 	if r.Linked {
 		base = r.Source
-	}
-	if r.Builtin {
-		return filepath.Join(s.builtinDir(), r.Name)
 	}
 	if r.Subdir != "" {
 		return filepath.Join(base, filepath.FromSlash(r.Subdir))
@@ -168,6 +168,11 @@ func (s *Store) save(records []Record) error {
 // Load reads a record's plugin from its folder and resolves any saved configuration for it.
 func (s *Store) Load(r Record) (*Plugin, error) {
 	if r.Builtin {
+		canon, ok := canonicalBuiltinName(r.Name)
+		if !ok {
+			return nil, fmt.Errorf("the built-in %s plugin is not available", strings.TrimSpace(r.Name))
+		}
+		r = Record{Name: canon, Source: BuiltinSource, Builtin: true, Enabled: r.Enabled}
 		if err := s.unpackBuiltin(r.Name); err != nil {
 			return nil, err
 		}
@@ -176,11 +181,58 @@ func (s *Store) Load(r Record) (*Plugin, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.Builtin = r.Builtin
 	if !r.Builtin {
 		// A channel a built-in plugin provides is that plugin's alone; the rest of this one works.
-		if claim := builtinChannelClaim(r.Name, p.Channel); claim != "" {
+		if claim := builtinChannelClaim(p.Channel); claim != "" {
 			p.Channel, p.ChannelProblem = nil, claim
 		}
+	}
+	p.store = s
+	s.populatePluginConfigEnv(p)
+	return p, nil
+}
+
+// LoadBuiltin loads the compiled-in built-in plugin named name. It never resolves a local folder
+// or a non-built-in plugin installed under the same name.
+func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
+	canon, ok := canonicalBuiltinName(name)
+	if !ok {
+		return nil, fmt.Errorf("the built-in %s plugin is not available", strings.TrimSpace(name))
+	}
+	records, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range records {
+		if !strings.EqualFold(rec.Name, canon) {
+			continue
+		}
+		if !rec.Builtin {
+			return nil, fmt.Errorf("built-in plugin %q is shadowed by an installed plugin of the same name (remove it with `morph plugins remove %s`)", canon, rec.Name)
+		}
+		if !rec.Enabled {
+			return nil, fmt.Errorf("plugin %q is disabled (enable it with `morph plugins enable %s`)", rec.Name, rec.Name)
+		}
+		return s.Load(rec)
+	}
+	return nil, fmt.Errorf("the built-in %s plugin is not available", canon)
+}
+
+// LoadDir loads an uninstalled local plugin folder against this store and applies the same
+// built-in channel claim guard as a non-built-in installed plugin.
+func (s *Store) LoadDir(root, name string) (*Plugin, error) {
+	p, err := Load(root, LoadOptions{
+		Name:     name,
+		DataDir:  s.DataDir(name),
+		StateDir: s.stateDir,
+	})
+	if err != nil {
+		return nil, err
+	}
+	p.localDir = true
+	if claim := builtinChannelClaim(p.Channel); claim != "" {
+		p.Channel, p.ChannelProblem = nil, claim
 	}
 	p.store = s
 	s.populatePluginConfigEnv(p)

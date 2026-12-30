@@ -157,6 +157,8 @@ type Plugin struct {
 	Skipped []string
 	// Native plugins have a manifest written for this runtime (.morph-plugin/plugin.json).
 	Native bool
+	// Builtin reports whether this plugin is a compiled-in built-in plugin unpacked from builtinFS.
+	Builtin bool
 	// Capabilities are the host bridges and context permissions a native manifest declares at its
 	// root.
 	Capabilities []string
@@ -201,6 +203,7 @@ type Plugin struct {
 	Service         *ServiceSpec
 	ServiceProblem  string
 	store           *Store
+	localDir        bool
 	configHookEnv   map[string]string
 	configSharedEnv map[string]string
 
