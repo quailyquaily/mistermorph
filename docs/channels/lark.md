@@ -47,6 +47,8 @@ Existing `config.yaml` files and environment variables from the earlier Go runti
 2. `lark.*` in `config.yaml` (`app_id`, `app_secret`, `allowed_chat_ids`, `group_trigger_mode`, `base_url`)
 3. `MISTER_MORPH_LARK_APP_ID` / `MISTER_MORPH_LARK_APP_SECRET`
 
+Console's **Settings › Channels › Lark / Feishu** shows the value each field runs with, including one that comes from a legacy key (the app secret is only listed as set). Changing a field there saves it as a `channel-lark` plugin setting, which then takes precedence; the legacy key itself is left as it is.
+
 Runtime tuning keys under `lark.*` (`lark.task_timeout`, `lark.max_concurrency`, `lark.record_untriggered`, `lark.addressing_confidence_threshold`, `lark.addressing_interject_threshold`, and `lark.serve_listen`) continue to apply to `morph lark` and Console's managed `plugin:lark` runner.
 
 ## 3. Run Inside Console or Standalone
