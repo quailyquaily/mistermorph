@@ -1,6 +1,6 @@
 ---
 branch: factory/FT402-builtin-channel-wechat-plugin-and-retire-go-runtime
-round: 1
+round: 2
 ---
 # Replace native Go WeChat runtime and login endpoints with built-in channel-wechat JS plugin
 
@@ -69,3 +69,6 @@ notes:
 - [P3] docs/arch/go-dependency-audit.md:118: still links the deleted accountdmcmd/awareness.go; point it at the historical version if the audit snapshot is kept.
 - [P3] internal/runtimelock/lock.go:1: no production importers remain after this branch; dead code, no runtime effect.
 - Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0 (180 packages ok, 17 no-test); `nsh check` clean; `web/console-nsh/scripts/test.sh` 277 files 0 failed (a first Console run failed only for a missing Rust toolchain in the throwaway HOME; with the existing toolchain all passed). Extra `config-field-groups.test.mjs` failure on console.away_recap.quiet_minutes reproduced identically on origin/master (3 pass, 1 fail) — base failure, not this branch. Not checked: live WeChat/iLink/CDN (mocks only, by design), Console UI in a browser, standalone /runtime logout over HTTP (code path only). No installs beyond nsh-extra/TypeScript auto-installed under the throwaway HOME by the Console test script.
+
+## factory · 2026-12-31 05:01
+Fix round 2 built on `factory/FT402-builtin-channel-wechat-plugin-and-retire-go-runtime` (62d5d820e), pushed. The P1 is fixed at the root in `internal/wechatlegacy` (`SignOut`/`SignOutOverHTTP`, plus `EnvTokens`/`EnvNotice` covering both `WECHAT_BOT_TOKEN` and `MISTER_MORPH_WECHAT_BOT_TOKEN`): `morph plugins login channel-wechat --logout` and the standalone `/runtime` plugin logout now clear the persisted legacy `wechat.*` bot like `morph wechat logout` and the Console AfterLogout, and an env token is named instead of a silent success. The two related P2s are fixed too: `morph wechat logout` warns about `WECHAT_BOT_TOKEN` as well, and on session expiry the plugin persists the ended token's fingerprint and makes no call with it again (also after a restart) until a new sign-in. Tests pass: gofmt clean, `go vet ./...` clean, `go test ./...` 180 packages ok, manager re-ran the touched packages (pluginscmd, wechatcmd, consolecmd, wechatlegacy, daemonruntime, pluginchannel) all ok. No Console source changed, so no nsh run. No installs. Not checked: live WeChat/iLink/CDN (mocks only); the remaining review notes (50 MiB AES padding edge, audit-doc link, dead `internal/runtimelock`) were left for the next review round. Outside worktree/TMPDIR: none found in /tmp for this round.
