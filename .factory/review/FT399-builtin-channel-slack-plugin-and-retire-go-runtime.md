@@ -1,6 +1,6 @@
 ---
 branch: factory/FT399-builtin-channel-slack-plugin-and-retire-go-runtime
-round: 3
+round: 4
 ---
 # Replace native Go Slack runtime with built-in channel-slack JS plugin
 
@@ -168,3 +168,15 @@ notes:
 - [P3] docs/channels/slack.md:91: docs still say slack.serve_listen applies to the Console managed runtime, but managed_runtime.go:692-709 does not pass it (carried over from round 2).
 - Round-2 verification (Codex, manager spot-checked): both round-2 P1s resolved — flaky six-failure reconnect test is deterministic (gated delivery, FIFO asserted from Observer.OnReply message IDs/text; reviewer -count=20 and manager -count=5 pass) and standalone morph slack fails fast on refused tokens via FailFastOffline (standalone only; managed/integration keep offline/reconnecting, transient connecting errors still back off). Round-1 P1-1..P1-5 remain fixed.
 - Tests (reviewer Codex + manager spot-check): gofmt clean, go vet ./... pass, go test ./... pass (184 packages ok), reconnect test -count=20 pass, refused-token tests -count=3 pass, nsh check pass, web/console-nsh/scripts/test.sh 278 files 0 failed (console changed vs master, so full run despite no round-3 console change). Installs: nsh-extra/TypeScript auto-installed inside the throwaway HOME by the test script only. Not checked: live Slack workspace (Socket Mode, Block Kit callbacks, real uploads, thread UI) — mocks only.
+
+## factory · 2026-12-30 20:09
+Fix round 4 built on `factory/FT399-builtin-channel-slack-plugin-and-retire-go-runtime` (head `8b57fbf82`), resolving the round-3 review P1 per owner instruction ("fix the P1 only"):
+
+- Wired persistent untriggered group-message journal recording (`core.UntriggeredRecorder`) into `pluginchannel.Run` whenever `opts.RecordUntriggered` is enabled (`d.RuntimePaths.JournalDir`, falling back to `<StateDir>/journal` if unset), recording unaddressed and emoji-reaction-only human group messages (`text` and/or `has_attachment`) with bare `sender.UserID` alongside in-memory conversation history.
+- Updated `core.UntriggeredRecorder.Record` channel validation to accept any valid lowercase plugin channel ID (`[a-z0-9_]{1,32}`, covering `slack`, `telegram`, `discord`, `lark`, `line`, and custom group channel plugins) while rejecting empty/malformed channel IDs.
+- Fixed `evaluatePluginGroupTrigger` in `pluginchannel/runtime.go` to check `decision.ReactionHandled` (`return false, true`), preventing accepted emoji-only reactions in `smart`/`talkative` mode from also triggering a full text reply turn and ensuring reacted-only group messages are recorded as untriggered replies.
+- Added regression tests `TestUntriggeredRecorderSupportsPluginChannelsAndRejectsInvalidChannel` and `TestSlackPluginRecordsUntriggeredGroupMessagesToJournal` (covering `RecordUntriggered=true` for emoji-reacted-only, attachment-only, and unauthorized-channel exclusion, plus `RecordUntriggered=false`).
+
+Installs: none.
+Tests: `go test -count=5 ./internal/channelruntime/core ./internal/channelruntime/pluginchannel -run 'TestUntriggeredRecorder|TestSlackPluginRecordsUntriggeredGroupMessagesToJournal'` (pass), `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` (all 184 packages pass). No `web/console-nsh` files changed.
+Not checked: live Slack workspace (verified against local mocks).
