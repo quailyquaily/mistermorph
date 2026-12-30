@@ -109,10 +109,6 @@ github.com/modelcontextprotocol/go-sdk v1.9.1 h1:rNIV7/c0NLIZpknHmxmdQsl8APoJOUp
 github.com/modelcontextprotocol/go-sdk v1.9.1/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
 github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL47Hk=
 github.com/ncruces/go-strftime v1.1.0/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
-github.com/nickalie/go-binwrapper v0.0.0-20260217210625-2cc2a03abe15 h1:PRBiX3Nf8l++Sp0YrgtvbL1voYxcIb/Mzt9I5Qa5r6I=
-github.com/nickalie/go-binwrapper v0.0.0-20260217210625-2cc2a03abe15/go.mod h1:93jel0A9klQ6KkU/3u4XF+fb1Z0pPb/bSTIosDHe5fU=
-github.com/nickalie/go-webpbin v0.0.0-20260302110202-4584fd694f25 h1:RnVu6/asSFRqqIec1ManYx24VMrfCDpCHpbDNX7g4fw=
-github.com/nickalie/go-webpbin v0.0.0-20260302110202-4584fd694f25/go.mod h1:wYwiyR1OU20qsxvjkACm15MTb5FYuYuso6oWMxaFdkk=
 github.com/openai/openai-go/v3 v3.53.0 h1:7aqFj5C0qHJYciNncfiEcYDMIEpbzObbC4mrmcA+QOA=
 github.com/openai/openai-go/v3 v3.53.0/go.mod h1:ufI1+K+t0ijRB3gk8eztiw1crcDpsBuxRQL4sbLIrts=
 github.com/pelletier/go-toml/v2 v2.2.4 h1:mye9XuhQ6gvn5h28+VilKrrPoQVanw5PMw/TB0t5Ec4=

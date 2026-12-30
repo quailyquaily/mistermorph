@@ -47,8 +47,6 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.9.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
-	github.com/nickalie/go-binwrapper v0.0.0-20260217210625-2cc2a03abe15 // indirect
-	github.com/nickalie/go-webpbin v0.0.0-20260302110202-4584fd694f25 // indirect
 	github.com/openai/openai-go/v3 v3.53.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/quailyquaily/uniai v0.1.94 // indirect
