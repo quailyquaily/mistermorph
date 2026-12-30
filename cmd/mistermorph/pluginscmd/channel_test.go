@@ -31,6 +31,15 @@ func TestChannelPluginsValidateAndLoadTarget(t *testing.T) {
 			secretLen: 1,
 		},
 		{
+			relDir:    filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-slack"),
+			wantName:  "channel-slack",
+			wantChan:  "slack",
+			setArgs:   []string{"bot_token=xoxb-secret", "app_token=xapp-secret", "group_trigger_mode=smart"},
+			wantKey:   "group_trigger_mode",
+			wantVal:   "smart",
+			secretLen: 2,
+		},
+		{
 			relDir:    filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-x"),
 			wantName:  "channel-x",
 			wantChan:  "x",

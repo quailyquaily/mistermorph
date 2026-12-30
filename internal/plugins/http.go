@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,10 @@ type HTTPHandlerOptions struct {
 	// Workspace finds a chat's workspace, for the plugins that declare the "workspace" capability;
 	// nil where chats have none.
 	Workspace CanvasWorkspaceFunc
+	// ConfigFallback names the settings of a plugin that are set outside its own config: an older
+	// config key or environment variable the runtime still reads for it. Each is listed as set and
+	// is not missing; nil where there is none.
+	ConfigFallback func(p *Plugin) []string
 	// OnChange runs after a plugin is installed, updated, removed, enabled/disabled, or reconfigured.
 	OnChange func()
 }
@@ -46,6 +51,8 @@ type HTTPHandler struct {
 	start     CanvasTaskFunc
 	workspace CanvasWorkspaceFunc
 	onChange  func()
+	// configFallback names a plugin's settings that are set outside its own config.
+	configFallback func(p *Plugin) []string
 	// logins are the channel sign-ins that were started and have not ended (channel_login.go).
 	logins *loginSessions
 	// One change at a time: each rewrites the index.
@@ -59,12 +66,13 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 		store.WithSecretStore(opts.OSStore, opts.SecretSource)
 	}
 	return &HTTPHandler{
-		store:     store,
-		active:    opts.Active,
-		start:     opts.StartTask,
-		workspace: opts.Workspace,
-		onChange:  opts.OnChange,
-		logins:    newLoginSessions(),
+		store:          store,
+		active:         opts.Active,
+		start:          opts.StartTask,
+		workspace:      opts.Workspace,
+		onChange:       opts.OnChange,
+		configFallback: opts.ConfigFallback,
+		logins:         newLoginSessions(),
 	}
 }
 
@@ -182,6 +190,17 @@ func (h *HTTPHandler) view(r Record) View {
 		v.Config = snap.Values
 		v.ConfigSecrets = snap.Secrets
 		v.ConfigMissing = snap.Missing
+		if h.configFallback != nil {
+			for _, key := range h.configFallback(p) {
+				if status, isSecret := v.ConfigSecrets[key]; isSecret && !status.Configured {
+					v.ConfigSecrets[key] = SecretFieldStatus{Configured: true, Source: "legacy"}
+				}
+				v.ConfigMissing = slices.DeleteFunc(v.ConfigMissing, func(missing string) bool { return missing == key })
+			}
+			if len(v.ConfigMissing) == 0 {
+				v.ConfigMissing = nil
+			}
+		}
 	}
 	for _, s := range p.Skills {
 		v.Skills = append(v.Skills, SkillView{Name: s.Name, Description: s.Description})

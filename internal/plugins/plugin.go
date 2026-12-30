@@ -184,6 +184,9 @@ type Plugin struct {
 	// why a malformed `channel` block was skipped.
 	Channel        *ChannelSpec
 	ChannelProblem string
+	// Builtin says the plugin is one that comes inside the program, read from the program's own
+	// copy (Store.Load of a built-in record), and not one somebody installed.
+	Builtin bool
 	// MCPServers are the MCP servers the plugin brings (mcp.go); MCPProblems names the ones left
 	// out and why.
 	MCPServers  []MCPServer

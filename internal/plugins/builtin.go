@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/quailyquaily/mistermorph/internal/fsstore"
 )
 
 // builtinFS holds the plugins that come inside the program, one folder each under builtin/.
@@ -36,6 +40,16 @@ const BuiltinSource = "builtin"
 // test asks: this program is then a test binary, and a hook that calls it back
 // ($MISTERMORPH_BIN) would run that package's tests again.
 var builtinsInTests bool
+
+// BuiltinsForTest turns the built-in plugins on for the rest of a test in another package, which
+// are off under `go test` (builtinsInTests). The program's own path is hidden from plugins
+// meanwhile, so that none can run the test binary.
+func BuiltinsForTest(t testing.TB) {
+	t.Helper()
+	prevBuiltins, prevSelf := builtinsInTests, selfPath
+	builtinsInTests, selfPath = true, func() string { return "" }
+	t.Cleanup(func() { builtinsInTests, selfPath = prevBuiltins, prevSelf })
+}
 
 // builtinNames are the built-in plugins, by name.
 func builtinNames() []string {
@@ -77,6 +91,102 @@ func withBuiltins(records []Record) []Record {
 		}
 	}
 	return out
+}
+
+// builtinChannelClaim says which built-in plugin holds a channel a plugin that is not built in
+// declares: the same channel id, or one of its contact prefixes. A built-in channel is always
+// there, so a second plugin under its id would be picked or passed over by the order of a list,
+// and one under its contact prefix would take the built-in's contacts. A plugin installed under
+// the built-in plugin's own name is refused the channel like any other: the channel, and the
+// settings the program keeps for it, are the built-in's alone. The answer is "" when none does.
+func builtinChannelClaim(spec *ChannelSpec) string {
+	if spec == nil {
+		return ""
+	}
+	for _, name := range builtinNames() {
+		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
+		if err != nil {
+			continue
+		}
+		var manifest struct {
+			Channel *struct {
+				ID       string   `json:"id"`
+				Prefixes []string `json:"contact_prefixes"`
+			} `json:"channel"`
+		}
+		if json.Unmarshal(data, &manifest) != nil || manifest.Channel == nil {
+			continue
+		}
+		id := strings.ToLower(strings.TrimSpace(manifest.Channel.ID))
+		if id == "" {
+			continue
+		}
+		held := map[string]bool{id: true}
+		for _, prefix := range manifest.Channel.Prefixes {
+			if clean := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(prefix)), ":"); clean != "" {
+				held[clean] = true
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(spec.ID), id) {
+			return fmt.Sprintf("channel.id %q is provided by the built-in plugin %q", spec.ID, name)
+		}
+		for _, protocol := range spec.ContactProtocols {
+			if held[strings.ToLower(strings.TrimSpace(protocol))] {
+				return fmt.Sprintf("channel contact prefix %q is held by the built-in plugin %q", protocol, name)
+			}
+		}
+	}
+	return ""
+}
+
+// LoadBuiltin loads the built-in plugin of this name as the program has it, whatever else is
+// installed: a folder of the same name, a plugin somebody installed under the name, or one that
+// declares the same channel is never read in its place. It is how a command that is a built-in
+// channel under another name (`morph slack`) finds its plugin. A built-in plugin that was
+// switched off is refused.
+func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
+	name = strings.TrimSpace(name)
+	known := false
+	for _, builtin := range builtinNames() {
+		if builtin == name {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return nil, fmt.Errorf("the built-in %s plugin is not available", name)
+	}
+	var idx index
+	if _, err := fsstore.ReadJSON(s.indexPath(), &idx); err != nil {
+		return nil, err
+	}
+	for _, r := range idx.Plugins {
+		if r.Builtin && r.Name == name && !r.Enabled {
+			return nil, fmt.Errorf("plugin %q is disabled (enable it with `morph plugins enable %s`)", name, name)
+		}
+	}
+	return s.Load(Record{Name: name, Source: BuiltinSource, Builtin: true, Enabled: true})
+}
+
+// BuiltinChannelPlugin is the name of the built-in plugin that provides channelID, or "".
+func BuiltinChannelPlugin(channelID string) string {
+	channelID = strings.ToLower(strings.TrimSpace(channelID))
+	for _, name := range builtinNames() {
+		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
+		if err != nil {
+			continue
+		}
+		var manifest struct {
+			Channel *struct {
+				ID string `json:"id"`
+			} `json:"channel"`
+		}
+		if json.Unmarshal(data, &manifest) == nil && manifest.Channel != nil && channelID != "" &&
+			strings.ToLower(strings.TrimSpace(manifest.Channel.ID)) == channelID {
+			return name
+		}
+	}
+	return ""
 }
 
 func (s *Store) builtinDir() string { return filepath.Join(s.dir, ".builtin") }

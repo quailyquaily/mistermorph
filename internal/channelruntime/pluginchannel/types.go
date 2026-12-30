@@ -77,6 +77,8 @@ type SendFileRequest struct {
 	PeerID   string `json:"peerId,omitempty"`
 	Path     string `json:"path"`
 	Name     string `json:"name"`
+	// Size is the file's size in bytes; 0 when it could not be read.
+	Size     int64  `json:"size,omitempty"`
 	MIMEType string `json:"mimeType,omitempty"`
 	Caption  string `json:"caption,omitempty"`
 	ReplyTo  string `json:"replyTo,omitempty"`

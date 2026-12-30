@@ -176,6 +176,13 @@ func (s *Store) Load(r Record) (*Plugin, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.Builtin = r.Builtin
+	if !r.Builtin {
+		// A channel a built-in plugin provides is that plugin's alone; the rest of this one works.
+		if claim := builtinChannelClaim(p.Channel); claim != "" {
+			p.Channel, p.ChannelProblem = nil, claim
+		}
+	}
 	p.store = s
 	s.populatePluginConfigEnv(p)
 	return p, nil

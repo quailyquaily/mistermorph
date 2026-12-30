@@ -96,7 +96,6 @@ var validChannelCapabilities = map[string]bool{
 var reservedBuiltInChannelIDs = map[string]bool{
 	"console":   true,
 	"telegram":  true,
-	"slack":     true,
 	"line":      true,
 	"lark":      true,
 	"mixin":     true,
@@ -109,7 +108,6 @@ var reservedBuiltInChannelIDs = map[string]bool{
 
 var reservedBuiltInProtocols = map[string]bool{
 	"tg":            true,
-	"slack":         true,
 	"line":          true,
 	"line_user":     true,
 	"lark":          true,

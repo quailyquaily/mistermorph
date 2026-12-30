@@ -215,6 +215,8 @@ export interface SendFileRequest {
   path: string;
   /** The name to show for it. */
   name: string;
+  /** The file's size in bytes, for a service that asks for it before the upload. */
+  size?: number;
   mimeType?: string;
   caption?: string;
   replyTo?: string;
@@ -455,6 +457,11 @@ export interface InboundEvent {
   senderUsername?: string;
   /** True when another bot sent it. */
   senderIsBot?: boolean;
+  /**
+   * True when the channel knows the sender for one of the owners its settings name. A direct
+   * message from them is then the owner's, as one from a sender listed in `owner_user_ids` is.
+   */
+  senderIsOwner?: boolean;
   text: string;
   /** Earlier messages of the thread, oldest first, for the agent to read. */
   threadContext?: string[];
