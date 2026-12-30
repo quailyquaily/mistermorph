@@ -77,18 +77,37 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 	return cmd
 }
 
-// ChannelRun runs a channel plugin until ctx ends: what `plugins channel <target>` does, and the
-// commands that are a built-in channel plugin under another name (`morph bluesky`).
+// ChannelRun runs a channel plugin until ctx ends: what `plugins channel <target>` does.
 func ChannelRun(ctx context.Context, d ChannelDependencies, target string, opts ChannelRunOptions) error {
 	if d.Dependencies.ResolveLLMRoute == nil {
 		return errors.New("channel runtime dependencies are unavailable")
 	}
 	store := plugins.NewStore(stateDir())
-
 	plugin, err := loadChannelTarget(store, target)
 	if err != nil {
 		return err
 	}
+	return runChannel(ctx, d, store, plugin, opts)
+}
+
+// BuiltinChannelRun runs the built-in channel plugin of that name until ctx ends: the commands
+// that are a built-in channel plugin under another name (`morph bluesky`). It is bound to the
+// plugin the program carries. A target is not looked up, so neither a folder in the working
+// directory nor an installed plugin can take the command, and with it the channel's legacy
+// credentials.
+func BuiltinChannelRun(ctx context.Context, d ChannelDependencies, pluginName string, opts ChannelRunOptions) error {
+	if d.Dependencies.ResolveLLMRoute == nil {
+		return errors.New("channel runtime dependencies are unavailable")
+	}
+	store := plugins.NewStore(stateDir())
+	plugin, err := store.LoadBuiltin(pluginName)
+	if err != nil {
+		return err
+	}
+	return runChannel(ctx, d, store, plugin, opts)
+}
+
+func runChannel(ctx context.Context, d ChannelDependencies, store *plugins.Store, plugin *plugins.Plugin, opts ChannelRunOptions) error {
 	values, secrets, err := resolveChannelRunConfig(ctx, store, plugin, opts.Set)
 	if err != nil {
 		return err
@@ -298,11 +317,19 @@ func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, er
 		if report.Plugin != nil && report.Plugin.Name != "" {
 			name = report.Plugin.Name
 		}
-		return plugins.Load(absRoot, plugins.LoadOptions{
+		p, err := plugins.Load(absRoot, plugins.LoadOptions{
 			Name:     name,
 			DataDir:  store.DataDir(name),
 			StateDir: stateDir(),
 		})
+		if err != nil {
+			return nil, err
+		}
+		// A folder is no way around what the store refuses: a channel of a built-in plugin.
+		if err := plugins.CheckBuiltinChannelClaim(p); err != nil {
+			return nil, err
+		}
+		return p, nil
 	}
 
 	records, err := store.List()

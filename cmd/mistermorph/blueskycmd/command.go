@@ -26,7 +26,7 @@ func NewCommand(d Dependencies) *cobra.Command {
 			"left unset there is taken from the legacy bluesky.* config keys.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return pluginscmd.ChannelRun(cmd.Context(), d, blueskylegacy.ChannelID, runOptions(cmd))
+			return pluginscmd.BuiltinChannelRun(cmd.Context(), d, blueskylegacy.PluginName, runOptions(cmd))
 		},
 	}
 	cmd.Flags().String("bluesky-identifier", "", "Handle or DID of the agent's Bluesky account.")

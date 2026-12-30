@@ -337,3 +337,71 @@ func TestInstalledPluginCannotClaimBuiltinChannel(t *testing.T) {
 		t.Fatalf("channels = %v, want bluesky by channel-bluesky and sky by sky", owners)
 	}
 }
+
+// LoadBuiltin gives the plugin the program carries, by its name alone: an installed plugin that
+// answers to another name is not asked, and a built-in that is switched off is not run.
+func TestLoadBuiltinIsBoundToTheProgramsPlugin(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, err := store.LoadBuiltin("channel-bluesky"); err == nil || !strings.Contains(err.Error(), "no built-in plugin") {
+		t.Fatalf("LoadBuiltin with the built-ins off = %v, want no such plugin", err)
+	}
+	BuiltinsForTest(t)
+
+	p, err := store.LoadBuiltin("channel-bluesky")
+	if err != nil {
+		t.Fatalf("LoadBuiltin(channel-bluesky): %v", err)
+	}
+	if p.Name != "channel-bluesky" || p.Channel == nil || p.Channel.ID != "bluesky" {
+		t.Fatalf("LoadBuiltin = %s with channel %+v, want channel-bluesky serving bluesky", p.Name, p.Channel)
+	}
+	if !strings.HasPrefix(p.Root, store.builtinDir()+string(filepath.Separator)) {
+		t.Fatalf("root = %q, want the built-in's own folder under %q", p.Root, store.builtinDir())
+	}
+	for _, name := range []string{"bluesky", "channel-nothing", ""} {
+		if _, err := store.LoadBuiltin(name); err == nil || !strings.Contains(err.Error(), "no built-in plugin") {
+			t.Fatalf("LoadBuiltin(%q) = %v, want no such plugin", name, err)
+		}
+	}
+
+	if err := store.SetEnabled("channel-bluesky", false); err != nil {
+		t.Fatalf("SetEnabled: %v", err)
+	}
+	if _, err := store.LoadBuiltin("channel-bluesky"); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("LoadBuiltin of a disabled built-in = %v, want it refused", err)
+	}
+
+	// An index that holds somebody's plugin under the built-in's name: the built-in is not in use,
+	// and theirs is not run in its place.
+	shadowed := NewStore(t.TempDir())
+	if err := shadowed.save([]Record{{Name: "channel-bluesky", Source: "/somewhere/else", Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shadowed.LoadBuiltin("channel-bluesky"); err == nil || !strings.Contains(err.Error(), "stands in the place of the built-in") {
+		t.Fatalf("LoadBuiltin under a same-named installed plugin = %v, want it refused", err)
+	}
+}
+
+// A plugin read from a folder is checked like an installed one.
+func TestCheckBuiltinChannelClaim(t *testing.T) {
+	BuiltinsForTest(t)
+	for _, tc := range []struct {
+		name string
+		p    *Plugin
+		want string
+	}{
+		{name: "no channel", p: &Plugin{Name: "notes"}},
+		{name: "a channel of its own", p: &Plugin{Name: "sky", Channel: &ChannelSpec{ID: "sky", ContactProtocols: []string{"sky", "sky_user"}}}},
+		{name: "the id", p: &Plugin{Name: "sky", Channel: &ChannelSpec{ID: "bluesky"}}, want: `plugin "sky": channel id "bluesky" belongs to the built-in plugin "channel-bluesky"`},
+		{name: "a prefix", p: &Plugin{Name: "sky", Channel: &ChannelSpec{ID: "sky", ContactProtocols: []string{"bluesky_user"}}}, want: `contact prefix "bluesky_user" belongs to the built-in plugin "channel-bluesky"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckBuiltinChannelClaim(tc.p)
+			if tc.want == "" && err != nil {
+				t.Fatalf("CheckBuiltinChannelClaim = %v, want it allowed", err)
+			}
+			if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("CheckBuiltinChannelClaim = %v, want %s", err, tc.want)
+			}
+		})
+	}
+}

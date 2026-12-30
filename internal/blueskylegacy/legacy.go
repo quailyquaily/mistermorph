@@ -12,6 +12,9 @@ import (
 // ChannelID is the channel the built-in plugin serves.
 const ChannelID = "bluesky"
 
+// PluginName is the built-in plugin's name.
+const PluginName = "channel-bluesky"
+
 // Reader is the part of the config the legacy keys are read from (a viper).
 type Reader interface {
 	IsSet(key string) bool

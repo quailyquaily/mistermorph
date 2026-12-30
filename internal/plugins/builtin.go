@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -38,6 +39,14 @@ const BuiltinSource = "builtin"
 // test asks: this program is then a test binary, and a hook that calls it back
 // ($MISTERMORPH_BIN) would run that package's tests again.
 var builtinsInTests bool
+
+// BuiltinsForTest turns the built-in plugins on for the rest of a test of another package (see
+// builtinsInTests).
+func BuiltinsForTest(tb testing.TB) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	tb.Cleanup(func() { builtinsInTests = prev })
+}
 
 // builtinNames are the built-in plugins, by name.
 func builtinNames() []string {
@@ -116,6 +125,47 @@ func builtinChannelClaim(channelID string, protocols []string) (owner, claim str
 		}
 	}
 	return "", ""
+}
+
+// CheckBuiltinChannelClaim refuses a plugin that is not built in and declares a channel id or a
+// contact prefix a built-in plugin holds. Store.Load checks every installed plugin so; a plugin
+// read from a folder outside the store (Load) is checked with this.
+func CheckBuiltinChannelClaim(p *Plugin) error {
+	if p == nil || p.Channel == nil {
+		return nil
+	}
+	if owner, claim := builtinChannelClaim(p.Channel.ID, p.Channel.ContactProtocols); owner != "" {
+		return fmt.Errorf("plugin %q: %s belongs to the built-in plugin %q", p.Name, claim, owner)
+	}
+	return nil
+}
+
+// LoadBuiltin loads the built-in plugin of that name as the program has it, whatever else is
+// installed: no installed plugin or folder can stand in for it. It fails when the program has no
+// such plugin, when the plugin is switched off, and when somebody installed a plugin of their own
+// under its name (the built-in is then not in use).
+func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
+	name = strings.TrimSpace(name)
+	if !slices.Contains(builtinNames(), name) {
+		return nil, fmt.Errorf("this program has no built-in plugin %q", name)
+	}
+	records, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range records {
+		if !strings.EqualFold(rec.Name, name) {
+			continue
+		}
+		if !rec.Builtin {
+			return nil, fmt.Errorf("an installed plugin named %q stands in the place of the built-in one: uninstall it (`plugins uninstall %s`)", rec.Name, rec.Name)
+		}
+		if !rec.Enabled {
+			return nil, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", rec.Name, rec.Name)
+		}
+		return s.Load(rec)
+	}
+	return nil, fmt.Errorf("this program has no built-in plugin %q", name)
 }
 
 func (s *Store) builtinDir() string { return filepath.Join(s.dir, ".builtin") }
