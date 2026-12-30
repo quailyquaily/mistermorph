@@ -4,12 +4,12 @@ Built-in JavaScript channel plugin implementing a Mixin Messenger bot on `moejs`
 
 - Blaze over `Mixin-Blaze-1` with gzipped JSON in binary frames: `LIST_PENDING_MESSAGES` when the connection opens (and again every 25 s as a liveness check, since the host has no WebSocket ping), `ACKNOWLEDGE_MESSAGE_RECEIPT` once the agent took a message, reconnects
 - Every request signed with a per-request EdDSA JWT made with the bot's session key
-- `PLAIN_*` and `ENCRYPTED_*` messages: `TEXT`, `POST`, `IMAGE`, `DATA`, `AUDIO` and `VIDEO` are read; stickers and other kinds are reported as unsupported (the sender is told so)
+- `PLAIN_*` and `ENCRYPTED_*` messages: `TEXT`, `POST`, `IMAGE`, `STICKER`, `DATA`, `AUDIO` and `VIDEO` are read (a sticker as a picture, fetched with `GET /stickers/<sticker_id>`); other kinds are reported as unsupported (the sender is told so)
 - End-to-end encrypted replies: one copy for each recipient, sealed for each of their device sessions (`POST /sessions/fetch`), sealed again once when Mixin answers `FAILED` with the recipient's current sessions; a recipient without sessions is sent `PLAIN_*`
 - A conversation is answered the way its last message came: encrypted or unencrypted
 - Direct conversations and groups (`strict`, `smart` and `talkative` addressing modes); in `strict` a group message is answered when it mentions `@<bot Mixin ID>` or quotes a message of the bot
 - Conversation allowlist; `/id` is answered in any conversation, so its ID can be found and allowed
-- Approvals for guarded tool calls: the request as text and an `APP_BUTTON_GROUP` with **Approve** / **Deny** buttons (`input:/approve <id>`, `input:/deny <id>`); a press in another conversation is refused
+- Approvals for guarded tool calls: the request as text and an `APP_BUTTON_GROUP` with **Approve** / **Deny** buttons (`input:/approve <id>`, `input:/deny <id>`); a press by anybody but the person who asked for the task, or in another conversation, is refused and leaves the request open
 - Attachment downloads (`fetchMedia`, images up to 5 MiB) and uploads (`POST /attachments`, then a `PUT` to the address Mixin gives): a picture as `IMAGE` when the runtime could read its size (PNG, JPEG or GIF; a file otherwise), a voice message as `AUDIO`, anything else as `DATA`; a caption follows as a message that quotes the file
 - Proactive messaging: `mixin:<uuid>` (a conversation when Mixin knows one by that ID, else a user), `mixin:user:<uuid>`, `mixin:conversation:<uuid>`, and `mixin:@<Mixin ID>` (looked up with `GET /search`); heartbeat notes go to `owner_user_ids`, or to the allowed conversations when there are no owners
 
@@ -46,6 +46,7 @@ The plugin's own variable is `MIXIN_KEYSTORE_JSON`, not `MISTER_MORPH_MIXIN_KEYS
 
 - A `PLAIN_*` message is answered, unencrypted. The Go runtime answered it with a card that asked for a client that encrypts.
 - Group messages follow `group_trigger_mode`. The Go runtime answered every group message it received.
-- Approvals have buttons; the text commands `/approve <id>` and `/deny <id>` still work.
+- Approvals have buttons; the text commands `/approve <id>` and `/deny <id>` still work. As before, only the person who asked for the task decides them.
+- Stickers are read, as pictures. The Go runtime reported them as unsupported.
 - The ID of each recipient's copy of a group message is derived with MD5 (a version 3 style UUID of the message ID and the recipient ID), not SHA-1.
 - Inbound images are still limited to 5 MiB.

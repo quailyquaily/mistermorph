@@ -269,6 +269,20 @@ function privateKeyBase64(value) {
   throw new Error("mixin keystore private_key must be an Ed25519 seed or private key in Base64URL, Base64 or hexadecimal");
 }
 
+// What is wrong with a keystore that credentials() refused, as text that is safe to show: the
+// keystore and each of its values are taken out of it, should an error of the host quote one.
+function keystoreProblem(host, err) {
+  let text = errorText(err).replace(/\.+$/, "");
+  const raw = configText(host, "keystore_json");
+  const file = parseJSON(raw);
+  const values = file && typeof file === "object" ? Object.values(file) : [];
+  for (const value of [raw, ...values]) {
+    const secret = typeof value === "string" ? value.trim() : "";
+    if (secret.length >= 8) text = text.split(secret).join("[redacted]");
+  }
+  return text;
+}
+
 // The bot's keystore: who it is (app_id or client_id), its session and the session's key.
 function credentials(host) {
   const raw = configText(host, "keystore_json");
@@ -836,13 +850,19 @@ function attachmentName(payload, fallback, mimeType) {
 // content as bytes. A kind that cannot be read is `unsupported`.
 function readContent(kind, data) {
   if (kind === "TEXT" || kind === "POST") return { text: utf8Decode(data).trim(), media: [] };
-  const mediaKinds = { IMAGE: "image", AUDIO: "voice", DATA: "file", VIDEO: "file" };
+  // A sticker is a picture. Mixin names it by `sticker_id`, and its picture is asked for when
+  // the message is read (fetchMedia); one that comes as an attachment is read as an image is.
+  const mediaKinds = { IMAGE: "image", STICKER: "image", AUDIO: "voice", DATA: "file", VIDEO: "file" };
   if (!mediaKinds[kind]) return { text: "", media: [], unsupported: true };
   const payload = parseJSON(utf8Decode(data)) || {};
   const attachmentId = uuidOf(payload.attachment_id);
-  if (!attachmentId) return { text: "", media: [], unsupported: true };
-  const mimeType = String(payload.mime_type || "").trim();
-  const fallback = { IMAGE: "mixin_image", AUDIO: "mixin_voice", DATA: "mixin_file", VIDEO: "mixin_video" }[kind];
+  if (!attachmentId) {
+    const stickerId = kind === "STICKER" ? uuidOf(payload.sticker_id) : "";
+    if (!stickerId) return { text: "", media: [], unsupported: true };
+    return { text: "", media: [{ id: stickerId, kind: "image", name: "mixin_sticker", meta: { sticker: true } }] };
+  }
+  const mimeType = String(payload.mime_type || "").trim() || (kind === "STICKER" ? "image/png" : "");
+  const fallback = { IMAGE: "mixin_image", STICKER: "mixin_sticker", AUDIO: "mixin_voice", DATA: "mixin_file", VIDEO: "mixin_video" }[kind];
   // A voice message is Opus in an Ogg file; it is kept under a name a transcriber knows.
   const name = attachmentName(payload, fallback, mimeType || (kind === "AUDIO" ? "audio/ogg" : ""));
   const item = { id: attachmentId, kind: mediaKinds[kind], name, mimeType };
@@ -947,6 +967,8 @@ async function handleMessage(host, view) {
   const text = mentionedSelf ? stripMentions(content.text, bot.identityNumber) : content.text;
 
   // A press of an approval's button sends "/approve <id>" or "/deny <id>" in the presser's name.
+  // The runtime takes it only from the person whose task asks, in the conversation it was asked
+  // in; anybody else is told so here and the request stays open.
   const command = approvalCommand(text);
   if (command && approvalChats.has(command.id)) {
     const here = { conversationId, recipients: direct ? [senderId] : conversation.recipients };
@@ -1037,15 +1059,36 @@ async function keepAlive(host, conn) {
   }
 }
 
+// A sticker's picture, from the address Mixin gives for the sticker. An animation that is not a
+// picture (Lottie, as JSON) is not fetched: the agent is told of a sticker it cannot see.
+async function fetchSticker(host, stickerId) {
+  if (!stickerId) throw new Error("mixin sticker has no sticker_id");
+  const sticker = (await mixinApi(host, "GET", `/stickers/${stickerId}`)) || {};
+  const url = String(sticker.asset_url || "").trim();
+  if (!/^https?:\/\/[^/@]+(\/|$)/i.test(url)) throw new Error("mixin sticker has no usable asset_url");
+  const type = String(sticker.asset_type || "").trim().toLowerCase() || "png";
+  const ext = { png: ".png", gif: ".gif", webp: ".webp", jpg: ".jpg", jpeg: ".jpg" }[type];
+  if (!ext) throw new Error(`mixin sticker is a ${type} animation, not a picture`);
+  return host.downloadToCache(url, { fileName: `mixin_sticker${ext}`, maxBytes: Math.min(host.channel.maxFileBytes, IMAGE_MAX_BYTES) });
+}
+
 const channel = {
   async run(host) {
     host.setStatus({ state: "connecting" });
+    // Without a keystore there is nothing to run yet: the channel waits for one.
+    if (!configText(host, "keystore_json")) {
+      host.setStatus({ state: "not_configured", detail: "Mixin needs a bot keystore: mixin keystore_json is required." });
+      return { retryAfterMs: 60000 };
+    }
+    // A keystore that cannot be used is an error, and it stays one until the keystore changes.
+    // What is said of it names the field that is wrong and never a value of the keystore.
     let creds;
     try {
       creds = credentials(host);
     } catch (err) {
-      host.setStatus({ state: "not_configured", detail: `Mixin needs a bot keystore: ${errorText(err)}.` });
-      return { retryAfterMs: 60000 };
+      const detail = `Mixin keystore is invalid: ${keystoreProblem(host, err)}.`;
+      host.setStatus({ state: "offline", detail });
+      throw new Error(detail);
     }
 
     let me;
@@ -1108,6 +1151,7 @@ const channel = {
   },
 
   async fetchMedia(host, item) {
+    if (item && item.meta && item.meta.sticker) return fetchSticker(host, uuidOf(item.id));
     const attachmentId = uuidOf(item && item.id);
     if (!attachmentId) throw new Error("mixin attachment has no attachment_id");
     const attachment = (await mixinApi(host, "GET", `/attachments/${attachmentId}`)) || {};

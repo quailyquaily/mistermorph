@@ -126,6 +126,7 @@ type mixinMock struct {
 	uploads       map[string][]byte
 	uploadHeaders map[string]http.Header
 	views         map[string][]byte
+	stickers      map[string]string // asset_type by sticker_id; the picture is in views
 	viewReads     []string
 	seq           int
 
@@ -160,6 +161,7 @@ func newMixinMock(t *testing.T) *mixinMock {
 		uploads:       map[string][]byte{},
 		uploadHeaders: map[string]http.Header{},
 		views:         map[string][]byte{},
+		stickers:      map[string]string{},
 	}
 	for _, userID := range []string{mixinAlice, mixinBob} {
 		m.conversations[m.direct(userID)] = mixinConversation{category: "CONTACT", participants: []string{mixinBotID, userID}}
@@ -427,6 +429,14 @@ func (m *mixinMock) handle(w http.ResponseWriter, r *http.Request) {
 		m.seq++
 		id := fmt.Sprintf("0a000000-0000-4000-8000-%012d", m.seq)
 		data(map[string]any{"type": "attachment", "attachment_id": id, "upload_url": m.srv.URL + "/upload/" + id, "view_url": m.srv.URL + "/view/" + id, "headers": map[string]string{"x-amz-acl": "public-read"}})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/stickers/"):
+		id := strings.TrimPrefix(path, "/stickers/")
+		assetType, known := m.stickers[id]
+		if !known {
+			notFound()
+			return
+		}
+		data(map[string]any{"type": "sticker", "sticker_id": id, "name": "wave", "asset_url": m.srv.URL + "/view/" + id, "asset_type": assetType, "asset_width": 3, "asset_height": 2})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/attachments/"):
 		id := strings.TrimPrefix(path, "/attachments/")
 		data(map[string]any{"type": "attachment", "attachment_id": id, "view_url": m.srv.URL + "/view/" + id})
@@ -677,6 +687,7 @@ type mixinHarness struct {
 	llm      *mixinTestLLM
 	cacheDir string
 	stateDir string
+	dataDir  string // the plugin's own folder: host.storage is kept there
 	logs     *syncBuffer
 
 	mu       sync.Mutex
@@ -718,7 +729,7 @@ func mixinTestPNG(t testing.TB) []byte {
 func startMixin(t *testing.T, config map[string]any) *mixinHarness {
 	t.Helper()
 	plugin := loadMixinPlugin(t)
-	h := &mixinHarness{t: t, mock: newMixinMock(t), cacheDir: t.TempDir(), stateDir: t.TempDir(), logs: &syncBuffer{}}
+	h := &mixinHarness{t: t, mock: newMixinMock(t), cacheDir: t.TempDir(), stateDir: t.TempDir(), dataDir: plugin.DataDir, logs: &syncBuffer{}}
 	h.llm = &mixinTestLLM{
 		report:  filepath.Join(h.cacheDir, "report.txt"),
 		picture: filepath.Join(h.cacheDir, "picture.png"),
@@ -849,6 +860,23 @@ func (h *mixinHarness) reply(conversationID, containing string) mixinPosted {
 		return true
 	})
 	return found
+}
+
+// settled waits until the plugin has stopped writing what it keeps (host.storage): the record of
+// a message it sent is written after Mixin took the message, and a test that ends on the message
+// alone could lose its folder under that write.
+func (h *mixinHarness) settled() {
+	h.t.Helper()
+	path := filepath.Join(h.dataDir, "channel_state.json")
+	last, since := "", time.Now()
+	h.wait("the plugin's storage to settle", func() bool {
+		raw, err := os.ReadFile(path)
+		if err != nil || string(raw) != last {
+			last, since = string(raw), time.Now()
+			return false
+		}
+		return last != "" && time.Since(since) >= 300*time.Millisecond
+	})
 }
 
 func (h *mixinHarness) acked(messageID string) {
@@ -1188,9 +1216,11 @@ func TestMixinPluginNotConfiguredAndRefused(t *testing.T) {
 		wantErr   string
 	}{
 		{name: "no keystore", state: "not_configured", detail: "keystore_json is required", wantRetry: 60000},
-		{name: "not json", keystore: "app_id=1", state: "not_configured", detail: "not a JSON object", wantRetry: 60000},
-		{name: "no session", keystore: fmt.Sprintf(`{"app_id":%q,"private_key":"%s"}`, mixinBotID, strings.Repeat("42", 32)), state: "not_configured", detail: "session_id", wantRetry: 60000},
-		{name: "bad key", keystore: fmt.Sprintf(`{"client_id":%q,"session_id":%q,"private_key":"abc"}`, mixinBotID, mixinBotSession), state: "not_configured", detail: "private_key", wantRetry: 60000},
+		{name: "blank keystore", keystore: "  ", state: "not_configured", detail: "keystore_json is required", wantRetry: 60000},
+		// A keystore that is there and cannot be used is an error, not a wait for one.
+		{name: "not json", keystore: "app_id=1", state: "offline", detail: "Mixin keystore is invalid: mixin keystore_json is not a JSON object", wantErr: "Mixin keystore is invalid: mixin keystore_json is not a JSON object"},
+		{name: "no session", keystore: fmt.Sprintf(`{"app_id":%q,"private_key":"%s"}`, mixinBotID, strings.Repeat("42", 32)), state: "offline", detail: "Mixin keystore is invalid: mixin keystore session_id", wantErr: "Mixin keystore is invalid: mixin keystore session_id"},
+		{name: "bad key", keystore: fmt.Sprintf(`{"client_id":%q,"session_id":%q,"private_key":"%s"}`, mixinBotID, mixinBotSession, strings.Repeat("9z", 20)), state: "offline", detail: "Mixin keystore is invalid: mixin keystore private_key must be", wantErr: "Mixin keystore is invalid: mixin keystore private_key must be"},
 		{name: "refused", keystore: wrongKey, state: "offline", detail: "refused the keystore", wantErr: "Unauthorized"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1232,8 +1262,20 @@ func TestMixinPluginNotConfiguredAndRefused(t *testing.T) {
 			if tc.wantErr == "" && res.RetryAfterMS != tc.wantRetry {
 				t.Fatalf("retryAfterMs = %d, want %d", res.RetryAfterMS, tc.wantRetry)
 			}
-			if strings.Contains(last.Detail, strings.Repeat("17", 32)) || (runErr != nil && strings.Contains(runErr.Error(), strings.Repeat("17", 32))) {
-				t.Fatalf("the private key is named: %q / %v", last.Detail, runErr)
+			if tc.wantErr != "" && res.RetryAfterMS != 0 {
+				t.Fatalf("retryAfterMs = %d with an error", res.RetryAfterMS)
+			}
+			said := last.Detail
+			if runErr != nil {
+				said += "\n" + runErr.Error()
+			}
+			for _, key := range []string{strings.Repeat("17", 32), strings.Repeat("42", 32), strings.Repeat("9z", 20)} {
+				if strings.Contains(said, key) {
+					t.Fatalf("the private key is named: %q", said)
+				}
+			}
+			if tc.keystore != "" && strings.TrimSpace(tc.keystore) != "" && strings.Contains(said, tc.keystore) {
+				t.Fatalf("the keystore is quoted: %q", said)
 			}
 		})
 	}
@@ -1244,6 +1286,237 @@ func TestMixinPluginNotConfiguredAndRefused(t *testing.T) {
 		t.Fatalf("refused = %v, connections = %d", m.authFailures, m.connections)
 	}
 	m.authFailures = nil
+}
+
+// `morph mixin` (FailFastOffline) stops at once with a keystore that cannot be used, and says
+// what is wrong with it; without a keystore it keeps waiting for one.
+func TestMixinPluginInvalidKeystoreFailsFast(t *testing.T) {
+	newDeps := func(t *testing.T) (Dependencies, string) {
+		t.Helper()
+		stateDir, cacheDir := t.TempDir(), t.TempDir()
+		return Dependencies{CommonDependencies: depsutil.CommonDependencies{
+			Logger:          func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+			LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+			CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return &mixinTestLLM{}, nil },
+			Registry:        tools.NewRegistry,
+			PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+				return agent.DefaultPromptSpec(), nil, nil
+			},
+			RuntimePaths: runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir}),
+		}}, cacheDir
+	}
+	secret := strings.Repeat("9z", 20)
+	invalid := fmt.Sprintf(`{"client_id":%q,"session_id":%q,"private_key":%q}`, mixinBotID, mixinBotSession, secret)
+
+	t.Run("invalid keystore", func(t *testing.T) {
+		m := newMixinMock(t)
+		deps, cacheDir := newDeps(t)
+		var mu sync.Mutex
+		var statuses []StatusReport
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		started := time.Now()
+		err := Run(ctx, deps, RunOptions{
+			Plugin:          loadMixinPlugin(t),
+			Config:          map[string]any{"keystore_json": invalid, "api_base_url": m.srv.URL, "blaze_url": m.blazeURL()},
+			RedactSecrets:   mixinlegacy.RedactSecrets(invalid),
+			FileCacheDir:    cacheDir,
+			FailFastOffline: true,
+			OnStatusChange: func(st StatusReport) {
+				mu.Lock()
+				statuses = append(statuses, st)
+				mu.Unlock()
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "Mixin keystore is invalid: mixin keystore private_key must be") {
+			t.Fatalf("Run = %v after %s, want the keystore error", err, time.Since(started))
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("Run did not stop at once: %s", time.Since(started))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		last := statuses[len(statuses)-1]
+		if last.State != "offline" || !strings.Contains(last.Detail, "Mixin keystore is invalid") {
+			t.Fatalf("status = %+v", last)
+		}
+		if strings.Contains(err.Error()+last.Detail, secret) {
+			t.Fatalf("the private key is named: %v / %q", err, last.Detail)
+		}
+		if requests := m.requestsOf(""); len(requests) != 0 {
+			t.Fatalf("Mixin was asked with a keystore that cannot be used: %v", requests)
+		}
+	})
+
+	t.Run("no keystore", func(t *testing.T) {
+		m := newMixinMock(t)
+		deps, cacheDir := newDeps(t)
+		var mu sync.Mutex
+		var statuses []StatusReport
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- Run(ctx, deps, RunOptions{
+				Plugin:          loadMixinPlugin(t),
+				Config:          map[string]any{"api_base_url": m.srv.URL, "blaze_url": m.blazeURL()},
+				FileCacheDir:    cacheDir,
+				FailFastOffline: true,
+				OnStatusChange: func(st StatusReport) {
+					mu.Lock()
+					statuses = append(statuses, st)
+					mu.Unlock()
+				},
+			})
+		}()
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			mu.Lock()
+			waiting := len(statuses) > 0 && statuses[len(statuses)-1].State == "not_configured"
+			mu.Unlock()
+			if waiting {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the channel never said it is not configured")
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Run returned %v without a keystore", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run returned %v", err)
+		}
+	})
+}
+
+// A sticker is a picture: Mixin is asked where the sticker's picture is, and the agent is given
+// it as it is given an image, whether the message came encrypted or not.
+func TestMixinPluginStickers(t *testing.T) {
+	h := startMixin(t, nil)
+	m := h.mock
+	dmAlice, dmBob := m.direct(mixinAlice), m.direct(mixinBob)
+	const sealedSticker, plainSticker, lottie = "0d000000-0000-4000-8000-000000000001", "0d000000-0000-4000-8000-000000000002", "0d000000-0000-4000-8000-000000000003"
+	const attached = "0c000000-0000-4000-8000-000000000009"
+	m.mu.Lock()
+	m.stickers[sealedSticker], m.stickers[plainSticker], m.stickers[lottie] = "PNG", "WEBP", "JSON"
+	for _, id := range []string{sealedSticker, plainSticker, lottie, attached} {
+		m.views[id] = mixinTestPNG(t)
+	}
+	m.mu.Unlock()
+	downloads := func(id string) int {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		n := 0
+		for _, read := range m.viewReads {
+			if read == id {
+				n++
+			}
+		}
+		return n
+	}
+	cached := func(pattern string) []string {
+		found, _ := filepath.Glob(filepath.Join(h.cacheDir, "*", pattern))
+		return found
+	}
+	unsupported := func() int {
+		return len(m.postedTo(dmAlice, "can't read this kind of message")) + len(m.postedTo(dmBob, "can't read this kind of message"))
+	}
+
+	// ENCRYPTED_STICKER, as Mixin's clients send it: the sticker's ID.
+	payload, _ := json.Marshal(map[string]any{"sticker_id": sealedSticker})
+	first := m.sealed(dmAlice, mixinAlice, "STICKER", payload, nil)
+	h.reply(dmAlice, "mixin reply (images=")
+	h.acked(first)
+	if reads := m.requestsOf("GET /stickers/" + sealedSticker); len(reads) != 1 || downloads(sealedSticker) != 1 {
+		t.Fatalf("sticker reads = %v, downloads = %d", reads, downloads(sealedSticker))
+	}
+	if h.llm.sawCount("mixin_sticker.png") != 1 || len(cached("*mixin_sticker.png")) != 1 {
+		t.Fatalf("the model was not given the sticker: %q, cache %v", h.llm.seen, cached("*"))
+	}
+
+	// PLAIN_STICKER, with the legacy fields beside the ID.
+	payload, _ = json.Marshal(map[string]any{"sticker_id": plainSticker, "name": "wave", "album_id": "0e000000-0000-4000-8000-000000000001"})
+	second := m.plain(dmBob, mixinBob, "STICKER", payload, nil)
+	if answer := h.reply(dmBob, "mixin reply (images="); answer.Category != "PLAIN_TEXT" {
+		t.Fatalf("answer to a plain sticker = %+v", answer)
+	}
+	h.acked(second)
+	if reads := m.requestsOf("GET /stickers/" + plainSticker); len(reads) != 1 || downloads(plainSticker) != 1 {
+		t.Fatalf("plain sticker reads = %v, downloads = %d", reads, downloads(plainSticker))
+	}
+	if h.llm.sawCount("mixin_sticker.webp") != 1 || len(cached("*mixin_sticker.webp")) != 1 {
+		t.Fatalf("the model was not given the plain sticker: %q, cache %v", h.llm.seen, cached("*"))
+	}
+
+	// A sticker that comes as an attachment is read as an image is.
+	payload, _ = json.Marshal(map[string]any{"attachment_id": attached, "size": 80})
+	m.sealed(dmAlice, mixinAlice, "STICKER", payload, nil)
+	h.wait("the attached sticker", func() bool { return downloads(attached) == 1 && h.llm.sawCount("mixin_sticker.png") == 2 })
+
+	// An animation that is not a picture is not downloaded; the agent is told of the sticker.
+	payload, _ = json.Marshal(map[string]any{"sticker_id": lottie})
+	m.sealed(dmAlice, mixinAlice, "STICKER", payload, nil)
+	h.wait("the note of a sticker that is no picture", func() bool { return h.llm.sawCount("[attachment: mixin_sticker]") == 1 })
+	if downloads(lottie) != 0 {
+		t.Fatal("a Lottie animation was downloaded as a picture")
+	}
+	if n := unsupported(); n != 0 {
+		t.Fatalf("%d stickers were answered as unsupported", n)
+	}
+
+	// A sticker that names nothing to fetch cannot be read, and its sender is told so.
+	payload, _ = json.Marshal(map[string]any{"name": "wave", "album_id": "0e000000-0000-4000-8000-000000000001"})
+	last := m.sealed(dmAlice, mixinAlice, "STICKER", payload, nil)
+	h.reply(dmAlice, "can't read this kind of message")
+	h.acked(last)
+	h.settled()
+}
+
+// In a group an approval is decided by the member whose task asks for it: another member's
+// press, or their "/approve" or "/deny", changes nothing and the request stays open.
+func TestMixinPluginGroupApprovalNeedsRequester(t *testing.T) {
+	h := startMixin(t, nil)
+	m := h.mock
+	m.sealed(mixinGroup, mixinAlice, "TEXT", []byte("@"+mixinBotIdentity+" run guarded curl"), nil)
+	approve := regexp.MustCompile(`"action":"input:/approve ([^"]+)"`)
+	var approvalID string
+	h.wait("an approval with buttons in the group", func() bool {
+		for _, p := range m.postedTo(mixinGroup, "input:/approve ") {
+			approvalID = approve.FindStringSubmatch(p.Text)[1]
+			return true
+		}
+		return false
+	})
+	refusals := func() int {
+		n := 0
+		for _, p := range m.postedTo(mixinGroup, "only the person who asked for the task can approve or deny it") {
+			if p.Recipient == mixinCarol {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Carol presses Deny, then Approve: a button types the command in her name. Then she types
+	// it with a mention of the bot. Each reaches the runtime as a press of hers.
+	for i, attempt := range []string{"/deny " + approvalID, "/approve " + approvalID, "@" + mixinBotIdentity + " /approve " + approvalID} {
+		sent := m.sealed(mixinGroup, mixinCarol, "TEXT", []byte(attempt), nil)
+		h.wait(fmt.Sprintf("the refusal of Carol's %q", attempt), func() bool { return refusals() == i+1 })
+		h.acked(sent)
+	}
+	if n := len(m.postedTo(mixinGroup, "approved command finished")) + len(m.postedTo(mixinGroup, "Approval denied")) + len(m.postedTo(mixinGroup, "Approved.")); n != 0 {
+		t.Fatalf("another member decided the approval: %d messages", n)
+	}
+
+	// The request is still open: Alice, who asked, approves it.
+	m.sealed(mixinGroup, mixinAlice, "TEXT", []byte("/approve "+approvalID), nil)
+	h.wait("the approved command", func() bool { return len(m.postedTo(mixinGroup, "approved command finished")) == 2 })
+	h.settled()
 }
 
 // The keystore file and the allowlist the Go runtime read (mixin.keystore_file, relative to the

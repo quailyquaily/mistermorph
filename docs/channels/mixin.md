@@ -93,6 +93,8 @@ mixin:
 
 The API base path is `/runtime`.
 
+Without a keystore the channel reports `not_configured` and waits for one. A keystore that is set and cannot be used (not a JSON object, a missing or malformed `app_id`, `session_id`, or private key) is an error: the channel goes `offline` with `Mixin keystore is invalid: …`, which names the field and never a value of the keystore, and `morph mixin` and `morph plugins channel mixin` exit with that error.
+
 ## 4. Private conversations and groups
 
 Private messages trigger a task directly.
@@ -115,7 +117,7 @@ Private conversations can use commands without the mention.
 
 ## 6. Files and approvals
 
-The channel accepts text, posts, images (up to 5 MiB), files, videos (as files), and voice messages; attachments are downloaded into `file_cache_dir`. Stickers, cards, locations, and other kinds do not enter the agent prompt; their sender is told the bot cannot read that kind of message.
+The channel accepts text, posts, images and stickers (up to 5 MiB), files, videos (as files), and voice messages; attachments are downloaded into `file_cache_dir`. A sticker is given to the agent as a picture: its image is looked up with `GET /stickers/<sticker_id>` (an animated Lottie sticker is not a picture; the agent is only told that a sticker was sent). Cards, locations, and other kinds do not enter the agent prompt; their sender is told the bot cannot read that kind of message.
 
 The following tools are available inside a Mixin task:
 
@@ -134,7 +136,7 @@ When a tool needs approval, the bot sends the request and two buttons, **Approve
 /deny <approval_id>
 ```
 
-In a group, include the bot mention before a typed command. A press or command in another conversation than the one the request was made in is refused.
+In a group, include the bot mention before a typed command. Only the person whose message started the task can approve or deny it: a press or command from another member of the group, or in another conversation than the one the request was made in, is refused and the request stays open.
 
 ## 7. Contacts
 
@@ -152,4 +154,5 @@ Mixin users are stored as `mixin:<user_uuid>`, with their public Mixin ID and th
 - Unencrypted (`PLAIN_*`) messages are answered. The Go runtime answered them with a card asking for a client that encrypts.
 - Group messages follow `group_trigger_mode`; the Go runtime had no trigger mode.
 - Approvals have buttons.
+- Stickers are read, as pictures. The Go runtime answered that it could not read them.
 - The sender's avatar is no longer copied to the contact's profile image.
