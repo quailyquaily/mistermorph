@@ -228,6 +228,8 @@ NSH 的设置接口分为 `settings/agent`、`settings/console`、`settings/syst
 | Files | 以 `--dir` 指定的目录为根。空闲时可为所有本地任务切换子目录。上传最多 760 KiB，使用随机前缀创建新文件并将相对路径加入草稿。可预览不超过 768 KiB 的文本和常见位图。 |
 | Notifications | 网页打开期间，可接收本地任务结束、失败和审批通知。使用浏览器安装 PWA 后，离线可加载页面框架。Service Worker 不缓存 API 响应。 |
 
+NSH 网页的 `workspace/browse`、`workspace/tree`、`workspace/directory` 和 `workspace/known` 以 `--dir` 为根目录。工作区切换影响本进程的所有话题。提交任务时如指定了工作区，它必须和当前目录一致。`files/upload` 每次接收一个文件，最大 768 KiB。
+
 网页支持切换话题、运行中追加、停止、审批、回答预览和用量显示。Edit 仅可修改本进程仍有完整历史的已完成任务。归档记录只读。ACP 不支持历史编辑。
 
 网页用 `stream/ticket` 获取绑定登录会话、有效期 30 秒的一次性票据。`stream/ws` 推送变化后的任务快照，`notifications/ws` 推送最近 20 个任务的简要状态。连接不可用或选择远程端点时，任务状态改用 HTTP 轮询。

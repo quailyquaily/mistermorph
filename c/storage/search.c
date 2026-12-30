@@ -84,30 +84,44 @@ char *memory_search(morph_run *r, const char *args, void *data) {
     return out;
 }
 
-char *journal_search(morph_run *r, const char *args, void *data) {
-    (void)r;
-    sqlite3 *db = ((morph_state *)data)->journal;
+char *search_events(morph_state *state, const char *query, const char *domain, const char *since,
+                    const char *until, const char *ids, int limit, bool console) {
     const char *sql =
-        "SELECT json_patch(json_object('seq',seq,'id',id,'time',time,'domain',domain,'type',type,"
+        "SELECT CASE WHEN ?8 THEN json_object('seq',seq,'id',id,'time',time,'domain',domain,'type',type,"
+        "'audience',audience,'text',text,'trace',json_object('trace_id',trace_id,'runtime',runtime,'target',"
+        "target,'topic_id',topic_id,'task_id',task_id)) ELSE "
+        "json_patch(json_object('seq',seq,'id',id,'time',time,'domain',domain,'type',type,"
         "'text',CASE WHEN length(text)>300 THEN substr(text,1,300)||'…' ELSE text END),"
-        "json_object('task_id',nullif(task_id,''))) FROM journal_events WHERE text!='' "
+        "json_object('task_id',nullif(task_id,''))) END FROM journal_events WHERE text!='' "
         "AND (?1='' OR seq IN (SELECT rowid FROM journal_text WHERE journal_text MATCH ?1)) "
         "AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE instr(lower(text),lower(value))=0) "
         "AND (?3='' OR domain=?3) AND (?4='' OR at_ms>=round(unixepoch(?4,'subsec')*1000)) "
-        "AND (?5='' OR at_ms<round(unixepoch(?5,'subsec')*1000)) ORDER BY seq DESC LIMIT ?6";
+        "AND (?5='' OR at_ms<round(unixepoch(?5,'subsec')*1000)) "
+        "AND (?7='' OR instr(','||?7||',',','||id||',')>0) ORDER BY seq DESC LIMIT ?6";
+    sqlite3_stmt *q = NULL;
+    bool ok = !sqlite3_prepare_v2(state->journal, sql, -1, &q, NULL) && bind_words(q, query) &&
+              !sqlite3_bind_text(q, 3, domain ?: "", -1, SQLITE_STATIC) &&
+              !sqlite3_bind_text(q, 4, since ?: "", -1, SQLITE_STATIC) &&
+              !sqlite3_bind_text(q, 5, until ?: "", -1, SQLITE_STATIC) &&
+              !sqlite3_bind_int(q, 6, limit + 1) && !sqlite3_bind_text(q, 7, ids ?: "", -1, SQLITE_STATIC) &&
+              !sqlite3_bind_int(q, 8, console);
+    char *out = ok ? page(q, "events", limit) : NULL;
+    sqlite3_finalize(q);
+    return out;
+}
+
+char *journal_search(morph_run *r, const char *args, void *data) {
+    (void)r;
     yyjson_doc *d = yyjson_read(args, strlen(args), 0);
     V *v = yyjson_doc_get_root(d);
     int64_t n = yyjson_get_sint(yyjson_obj_get(v, "limit"));
-    int limit = n <= 0 ? 20 : n > 100 ? 100 : (int)n;
-    sqlite3_stmt *q = NULL;
-    bool ok = yyjson_is_obj(v) && !sqlite3_prepare_v2(db, sql, -1, &q, NULL) &&
-              bind_words(q, json_string(v, "query")) &&
-              !sqlite3_bind_text(q, 3, json_string(v, "domain") ?: "", -1, SQLITE_STATIC) &&
-              !sqlite3_bind_text(q, 4, json_string(v, "since") ?: "", -1, SQLITE_STATIC) &&
-              !sqlite3_bind_text(q, 5, json_string(v, "until") ?: "", -1, SQLITE_STATIC) &&
-              !sqlite3_bind_int(q, 6, limit + 1);
-    char *out = ok ? page(q, "events", limit) : NULL;
-    sqlite3_finalize(q);
+    char *out = yyjson_is_obj(v) ? search_events(data, json_string(v, "query"), json_string(v, "domain"),
+                                                 json_string(v, "since"), json_string(v, "until"), NULL,
+                                                 n <= 0    ? 20
+                                                 : n > 100 ? 100
+                                                           : (int)n,
+                                                 false)
+                                 : NULL;
     yyjson_doc_free(d);
     return out;
 }

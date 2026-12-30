@@ -26,6 +26,44 @@ int topic_change_route(morph_runtime *rt, const char *method, char *resource, co
     return status;
 }
 
+// A workspace is selected while idle. Submissions may confirm it, never switch it.
+static bool submission_workspace(morph_runtime *rt, V *root) {
+    V *dir = yyjson_obj_get(root, "workspace_dir");
+    if (!dir) return true;
+    const char *path = json_string(root, "workspace_dir");
+    pthread_mutex_lock(&rt->lock);
+    const char *active = rt->workspace && !eq(rt->workspace, ".") ? rt->workspace : rt->engine->cfg.directory;
+    bool ok = path && active && eq(path, active);
+    pthread_mutex_unlock(&rt->lock);
+    return ok;
+}
+
+static char *task_files(morph_runtime *rt, const char *text, V *files) {
+    if (!yyjson_is_arr(files) || !yyjson_arr_size(files) || yyjson_arr_size(files) > 32) return NULL;
+    size_t i, n;
+    V *item;
+    yyjson_arr_foreach(files, i, n, item) {
+        const char *path = json_string(item, "path");
+        if (!path || strncmp(path, "upload-", 7) || strlen(path) > 256 || strpbrk(path, "/\\\r\n") ||
+            !yyjson_equals_str(yyjson_obj_get(item, "dir_name"), "workspace_dir") ||
+            yyjson_obj_size(item) != 2)
+            return NULL;
+        struct stat st;
+        pthread_mutex_lock(&rt->lock);
+        int fd = workspace_open(rt->engine->dir, path, O_RDONLY);
+        pthread_mutex_unlock(&rt->lock);
+        if (fd < 0) return NULL;
+        bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1;
+        close(fd);
+        if (!ok) return NULL;
+    }
+    char *json = yyjson_val_write(files, 0, NULL), *prompt = NULL;
+    if (json && asprintf(&prompt, "%s\n\nAttached workspace files (paths for read_file)\n%s", text, json) < 0)
+        prompt = NULL;
+    free(json);
+    return prompt;
+}
+
 int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body, char **out) {
     char *query = strchr(resource, '?');
     if (query) *query++ = 0;
@@ -128,16 +166,19 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
             const char *timeout = json_string(root, "timeout");
             int ms = duration_ms(timeout);
             bool valid =
-                text && *text && (timeout ? ms > 0 : ms == 0) &&
-                !yyjson_get_bool(yyjson_obj_get(root, "incognito")) &&
-                !yyjson_obj_get(root, "workspace_dir") && !yyjson_obj_get(root, "file_references") &&
+                text && (*text || yyjson_obj_get(root, "file_references")) && (timeout ? ms > 0 : ms == 0) &&
+                !yyjson_get_bool(yyjson_obj_get(root, "incognito")) && submission_workspace(rt, root) &&
                 !yyjson_obj_get(root, "steer_target_child_id") && !yyjson_obj_get(root, "coder") &&
                 (timeout || !yyjson_obj_get(root, "timeout")) &&
                 (topic ? (*topic && strlen(topic) <= 128 &&
                           !topic[strspn(topic,
                                         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")])
                        : !yyjson_obj_get(root, "topic_id"));
-            char *key = valid ? morph_submit(rt, topic, text, ms) : NULL;
+            V *files = yyjson_obj_get(root, "file_references");
+            char *prompt = valid && files ? task_files(rt, text, files) : NULL;
+            if (files && !prompt) valid = false;
+            char *key = valid ? morph_submit(rt, topic, prompt ?: text, ms) : NULL;
+            free(prompt);
             yyjson_doc_free(doc);
             if (!key) return valid ? 503 : 400;
             *out = morph_task_json(rt, key, false);
@@ -216,6 +257,7 @@ static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, con
         return post || change ? 404 : console_asset(fd, o, resource, *head);
     const char *bearer = NULL, *ws_key = NULL;
     bool ws = false, version13 = false;
+    const char *boundary = NULL;
     bool seen = false;
     size_t len = 0;
     while ((line = strtok_r(NULL, "\r\n", &save))) {
@@ -226,6 +268,13 @@ static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, con
         if (!strcasecmp(line, "Authorization")) {
             if (bearer || strncmp(value, "Bearer ", 7)) return 401;
             bearer = value + 7;
+        } else if (!strcasecmp(line, "Content-Type") && !strncasecmp(value, "multipart/form-data;", 20)) {
+            if (boundary || local || !post || strncmp(resource, "api/proxy?", 10)) return 400;
+            const char *param = value + 20;
+            param += strspn(param, " \t");
+            if (strncasecmp(param, "boundary=", 9)) return 400;
+            boundary = param + 9;
+            if (!*boundary || strlen(boundary) > 70) return 400;
         } else if (!strcasecmp(line, "Sec-WebSocket-Key"))
             ws_key = value;
         else if (!strcasecmp(line, "Upgrade"))
@@ -255,11 +304,15 @@ static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, con
         have += n;
     }
     data[have] = 0;
-    int status = have == len && !memchr(data, 0, len)
-                     ? (local ? (change ? topic_change_route(rt, method, path + 9, data, out)
-                                        : runtime_route(rt, post, path + 9, data, out))
-                              : console_api(fd, rt, host, o, token, bearer, method, resource + 4, data, out))
-                     : 400;
+    bool valid = have == len && (boundary ? len >= strlen(boundary) + 4 && !memcmp(data, "--", 2) &&
+                                                !memcmp(data + 2, boundary, strlen(boundary)) &&
+                                                !memcmp(data + 2 + strlen(boundary), "\r\n", 2)
+                                          : !memchr(data, 0, len));
+    int status = have == len && valid ? (local ? (change ? topic_change_route(rt, method, path + 9, data, out)
+                                                         : runtime_route(rt, post, path + 9, data, out))
+                                               : console_api(fd, rt, host, o, token, bearer, method,
+                                                             resource + 4, data, boundary ? len : 0, out))
+                                      : 400;
     free(data);
     return status;
 }

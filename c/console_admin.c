@@ -213,43 +213,132 @@ done:
     return status;
 }
 
+static int switch_workspace(morph_runtime *rt, const char *path, char **out) {
+    morph_engine *e = rt->engine;
+    if (e->dir < 0 || e->acp_config) return 403;
+    if (!path || strlen(path) > 1024 || strpbrk(path, "\r\n")) return 400;
+    if (!*path) path = ".";
+    // Anchor all switches to the descriptor opened at startup, even if
+    // another process renames a directory during the session.
+    if (rt->workspace_root < 0) rt->workspace_root = fcntl(e->dir, F_DUPFD_CLOEXEC, 3);
+    int root = fcntl(rt->workspace_root, F_DUPFD_CLOEXEC, 3);
+    if (root < 0) return 404;
+    int fd = root;
+    if (!eq(path, ".")) {
+        fd = workspace_open(root, path, O_RDONLY | O_DIRECTORY);
+        close(root);
+    }
+    if (fd < 0) return 404;
+    char *name = strdup(path);
+    pthread_mutex_lock(&rt->lock);
+    bool busy = false;
+    for (task *t = rt->first; t; t = t->next)
+        if (t->status < DONE) busy = true;
+    if (!busy && name) {
+        close(e->dir);
+        e->dir = fd;
+        free(rt->workspace);
+        rt->workspace = name;
+    }
+    pthread_mutex_unlock(&rt->lock);
+    if (busy || !name) {
+        close(fd);
+        free(name);
+        return 409;
+    }
+    *out = morph_settings_json(rt, true);
+    return 200;
+}
+
+static int save_upload(int dir, const char *name, const void *data, size_t len, char path[256]) {
+    if (dir < 0) return 403;
+    if (!name || !*name || strlen(name) > 160 || *name == '.' || strpbrk(name, "/\\\r\n") || !len) return 400;
+    if (len > 768 * 1024) return 413;
+    char salt[65];
+    if (!random_hex_32(salt)) return 500;
+    snprintf(path, 256, "upload-%.16s-%s", salt, name);
+    int fd = workspace_open(dir, path, O_WRONLY | O_CREAT | O_EXCL);
+    if (fd < 0) return 500;
+    size_t at = 0;
+    while (at < len) {
+        ssize_t n = write(fd, (const char *)data + at, len - at);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        at += n;
+    }
+    if (close(fd) || at != len) {
+        unlinkat(dir, path, 0);
+        return 500;
+    }
+    return 200;
+}
+
+// NSH sends one file per multipart request. Bound each part before reading
+// headers, and keep file bytes separate from the NUL-terminated JSON routes.
+static int upload_form(morph_runtime *rt, const char *body, size_t len, char **out) {
+    const char *end = body + len, *first = memmem(body, len, "\r\n", 2);
+    if (!first || first - body > 72 || first - body < 3) return 400;
+    char marker[75] = "\r\n";
+    size_t width = 2 + (size_t)(first - body);
+    memcpy(marker + 2, body, width - 2);
+    const char *p = first + 2, *file = NULL;
+    size_t bytes = 0;
+    char name[161] = {0};
+    for (int part = 0;; part++) {
+        if (part >= 8 || p >= end) return 400;
+        const char *headers = memmem(p, end - p, "\r\n\r\n", 4);
+        if (!headers || headers - p > 4096 || memchr(p, 0, headers - p)) return 400;
+        const char *data = headers + 4, *next = memmem(data, end - data, marker, width);
+        if (!next) return 400;
+        char *h = strndup(p, headers - p);
+        if (!h) return 500;
+        char *field = strstr(h, "name=\"files\""), *filename = strstr(h, "filename=\"");
+        bool valid = true;
+        if (field || filename) {
+            valid = field && filename && !file;
+            if (valid) {
+                filename += 10;
+                char *stop = strchr(filename, '"');
+                valid = stop && stop > filename && stop - filename <= 160;
+                if (valid) memcpy(name, filename, stop - filename);
+                file = data;
+                bytes = next - data;
+            }
+        } else if (strstr(h, "name=\"workspace_dir\"") && next > data) {
+            const char *active =
+                rt->workspace && !eq(rt->workspace, ".") ? rt->workspace : rt->engine->cfg.directory;
+            valid = active && strlen(active) == (size_t)(next - data) && !memcmp(data, active, next - data);
+        }
+        free(h);
+        if (!valid) return 400;
+        p = next + width;
+        if (end - p < 2) return 400;
+        if (!memcmp(p, "--", 2)) break;
+        if (memcmp(p, "\r\n", 2)) return 400;
+        p += 2;
+    }
+    if (!file) return 400;
+    char target[256];
+    int rc = save_upload(rt->engine->dir, name, file, bytes, target);
+    if (rc != 200) return rc;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *root = yyjson_mut_obj(d), *item = yyjson_mut_arr_add_obj(d, yyjson_mut_obj_add_arr(d, root, "files"));
+    yyjson_mut_obj_add_str(d, item, "name", name);
+    yyjson_mut_obj_add_str(d, item, "path", target);
+    yyjson_mut_obj_add_str(d, item, "dir_name", "workspace_dir");
+    yyjson_mut_obj_add_uint(d, item, "size_bytes", bytes);
+    *out = yyjson_mut_val_write(root, 0, NULL);
+    yyjson_mut_doc_free(d);
+    if (!*out) unlinkat(rt->engine->dir, target, 0);
+    return *out ? 200 : 500;
+}
+
 static int workspace(morph_runtime *rt, const char *resource, V *v, char **out) {
     morph_engine *e = rt->engine;
     if (e->dir < 0 || e->acp_config) return 403;
     const char *path = json_string(v, "path");
     if (!path || !*path || strlen(path) > 1024 || strpbrk(path, "\r\n")) return 400;
-    if (eq(resource, "workspace")) {
-        // Anchor all switches to the descriptor opened at startup, even if
-        // another process renames a directory during the session.
-        if (rt->workspace_root < 0) rt->workspace_root = fcntl(e->dir, F_DUPFD_CLOEXEC, 3);
-        int root = fcntl(rt->workspace_root, F_DUPFD_CLOEXEC, 3);
-        if (root < 0) return 404;
-        int fd = root;
-        if (!eq(path, ".")) {
-            fd = workspace_open(root, path, O_RDONLY | O_DIRECTORY);
-            close(root);
-        }
-        if (fd < 0) return 404;
-        char *name = strdup(path);
-        pthread_mutex_lock(&rt->lock);
-        bool busy = false;
-        for (task *t = rt->first; t; t = t->next)
-            if (t->status < DONE) busy = true;
-        if (!busy && name) {
-            close(e->dir);
-            e->dir = fd;
-            free(rt->workspace);
-            rt->workspace = name;
-        }
-        pthread_mutex_unlock(&rt->lock);
-        if (busy || !name) {
-            close(fd);
-            free(name);
-            return 409;
-        }
-        *out = morph_settings_json(rt, true);
-        return 200;
-    }
+    if (eq(resource, "workspace")) return switch_workspace(rt, path, out);
     bool upload = eq(resource, "attachments");
     const size_t cap = 768 * 1024;
     unsigned char *raw = malloc(cap + 1);
@@ -260,25 +349,11 @@ static int workspace(morph_runtime *rt, const char *resource, V *v, char **out) 
     char *base = NULL;
     if (upload) {
         const char *data = json_string(v, "data");
-        char salt[65];
-        if (strlen(path) > 160 || *path == '.' || strpbrk(path, "/\\") || !data || !*data ||
-            mbedtls_base64_decode(raw, cap, &len, (const unsigned char *)data, strlen(data)) || !len ||
-            !random_hex_32(salt))
+        if (!data || mbedtls_base64_decode(raw, cap, &len, (const unsigned char *)data, strlen(data)))
             goto done;
-        snprintf(target, sizeof target, "upload-%.16s-%s", salt, path);
+        status = save_upload(e->dir, path, raw, len, target);
+        if (status != 200) goto done;
         path = target;
-        fd = workspace_open(e->dir, path, O_WRONLY | O_CREAT | O_EXCL);
-        if (fd < 0) goto done;
-        size_t off = 0;
-        while (off < len) {
-            ssize_t k = write(fd, raw + off, len - off);
-            if (k <= 0) {
-                unlinkat(e->dir, path, 0);
-                status = 500;
-                goto done;
-            }
-            off += k;
-        }
     } else {
         fd = workspace_open(e->dir, path, O_RDONLY);
         struct stat st;
@@ -392,8 +467,134 @@ bool decode_component(char *s) {
     return true;
 }
 
+static int workspace_route(morph_runtime *rt, const cli_options *o, const char *method, char *resource,
+                           const char *body, char **out) {
+    bool read = eq(method, "GET") || eq(method, "HEAD");
+    char *query = strchr(resource, '?');
+    if (query) *query++ = 0;
+    if (eq(resource, "workspace")) {
+        if (read) {
+            *out = morph_settings_json(rt, true);
+            return *out ? 200 : 500;
+        }
+        if (!eq(method, "PUT")) return 405;
+        yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+        int status = switch_workspace(rt, json_string(yyjson_doc_get_root(doc), "workspace_dir"), out);
+        yyjson_doc_free(doc);
+        return status;
+    }
+    bool browse = eq(resource, "workspace/browse"), tree = eq(resource, "workspace/tree"),
+         known = eq(resource, "workspace/known"), create = eq(resource, "workspace/directory");
+    if (!browse && !tree && !known && !create) return 404;
+    if ((create && !eq(method, "POST")) || ((tree || browse) && !read)) return 405;
+    const char *path = "";
+    bool hidden = false;
+    while (query) {
+        char *arg = strsep(&query, "&"), *key = strsep(&arg, "=");
+        if (!arg || !decode_component(arg)) return 400;
+        if (eq(key, "path"))
+            path = arg;
+        else if (eq(key, "show_hidden"))
+            hidden = eq(arg, "true");
+        else if (!eq(key, "topic_id"))
+            return 400;
+    }
+    morph_engine *engine = rt->engine;
+    int root = tree || rt->workspace_root < 0 ? engine->dir : rt->workspace_root;
+    if (root < 0 || engine->acp_config) return 403;
+    yyjson_doc *input = eq(method, "POST") ? yyjson_read(body, strlen(body), 0) : NULL;
+    V *v = yyjson_doc_get_root(input);
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *reply = yyjson_mut_obj(d);
+    int status = 400;
+    if (create) path = json_string(v, "parent_path") ?: "";
+    if (known && eq(method, "POST")) path = json_string(v, "path");
+    if (!path || strlen(path) > 1024) goto done;
+    if (known) {
+        char *file = NULL;
+        yyjson_mut_doc *registry = console_registry(o, "console/workspaces.json", &file);
+        J *recent = yyjson_mut_doc_get_root(registry), *value;
+        size_t i, n;
+        status = 500;
+        if (!recent) goto cleanup;
+        if (!read) {
+            bool add = eq(method, "POST");
+            status = 400;
+            if (!*path || (!add && !eq(method, "DELETE"))) goto cleanup;
+            if (add) {
+                int fd = workspace_open(root, path, O_DIRECTORY | O_RDONLY);
+                if (fd < 0) {
+                    status = 404;
+                    goto cleanup;
+                }
+                close(fd);
+            }
+            each(recent, i, n, value) if (yyjson_mut_equals_str(value, path)) {
+                yyjson_mut_arr_remove(recent, i);
+                break;
+            }
+            if (add) {
+                yyjson_mut_arr_prepend(recent, yyjson_mut_str(registry, path));
+                if (count(recent) > 64) yyjson_mut_arr_remove_last(recent);
+            }
+            if (!console_save(file, recent)) {
+                status = 500;
+                goto cleanup;
+            }
+        }
+        J *items = yyjson_mut_obj_add_arr(d, reply, "workspaces");
+        for (i = 0; i <= count(recent); i++) {
+            const char *name = i ? yyjson_mut_get_str(at(recent, i - 1)) : ".";
+            if (!name) continue;
+            int fd = i ? workspace_open(root, name, O_DIRECTORY | O_RDONLY) : -1;
+            J *row = yyjson_mut_arr_add_obj(d, items);
+            yyjson_mut_obj_add_strcpy(d, row, "path", name);
+            yyjson_mut_obj_add_bool(d, row, "exists", !i || fd >= 0);
+            yyjson_mut_arr_add_str(d, yyjson_mut_obj_add_arr(d, row, "kinds"), i ? "recent" : "default");
+            if (fd >= 0) close(fd);
+        }
+        status = 200;
+    cleanup:
+        yyjson_mut_doc_free(registry);
+        free(file);
+    } else {
+        if (eq(path, ".")) path = "";
+        int fd = *path ? workspace_open(root, path, O_DIRECTORY | O_RDONLY)
+                       : openat(root, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            status = 404;
+            goto done;
+        }
+        if (create) {
+            const char *name = json_string(v, "name");
+            if (name && *name && !eq(name, ".") && !eq(name, "..") && !strpbrk(name, "/\\\r\n")) {
+                char *child = NULL;
+                if (asprintf(&child, "%s%s%s", path, *path ? "/" : "", name) < 0)
+                    status = 500;
+                else if (mkdirat(fd, name, 0700))
+                    status = errno == EEXIST ? 409 : 400;
+                else {
+                    yyjson_mut_obj_add_strcpy(d, reply, "path", child);
+                    status = 200;
+                }
+                free(child);
+            }
+            close(fd);
+        } else
+            status = directory_entries(fd, path, browse ? WORKSPACE_DIRS : WORKSPACE_TREE, hidden, d, reply);
+    }
+done:
+    if (status == 200) {
+        *out = yyjson_mut_val_write(reply, 0, NULL);
+        if (!*out) status = 500;
+    }
+    yyjson_mut_doc_free(d);
+    yyjson_doc_free(input);
+    return status;
+}
+
 int console_proxy(int fd, morph_runtime *rt, const cli_options *o, const char *method, char *resource,
-                  const char *body, char **out) {
+                  const char *body, size_t multipart, char **out) {
     char *q = strchr(resource, '?'), *ref = NULL, *path = NULL;
     if (!q) return 400;
     *q++ = 0;
@@ -413,6 +614,10 @@ int console_proxy(int fd, morph_runtime *rt, const cli_options *o, const char *m
         return 400;
     bool post = eq(method, "POST"), read = eq(method, "GET") || eq(method, "HEAD");
     if (download && !read) return 405;
+    if (multipart) {
+        if (!post || !eq(ref, LOCAL_ENDPOINT) || !eq(path, "files/upload")) return 400;
+        return upload_form(rt, body, multipart, out);
+    }
     if (!eq(ref, LOCAL_ENDPOINT))
         return paired_proxy(o, ref, read ? "GET" : method, path, read ? NULL : body, out);
     if (!strncmp(path, "shutdown", 8)) return 403;
@@ -423,6 +628,8 @@ int console_proxy(int fd, morph_runtime *rt, const cli_options *o, const char *m
         return console_asset(fd, &files, image, eq(method, "HEAD"));
     }
     if (download) return 404;
+    if (eq(path, "workspace") || !strncmp(path, "workspace?", 10) || !strncmp(path, "workspace/", 10))
+        return workspace_route(rt, o, method, path, body, out);
     if (read && (!strncmp(path, "logs/", 5) || !strncmp(path, "audit/", 6)))
         return console_logs(o, path, out);
     if (eq(path, "llm/profiles") && read) return console_settings(o, false, NULL, path, out);

@@ -363,7 +363,13 @@ char *morph_settings_json(morph_runtime *rt, bool workspace) {
         yyjson_mut_obj_add_str(d, llm, "model", cfg->model.model);
         yyjson_mut_obj_add_str(d, llm, "provider", cfg->acp_config ? "acp" : cfg->model.provider ?: "openai");
     }
-    yyjson_mut_obj_add_str(d, config, "workspace_dir", cfg->directory ?: "");
+    bool attached = workspace && rt->workspace && !eq(rt->workspace, ".");
+    yyjson_mut_obj_add_str(d, config, "workspace_dir", attached ? rt->workspace : cfg->directory ?: "");
+    if (workspace)
+        yyjson_mut_obj_add_str(d, config, "source",
+                               attached         ? "attachment"
+                               : cfg->directory ? "default"
+                                                : "none");
     yyjson_mut_obj_add_str(d, config, "relative_dir", rt->workspace ?: ".");
     char *out = yyjson_mut_val_write(o, 0, NULL);
     yyjson_mut_doc_free(d);

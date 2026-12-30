@@ -155,6 +155,9 @@ def listener(binary, *args, secondary=False):
                 admin("setup/file?key=soul",{"content":"Second"},method="PUT")
                 assert proxy("/persona/files/soul.md")["content"]=="Second"
                 assert isinstance(proxy("/contacts/list")["items"],list)
+                assert isinstance(proxy("/contacts/chat-profile")["items"],list)
+                assert isinstance(proxy("/journal/search?q=sample&limit=5")["events"],list)
+                assert isinstance(proxy("/todo/runs")["runs"],list)
                 assert isinstance(proxy("/memories")["items"],list)
                 tasks = proxy("/todo/tasks")
                 assert isinstance(tasks["tasks"],list)
@@ -184,7 +187,12 @@ def listener(binary, *args, secondary=False):
             assert agent["llm"]["abilities"]==["chat"]
             assert json.loads(Path("console-test.json").read_text())["max_steps"] == 23
             admin("settings/config", {"changes":{"max_steps":-1}}, 400)
-            Path("uploads").mkdir()
+            assert proxy("/workspace/directory",{"name":"uploads","parent_path":""})["path"]=="uploads"
+            assert any(row["path"]=="uploads" for row in proxy("/workspace/browse")["items"])
+            assert proxy("/workspace/known",{"path":"uploads"})["workspaces"][1]["path"]=="uploads"
+            assert len(proxy("/workspace/known?path=uploads",method="DELETE")["workspaces"])==1
+            assert proxy("/workspace",{"workspace_dir":"uploads","topic_id":"web"},"PUT")["workspace_dir"]=="uploads"
+            assert proxy("/workspace/tree?topic_id=web")["items"]==[]
             admin("workspace", {"path":"uploads"})
             file = admin("attachments", {"path":"sample.txt","data":"SGk="})
             assert admin("artifacts/preview", {"path":file["path"]})["data"]=="SGk="
@@ -193,6 +201,17 @@ def listener(binary, *args, secondary=False):
             assert admin("settings/auto-update", {"auto_update":{"enabled":True}},method="PUT")["auto_update"]["enabled"]
             assert not admin("settings/auto-update", {"reset":["auto_update.enabled"]},method="PUT")["auto_update"]["enabled"]
             admin("workspace", {"path":"."})
+            form = (b'--fixture\r\nContent-Disposition: form-data; name="files"; filename="sample.bin"\r\n'
+                    b'Content-Type: application/octet-stream\r\n\r\na\0b\r\n--fixture--\r\n')
+            conn = HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("POST","/app/api/proxy?endpoint=ep_console_local&uri=%2Ffiles%2Fupload",form,
+                         {"Authorization":"Bearer "+key,"Content-Type":"multipart/form-data; boundary=fixture"})
+            reply = conn.getresponse()
+            assert reply.status == 200, reply.read()
+            attachment = json.loads(reply.read())["files"][0]
+            conn.close()
+            assert Path(attachment["path"]).read_bytes() == b"a\0b"
+            request.attachment = {"dir_name":attachment["dir_name"],"path":attachment["path"]}
             ref = {"endpoint_ref":"test","url":"https://example.invalid","code":"A"*43}
             assert ref["code"] not in str(admin("endpoints",ref))
             admin("proxy", {"endpoint_ref":"test","path":"shutdown"}, 400)
@@ -475,7 +494,8 @@ def check(binary, mock):
             text=True, capture_output=True, timeout=8)
         assert remote.returncode == 0 and remote.stdout == "ok\nok\n", remote
         assert [m["content"] for m in mock.log[-1]["messages"][1:]] == ["first", "ok", "next"]
-        submitted = api.proxy("/tasks", {"task":"web","topic_id":"web-proxy","trigger":"console_chat"})
+        submitted = api.proxy("/tasks", {"task":"web","topic_id":"web-proxy","trigger":"console_chat",
+                                        "workspace_dir":".","file_references":[api.attachment]})
         wait(submitted)
         assert api.proxy("/tasks?topic_id=web-proxy")["items"][0]["id"] == submitted["id"]
     if os.getenv("WITH_SQLITE") != "0":

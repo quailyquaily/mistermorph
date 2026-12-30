@@ -1,6 +1,7 @@
 #include "cli.h"
 #include "src/internal.h"
 #include <errno.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <ctype.h>
@@ -85,4 +86,51 @@ bool write_atomic_at(int dir, const char *path, const char *text, int mode) {
     }
     free(tmp);
     return ok;
+}
+
+// Consumes fd. The caller opens it below a trusted directory descriptor.
+int directory_entries(int fd, const char *path, enum directory_view view, bool hidden, yyjson_mut_doc *doc,
+                      J *result) {
+    DIR *dir = fdopendir(fd);
+    if (!dir) {
+        close(fd);
+        return 500;
+    }
+    J *items = yyjson_mut_obj_add_arr(doc, result, view == SKILL_FILES ? "entries" : "items");
+    int status = 200;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        const char *name = entry->d_name;
+        if (eq(name, ".") || eq(name, "..") || (!hidden && *name == '.')) continue;
+        struct stat st;
+        if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW)) continue;
+        bool folder = S_ISDIR(st.st_mode);
+        if (view != SKILL_FILES && !folder && (view == WORKSPACE_DIRS || !S_ISREG(st.st_mode))) continue;
+        if (count(items) >= 2048) {
+            status = 413;
+            break;
+        }
+        J *item = yyjson_mut_arr_add_obj(doc, items);
+        yyjson_mut_obj_add_strcpy(doc, item, "name", name);
+        if (view == SKILL_FILES) {
+            yyjson_mut_obj_add_str(doc, item, "kind",
+                                   S_ISLNK(st.st_mode) ? "symlink"
+                                   : folder            ? "dir"
+                                                       : "file");
+            yyjson_mut_obj_add_int(doc, item, "size", st.st_size);
+        } else {
+            char *child;
+            if (asprintf(&child, "%s%s%s", path, *path ? "/" : "", name) < 0) {
+                status = 500;
+                break;
+            }
+            yyjson_mut_obj_add_strcpy(doc, item, "path", child);
+            free(child);
+            yyjson_mut_obj_add_bool(doc, item, "is_dir", folder);
+            yyjson_mut_obj_add_bool(doc, item, "has_children", folder);
+            yyjson_mut_obj_add_int(doc, item, "size_bytes", st.st_size);
+        }
+    }
+    closedir(dir);
+    return status;
 }

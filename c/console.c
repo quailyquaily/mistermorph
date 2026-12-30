@@ -321,7 +321,8 @@ int console_tick(morph_runtime *rt) {
 }
 
 int console_api(int fd, morph_runtime *rt, endpoint *host, cli_options *o, const char *token,
-                const char *bearer, const char *method, char *resource, const char *body, char **out) {
+                const char *bearer, const char *method, char *resource, const char *body, size_t multipart,
+                char **out) {
     bool post = eq(method, "POST");
     bool change = eq(method, "PUT") || eq(method, "DELETE") || eq(method, "PATCH");
     if (change && strncmp(resource, "topics/", 7) && strncmp(resource, "proxy?", 6) &&
@@ -407,7 +408,7 @@ int console_api(int fd, morph_runtime *rt, endpoint *host, cli_options *o, const
     if (!strncmp(resource, "auth/codex/", 11) || !strncmp(resource, "auth/xai/", 9))
         return console_oauth(o, post, resource, body, out);
     if (!strncmp(resource, "proxy?", 6) || !strncmp(resource, "proxy/download?", 15))
-        return console_proxy(fd, rt, o, method, resource, body, out);
+        return console_proxy(fd, rt, o, method, resource, body, multipart, out);
     if (eq(resource, "settings/agent/models") || eq(resource, "settings/agent/test"))
         return post ? console_model_check(o, eq(resource, "settings/agent/models"), body, out) : 405;
     if (eq(resource, "settings/auto-update/check") || !strncmp(resource, "settings/auto-update/check?", 27))

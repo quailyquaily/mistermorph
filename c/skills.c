@@ -1,4 +1,3 @@
-#include <dirent.h>
 #include <mbedtls/sha256.h>
 #include "cli.h"
 #include "src/transport.h"
@@ -129,33 +128,7 @@ static int skill_preview(int root, const char *path, bool list, yyjson_mut_doc *
     int fd = *path ? workspace_open(root, path, O_RDONLY | (list ? O_DIRECTORY : 0)) : dup(root);
     if (fd < 0) return 404;
     yyjson_mut_obj_add_str(doc, result, "path", path);
-    if (list) {
-        DIR *dir = fdopendir(fd);
-        if (!dir) {
-            close(fd);
-            return 500;
-        }
-        J *items = yyjson_mut_obj_add_arr(doc, result, "entries");
-        struct dirent *entry;
-        while ((entry = readdir(dir))) {
-            if (entry->d_name[0] == '.') continue;
-            struct stat st;
-            if (fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW)) continue;
-            if (count(items) >= 2048) {
-                closedir(dir);
-                return 413;
-            }
-            J *item = yyjson_mut_arr_add_obj(doc, items);
-            yyjson_mut_obj_add_strcpy(doc, item, "name", entry->d_name);
-            yyjson_mut_obj_add_str(doc, item, "kind",
-                                   S_ISLNK(st.st_mode)   ? "symlink"
-                                   : S_ISDIR(st.st_mode) ? "dir"
-                                                         : "file");
-            yyjson_mut_obj_add_int(doc, item, "size", st.st_size);
-        }
-        closedir(dir);
-        return 200;
-    }
+    if (list) return directory_entries(fd, path, SKILL_FILES, false, doc, result);
     struct stat st;
     int status = 404;
     if (!fstat(fd, &st) && S_ISREG(st.st_mode)) {

@@ -29,6 +29,8 @@ void *raw_deflate(const char *, size_t *);
 char *raw_inflate(const void *, size_t);
 char *index_text(const char *, const char *, V *);
 char *memory_search(morph_run *, const char *, void *);
+char *search_events(morph_state *, const char *, const char *, const char *, const char *, const char *, int,
+                    bool);
 char *journal_search(morph_run *, const char *, void *);
 char *journal_read(morph_run *, const char *, void *);
 #endif

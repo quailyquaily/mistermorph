@@ -73,7 +73,8 @@ int console_tick(morph_runtime *);
 bool decode_component(char *);
 int console_update_check(char *, char **);
 int console_logs(const cli_options *, char *, char **);
-int console_proxy(int, morph_runtime *, const cli_options *, const char *, char *, const char *, char **);
+int console_proxy(int, morph_runtime *, const cli_options *, const char *, char *, const char *, size_t,
+                  char **);
 int console_state(const cli_options *, const char *, char *, const char *, char **);
 bool console_hash_password(const char *, char[64]);
 int endpoint_preferences(const cli_options *, yyjson_mut_doc *, yyjson_mut_val *, yyjson_val *, int);
@@ -86,7 +87,7 @@ int console_asset(int, const cli_options *, char *, bool);
 void console_oauth_stop(void);
 int console_oauth(const cli_options *, bool, const char *, const char *, char **);
 int console_api(int, morph_runtime *, endpoint *, cli_options *, const char *, const char *, const char *,
-                char *, const char *, char **);
+                char *, const char *, size_t, char **);
 int topic_change_route(morph_runtime *, const char *, char *, const char *, char **);
 int runtime_route(morph_runtime *, bool, char *, const char *, char **);
 bool paired_resource(const char *, const char *);
@@ -126,6 +127,8 @@ extern const char default_soul[];
 bool install_state(const char *, const char *);
 int install_skills(cli_options *);
 int console_skills(const morph_config *, bool, const char *, char *, const char *, char **);
+enum directory_view { SKILL_FILES, WORKSPACE_TREE, WORKSPACE_DIRS };
+int directory_entries(int, const char *, enum directory_view, bool, yyjson_mut_doc *, yyjson_mut_val *);
 bool write_atomic_at(int, const char *, const char *, int);
 int console_model_check(const cli_options *, bool, const char *, char **);
 int benchmark(cli_options *, yyjson_doc *);
