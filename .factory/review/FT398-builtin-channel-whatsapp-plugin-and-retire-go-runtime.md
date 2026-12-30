@@ -1,6 +1,6 @@
 ---
 branch: factory/FT398-builtin-channel-whatsapp-plugin-and-retire-go-runtime
-round: 1
+round: 2
 ---
 # Replace native Go WhatsApp runtime with built-in channel-whatsapp JS plugin
 
@@ -77,3 +77,21 @@ notes:
 - [P2] cmd/mistermorph/pluginscmd/channel.go:151, internal/channelruntime/pluginchannel/runtime.go:1037: server.relay with no local listen address worked on the old Go runtime (accountdm started the daemon server when ServerListen != "" || ServerRelay.Enabled, and daemonruntime.StartServer supports relay-only); the plugin path never passes ServerRelay and only starts when ServerListen is non-empty. Remote access via relay-only config is lost on upgrade; keep existing relay behaviour.
 - [P2] internal/plugins/builtin/channel-whatsapp/channel.js:683-696: send_photo/send voice upload over the per-type limit without downgrade: host only enforces the manifest 16 MiB cap, so a >5 MiB JPEG/PNG still goes as image; old Go runtime downgraded an over-limit image to document (whatsappapi.MaxBytesFor). Outbound media must respect per-type limits (image 5 MiB, document 16 MiB).
 - Tests (coder, manager-verified paths): gofmt clean, go vet pass, go test ./... 186 packages pass 0 fail, nsh check pass, web/console-nsh/scripts/test.sh 278 files 0 failed. node --test lib/core/config-field-groups.test.mjs fails identically on origin/master (de7c37761) and HEAD (console.away_recap.quiet_minutes) — pre-existing, not a branch finding. No installs beyond pinned deps (nsh-extra built in isolation). Not checked: live WhatsApp, real relay tunnel, browser UI by hand (automated Chrome tests ran), same-name takeover executed live (code-path verified).
+
+## factory · 2026-12-30 15:08
+Fix round 2 built on `factory/FT398-builtin-channel-whatsapp-plugin-and-retire-go-runtime` (1 commit on `d987e3f9b`, head `aac2fc1a0`, pushed). The single P1 finding from the 2026-12-30 12:40 review is fixed at its root cause; the earlier plan stands with no replan. The P2 notes (relay-only server, send_photo per-type downgrade) were left out of scope.
+
+1. Built-in identity is now explicit, not name-based: `Plugin.Builtin` is set only when `Store.Load` loads a canonical active built-in record unpacked from `builtinFS`; `withBuiltins` canonicalizes `r.Builtin` records and `Store.Root` prioritizes `r.Builtin`, so a persisted built-in index entry cannot divert its root via `Source`/`Linked`/`Subdir`.
+2. The `strings.EqualFold(name, pluginName)` skip is removed from `builtinChannelClaim`. That check only applies to non-built-in plugins (`!r.Builtin`, local folders via new `Store.LoadDir`, install previews), so a pre-upgrade installed plugin named `channel-whatsapp` kept non-built-in by `withBuiltins`, or a same-named local folder, can no longer bypass the WhatsApp channel claim guard. Local folders stay `Builtin: false` and no longer inherit stored secrets belonging to a built-in (or different installed) plugin of the same name (`readStoredConfigForPlugin`).
+3. New `Store.LoadBuiltin` loads only the genuine compiled-in built-in record (clear shadowed-plugin error if a non-built-in record occupies the name; respects disabled state). `morph whatsapp` binds via `pluginscmd.RunBuiltinChannel` (`Builtin: true`) and never resolves a cwd folder or installed record.
+4. Legacy credential gating is strict: `whatsapplegacy.IsBuiltin` gates `Apply`, `FallbackKeys` and `LoadPlugin`, plus the managed-runtime legacy limit check, on `p.Builtin && p.Name == "channel-whatsapp" && channel id == "whatsapp"` — not name or channel id alone.
+
+Decisions: if a pre-upgrade non-built-in `channel-whatsapp` record is present, `LoadBuiltin` fails with an actionable shadowed-plugin message (`morph plugins remove channel-whatsapp`) rather than silently sharing data/config dirs with the non-built-in record. No `web/console-nsh` or config schema files changed this round, so `nsh check`/`test.sh` were not re-run.
+
+Installs: none.
+
+Tests: manager re-ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` — exit 0, all packages ok. New/updated tests cover both finding paths: (a) same-named local folder (`./channel-whatsapp`, `./whatsapp`) ignored by `morph whatsapp`, rejected by `morph plugins channel`, denied legacy token and stored built-in secrets; (b) pre-upgrade installed non-built-in `channel-whatsapp` stripped of the claim on `Store.Load`, refused by `LoadBuiltin`/`whatsapplegacy.LoadPlugin`/`morph whatsapp`/managed/console resolution. Known pre-existing `config-field-groups.test.mjs` failure on base not chased.
+
+Not checked: live WhatsApp Agent Platform traffic (offline tests only); Console not viewed in a browser.
+
+Written outside worktree/TMPDIR: coder wrote only standard Go caches and Antigravity conversation logs under `~/.gemini/antigravity-cli/brain/...` (outside paths recorded during the run).
