@@ -2,8 +2,11 @@ package pluginchannel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -24,7 +27,7 @@ type telegramInbox struct {
 	handled  []string       // message ids, in the order they were taken
 }
 
-func startTelegramInbox(t *testing.T, mock *telegramMock, plugin *plugins.Plugin, prev *telegramInbox) *telegramInbox {
+func startTelegramInbox(t *testing.T, mock *telegramMock, plugin *plugins.Plugin, prev *telegramInbox, extraCfg ...map[string]any) *telegramInbox {
 	t.Helper()
 	in := &telegramInbox{t: t, blocked: map[string]bool{}, attempts: map[string]int{}}
 	if prev != nil {
@@ -34,9 +37,15 @@ func startTelegramInbox(t *testing.T, mock *telegramMock, plugin *plugins.Plugin
 		}
 		prev.mu.Unlock()
 	}
+	cfg := map[string]any{"bot_token": telegramTestToken, "base_url": mock.srv.URL, "poll_timeout_seconds": 1}
+	for _, extra := range extraCfg {
+		for k, v := range extra {
+			cfg[k] = v
+		}
+	}
 	host, err := startJSHost(context.Background(), jsHostOptions{
 		Plugin:       plugin,
-		Config:       map[string]any{"bot_token": telegramTestToken, "base_url": mock.srv.URL, "poll_timeout_seconds": 1},
+		Config:       cfg,
 		FileCacheDir: t.TempDir(),
 		OnDeliver: func(_ context.Context, ev InboundEvent) error {
 			in.mu.Lock()
@@ -100,17 +109,18 @@ func TestTelegramPluginKeepsAnUpdateItCouldNotHandle(t *testing.T) {
 	plugin := loadTelegramPlugin(t)
 	bobDM := map[string]any{"id": 6, "type": "private"}
 
-	in := startTelegramInbox(t, mock, plugin, nil)
+	fastRetry := map[string]any{"_retry_base_ms": 30, "_retry_max_ms": 120}
+	in := startTelegramInbox(t, mock, plugin, nil, fastRetry)
 	in.block("5", true)
 	mock.push("message", telegramMessage(11, telegramDM, telegramAnn, "first", nil))
 	mock.push("message", telegramMessage(31, bobDM, telegramBob, "from another chat", nil))
 	last := mock.push("message", telegramMessage(12, telegramDM, telegramAnn, "second", nil))
 
 	// The other chat is served, and Telegram is asked for what comes next: the two that wait are
-	// kept by the plugin.
+	// kept by the plugin across a long failure (well past the old five-try limit, hitting max backoff).
 	waitForTelegram(t, "the other chat's message", func() bool { return slices.Equal(in.taken(), []string{"31"}) })
 	waitForTelegram(t, "the place past the kept updates", func() bool { return mock.polledWith(telegramTestToken, last+1) })
-	waitForTelegram(t, "more tries of the first message", func() bool { return in.tried("11") >= 3 })
+	waitForTelegram(t, "many tries of the first message", func() bool { return in.tried("11") >= 8 })
 	if n := in.tried("12"); n != 0 {
 		t.Fatalf("the chat's second message was tried %d times before its first was handled", n)
 	}
@@ -129,8 +139,8 @@ func TestTelegramPluginKeepsAnUpdateItCouldNotHandle(t *testing.T) {
 	if left != 0 {
 		t.Fatalf("Telegram still holds %d updates: the test shows nothing of what the plugin keeps", left)
 	}
-	again := startTelegramInbox(t, mock, plugin, in)
-	waitForTelegram(t, "a try of the first message after the restart", func() bool { return again.tried("11") >= 1 })
+	again := startTelegramInbox(t, mock, plugin, in, fastRetry)
+	waitForTelegram(t, "retries of the first message after the restart", func() bool { return again.tried("11") >= 6 })
 	if first, _ := mock.firstOffset(telegramTestToken); first != last+1 {
 		t.Fatalf("after the restart the bot asked from %d, want %d", first, last+1)
 	}
@@ -149,12 +159,90 @@ func TestTelegramPluginKeepsAnUpdateItCouldNotHandle(t *testing.T) {
 
 	// Nothing is kept any more: another restart brings none of them back.
 	again.stop()
-	final := startTelegramInbox(t, mock, plugin, again)
+	final := startTelegramInbox(t, mock, plugin, again, fastRetry)
 	mock.push("message", telegramMessage(15, telegramDM, telegramAnn, "fifth", nil))
 	waitForTelegram(t, "a message after the second restart", func() bool { return len(final.taken()) >= 1 })
-	time.Sleep(1500 * time.Millisecond) // a round of the kept updates, were there any
+	time.Sleep(400 * time.Millisecond) // several rounds of the kept updates, were there any
 	if got := final.taken(); !slices.Equal(got, []string{"15"}) {
 		t.Fatalf("after everything was handled, a restart took %v", got)
+	}
+}
+
+// Updates already taken from Telegram and parked in plugin storage are never dropped for age
+// (e.g. after >24h of outage), including behind-the-head updates of the same chat that were never
+// even attempted yet.
+func TestTelegramPluginNeverDropsParkedUpdatesOlderThan24Hours(t *testing.T) {
+	mock := newTelegramMock(t, telegramTestToken)
+	plugin := loadTelegramPlugin(t)
+	bobDM := map[string]any{"id": 6, "type": "private"}
+	fastRetry := map[string]any{"_retry_base_ms": 30, "_retry_max_ms": 120}
+
+	in := startTelegramInbox(t, mock, plugin, nil, fastRetry)
+	in.block("5", true)
+	mock.push("message", telegramMessage(11, telegramDM, telegramAnn, "first", nil))
+	mock.push("message", telegramMessage(31, bobDM, telegramBob, "other chat 1", nil))
+	last := mock.push("message", telegramMessage(12, telegramDM, telegramAnn, "second", nil))
+
+	waitForTelegram(t, "the other chat's message", func() bool { return slices.Equal(in.taken(), []string{"31"}) })
+	waitForTelegram(t, "the place past the kept updates", func() bool { return mock.polledWith(telegramTestToken, last+1) })
+	waitForTelegram(t, "long failure retries of 11", func() bool { return in.tried("11") >= 7 })
+	if n := in.tried("12"); n != 0 {
+		t.Fatalf("behind-head message 12 was tried %d times while 11 kept failing", n)
+	}
+	in.stop()
+
+	// Backdate parked timestamps well past 24 hours (72h for 11, 25h for never-attempted 12).
+	statePath := filepath.Join(plugin.DataDir, "channel_state.json")
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read channel_state.json: %v", err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatalf("unmarshal channel_state.json: %v", err)
+	}
+	parkedObj, _ := state["parked"].(map[string]any)
+	parkedUpdates, _ := parkedObj["updates"].([]any)
+	if len(parkedUpdates) != 2 {
+		t.Fatalf("parked updates = %d, want 2 (%s)", len(parkedUpdates), string(raw))
+	}
+	nowMS := time.Now().UnixMilli()
+	ages := []int64{72 * 3600 * 1000, 25 * 3600 * 1000}
+	for i, entry := range parkedUpdates {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			t.Fatalf("parked[%d] = %T", i, entry)
+		}
+		item["parkedAt"] = nowMS - ages[i]
+	}
+	updated, err := json.Marshal(state)
+	if err != nil {
+		t.Fatalf("marshal channel_state.json: %v", err)
+	}
+	if err := os.WriteFile(statePath, updated, 0o600); err != nil {
+		t.Fatalf("write channel_state.json: %v", err)
+	}
+
+	// Restart while chat 5 is still failing; push a fresh message 13 for chat 5 and 32 for chat 6.
+	again := startTelegramInbox(t, mock, plugin, in, fastRetry)
+	mock.push("message", telegramMessage(13, telegramDM, telegramAnn, "third", nil))
+	last = mock.push("message", telegramMessage(32, bobDM, telegramBob, "other chat 2", nil))
+	waitForTelegram(t, "other chat 32 while chat 5 stays blocked", func() bool {
+		return slices.Equal(again.taken(), []string{"32"})
+	})
+	waitForTelegram(t, "offset past 13 and 32", func() bool { return mock.polledWith(telegramTestToken, last+1) })
+	waitForTelegram(t, "continued retries of >24h parked message 11", func() bool { return again.tried("11") >= 6 })
+	if n := again.tried("12") + again.tried("13"); n != 0 {
+		t.Fatalf("messages 12/13 were tried %d times ahead of 11", n)
+	}
+
+	// Recover chat 5: 11 (72h old), 12 (25h old, never tried before), and 13 (fresh) all arrive in order.
+	again.block("5", false)
+	waitForTelegram(t, "all kept messages delivered after >24h outage", func() bool {
+		return slices.Equal(again.taken(), []string{"32", "11", "12", "13"})
+	})
+	if again.tried("12") != 1 || again.tried("13") != 1 {
+		t.Fatalf("post-recovery tries of 12/13 = %d/%d, want 1/1", again.tried("12"), again.tried("13"))
 	}
 }
 

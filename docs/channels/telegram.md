@@ -75,7 +75,7 @@ If private messages work while group mentions produce no logs at all, the group 
 - **Tools**: tasks in Telegram can call `message_react` (an emoji reaction, from the set Telegram accepts from bots), `send_file`, `send_photo`, `send_voice`, and `ask_user`.
 - **Approvals and questions**: a tool call that needs confirmation is posted with inline **Approve** and **Deny** buttons, and an `ask_user` question with one button per choice. A button of a question that is already answered replies "This question is closed."
 
-- **Updates that cannot be handled**: an update the runtime could not take (a full conversation queue, a send that failed) is kept in the plugin's storage and tried again—after 1 s, 2 s, 4 s, up to once a minute—across restarts too. Later messages of the same chat wait behind it; other chats go on. The place in the bot's update queue moves past an update only once it is handled or kept this way. The plugin keeps up to 200 updates; with more, it stops moving its place and Telegram holds the rest. A kept update that still fails after 24 hours (as long as Telegram itself keeps an update) is dropped and logged.
+- **Updates that cannot be handled**: an update the runtime could not take (a full conversation queue, a send that failed) is kept in the plugin's storage and tried again—after 1 s, 2 s, 4 s, up to once a minute—across restarts, for as long as the trouble lasts (never dropped for age). Later messages of the same chat wait behind it; other chats go on. The place in the bot's update queue moves past an update only once it is handled or kept this way. The plugin keeps up to 200 updates; with more, it stops moving its place and Telegram holds the rest.
 
 ## Contacts
 
