@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-1 at your gates | 4 with the agent | 384 done | 114 sent back
-Drawn Dec 31, 04:40 | https://github.com/quailyquaily/mistermorph
+2 at your gates | 3 with the agent | 384 done | 114 sent back
+Drawn Dec 31, 04:46 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (5)                                 never built
     FT351    5d  iOS share extension: verify nsh embedding and App Group handoff
@@ -18,18 +18,20 @@ BACKLOG (5)                                 never built
 NEW (3)                                     avg stay 2h
     FT402    1h  Replace native Go WeChat runtime and login endpoints with
                  built-in channel-wechat JS plugin
-    FT403   40m  Replace native Go Mixin runtime with built-in channel-mixin JS
+    FT403   45m  Replace native Go Mixin runtime with built-in channel-mixin JS
                  plugin
-    FT400    8m  Replace native Go Lark/Feishu runtime with built-in
+    FT400   13m  Replace native Go Lark/Feishu runtime with built-in
                  channel-lark JS plugin and drop oapi-sdk-go (round 2)
 
-REVIEW (1)                                  avg stay 31m
-    FT401    1m  Replace native Go LINE runtime with built-in channel-line JS
-                 webhook plugin (round 2)
+REVIEW (0)                                  avg stay 31m
+    Nothing here
 
-READY (1) [!]                               avg stay 5h
-  * FT405   25m  Remove stale WebP wrapper dependencies from Go demos after
+READY (2) [!]                               avg stay 5h
+  * FT405   30m  Remove stale WebP wrapper dependencies from Go demos after
                  FT391
+                 > Check, then ship
+  * FT401    1m  Replace native Go LINE runtime with built-in channel-line JS
+                 webhook plugin (round 2)
                  > Check, then ship
 
 DONE (384)
