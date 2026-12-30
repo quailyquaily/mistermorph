@@ -179,7 +179,10 @@ func (o *FileOwner) LoadCandidate() (Reader, error) {
 	if configPath != "" {
 		reader.Set("config", configPath)
 	}
-	return NewReaderSnapshot(reader), nil
+	// reader holds the base's settings as one layer: which of them the config holds is what the
+	// base says, and for the sections read anew, what the file says.
+	return NewReaderSnapshot(reader).withConfigLayerOf(o.base, NewReaderSnapshot(fileReader).config,
+		llmSettingsKey, skillsSettingsKey, toolsSettingsKey, mcpSettingsKey), nil
 }
 
 func (o *FileOwner) ReplaceReader(reader Reader) {

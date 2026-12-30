@@ -73,19 +73,27 @@ func configValue(r TokenReader, key string) string {
 	if r == nil {
 		return ""
 	}
-	section, _ := r.Get("lark").(map[string]any)
-	if value, ok := section[key]; ok && value != nil {
+	text := func(value any) string {
+		if value == nil {
+			return ""
+		}
 		if text, isText := value.(string); isText {
 			return strings.TrimSpace(text)
 		}
 		return strings.TrimSpace(fmt.Sprint(value))
 	}
-	return ""
+	// A snapshot of the settings holds the variable's value in its "lark" map; it keeps what the
+	// config had beside it (agentsettings.ReaderSnapshot).
+	if kept, ok := r.(interface{ ConfigValue(string) (any, bool) }); ok {
+		value, _ := kept.ConfigValue("lark." + key)
+		return text(value)
+	}
+	section, _ := r.Get("lark").(map[string]any)
+	return text(section[key])
 }
 
 // credential is a credential of the Go runtime: lark.<key> from the config, then the environment
-// variable. A reader that no longer tells the two apart (a snapshot of the settings) gives
-// whichever it kept.
+// variable. A reader that no longer tells the two apart gives whichever it kept.
 func credential(r TokenReader, key, env string) string {
 	if value := configValue(r, key); value != "" {
 		return value

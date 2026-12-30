@@ -149,25 +149,12 @@ func PluginCanvasWorkspace(get WorkspaceGetFunc) plugins.CanvasWorkspaceFunc {
 	}
 }
 
-// larkLegacySettings are the runtime's settings as the legacy lark.* keys are read from them: a
-// snapshot for the values, and the settings themselves for whether a key was written in the
-// config, which a snapshot (every key of it is one somebody merged in) cannot tell.
-type larkLegacySettings struct {
-	*agentsettings.ReaderSnapshot
-	live agentsettings.Reader
-}
-
-// InConfig reports whether key is in the runtime's config, not merely a default.
-func (s larkLegacySettings) InConfig(key string) bool {
-	in, ok := s.live.(interface{ InConfig(string) bool })
-	return ok && in.InConfig(key)
-}
-
 // larkLegacyReader is the runtime's settings for the legacy lark.* keys; nil when the runtime has
-// none.
+// none. The snapshot keeps which keys the runtime's config holds, and their values there, so the
+// page reads them as the run did (agentsettings.ReaderSnapshot).
 func larkLegacyReader(liveReader agentsettings.Reader) larklegacy.ConfigReader {
 	if liveReader == nil {
 		return nil
 	}
-	return larkLegacySettings{ReaderSnapshot: agentsettings.NewReaderSnapshot(liveReader), live: liveReader}
+	return agentsettings.NewReaderSnapshot(liveReader)
 }
