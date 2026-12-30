@@ -4,6 +4,14 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <ctype.h>
+#include <sys/random.h>
+
+bool random_hex_32(char out[65]) {
+    unsigned char bytes[32];
+    if (getrandom(bytes, sizeof(bytes), 0) != sizeof(bytes)) return false;
+    for (size_t i = 0; i < sizeof(bytes); i++) snprintf(out + i * 2, 3, "%02x", bytes[i]);
+    return true;
+}
 
 char *state_path(const cli_options *o, const char *name) {
     const char *root = o->state_dir ?: getenv("MISTER_MORPH_FILE_STATE_DIR"), *home = getenv("HOME");
@@ -37,7 +45,7 @@ bool ensure_directory(const char *path) {
 bool write_atomic(const char *path, const char *text, int mode) {
     if (!path || !text) return false;
     char *tmp;
-    if (asprintf(&tmp, "%s.XXXXXX", path) < 0) return false;
+    if (!(tmp = strdup(path))) return false;
     char *slash = strrchr(tmp, '/');
     if (slash && slash != tmp) {
         *slash = 0;
@@ -48,7 +56,14 @@ bool write_atomic(const char *path, const char *text, int mode) {
             return false;
         }
     }
-    int fd = mkstemp(tmp);
+    free(tmp);
+    return write_atomic_at(AT_FDCWD, path, text, mode);
+}
+
+bool write_atomic_at(int dir, const char *path, const char *text, int mode) {
+    char suffix[65], *tmp;
+    if (!random_hex_32(suffix) || asprintf(&tmp, "%s.%.16s", path, suffix) < 0) return false;
+    int fd = openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     bool ok = fd >= 0;
     size_t left = strlen(text);
     while (ok && left) {
@@ -63,8 +78,8 @@ bool write_atomic(const char *path, const char *text, int mode) {
     }
     if (fd >= 0) {
         ok = ok && !fchmod(fd, mode) && !fsync(fd);
-        if (close(fd) || !ok || rename(tmp, path)) {
-            unlink(tmp);
+        if (close(fd) || !ok || renameat(dir, tmp, dir, path)) {
+            unlinkat(dir, tmp, 0);
             ok = false;
         }
     }

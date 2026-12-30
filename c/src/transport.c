@@ -179,3 +179,20 @@ failed:
     free(out);
     return NULL;
 }
+
+char *download_text(const char *url, int timeout, int max_bytes) {
+    if (!web_endpoint(url, false)) return NULL;
+    channel io = {.fd = -1};
+    limit l = {.deadline = now_ms() + timeout};
+    char max[20];
+    snprintf(max, sizeof(max), "%d", max_bytes);
+    char *args[] = {"curl",           "-q", "-fsS", "--proto", "=https", "--globoff",
+                    "--max-filesize", max,  "-K",   "-",       NULL};
+    char *text = NULL;
+    const char *ca = getenv("SSL_CERT_FILE");
+    if (channel_launch(&io, args, NULL) && curl_option(&io, l, "url = ", url) &&
+        (!ca || curl_option(&io, l, "cacert = ", ca)) && !shutdown(io.fd, SHUT_WR))
+        text = curl_response(&io, l, max_bytes);
+    channel_stop(&io);
+    return text;
+}

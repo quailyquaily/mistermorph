@@ -41,6 +41,7 @@ char *morph_settings_json(morph_runtime *, bool workspace);
 // NULL title deletes an idle topic. Returns an HTTP status and optional owned JSON.
 int morph_change_topic(morph_runtime *, const char *id, const char *title, char **out);
 char *morph_topic_json(morph_runtime *, const char *id);
+char *morph_activity_json(morph_runtime *);
 char *morph_page_json(morph_runtime *, bool topics, const char *topic_id, const char *status, size_t limit,
                       const char *cursor);
 char *morph_notifications_json(morph_runtime *);

@@ -29,7 +29,7 @@ $(OUT)/%.o: src/%.c $(wildcard include/*.h src/*.h) | $(OUT)
 	$(CC) $(MORPH_CFLAGS) -I$(OUT) -c $< -o $@
 $(OUT)/libmorph.a: $(OBJ)
 	ar rcs $@ $^
-$(OUT)/cli.inc: $(wildcard ../assets/skills/*/* ../assets/skills/*/scripts/* ../assets/config/persona/* ../cmd/mistermorph/*.go ../cmd/mistermorph/*/*.go) ../internal/codexauth/oauth.go ../internal/xaiauth/oauth.go ../internal/configdefaults/defaults.go ../agent/limits.go ../assets/credits/data.json | $(OUT)
+$(OUT)/cli.inc: $(wildcard ../assets/skills/*/* ../assets/skills/*/scripts/* ../assets/config/persona/* ../cmd/mistermorph/*.go ../cmd/mistermorph/*/*.go) ../internal/codexauth/oauth.go ../internal/xaiauth/oauth.go ../internal/configdefaults/defaults.go ../agent/limits.go ../assets/credits/data.json ../internal/runtimecommands/suggestions.go ../internal/credits/credits.go ../internal/modelslibrary/library.go ../llm/model_context_windows.yaml ../llm/model_latest.yaml ../go.mod | $(OUT)
 	go run -tags=morph_cli_schema ../cmd/mistermorph > $@.tmp && mv $@.tmp $@
 $(OUT)/cli.o: cli.c cli.h $(OUT)/cli.inc $(wildcard include/*.h src/*.h)
 	$(CC) $(MORPH_CFLAGS) -I$(OUT) -c $< -o $@
@@ -44,7 +44,7 @@ $(OUT)/document.o: document.c cli.h $(YAML)/include/yaml.h $(wildcard include/*.
 $(OUT)/console.inc: console.html console_ui.js console_embed.py console_sw.js console.svg console.webmanifest ../web/console-nsh/lib/vendor/qrcode.js | $(OUT)
 	python3 console_embed.py > $@.tmp && mv $@.tmp $@
 CLI_FLAGS = -I$(OUT) -I$(CHACHA)/vendor/mbedtls/include -I$(CHACHA)/m0 -DMBEDTLS_CONFIG_FILE='"tls_config.h"'
-CLI = vendor/musl/crypt_blowfish.c $(OUT)/document.o $(YOBJ) $(OUT)/console.inc admin.c log.c tui.c tui.h console.c console_admin.c relay.c pair.c e2e.c websocket.c files.c benchmark.c skills.c main.c config.c server.c remote.c cli.h $(OUT)/cli.o
+CLI = vendor/musl/crypt_blowfish.c $(OUT)/document.o $(YOBJ) $(OUT)/console.inc admin.c log.c tui.c tui.h console.c console_oauth.c console_settings.c console_admin.c relay.c pair.c e2e.c websocket.c files.c benchmark.c skills.c main.c config.c server.c remote.c cli.h $(OUT)/cli.o
 ifeq ($(WITH_SQLITE),1)
 ZLIB ?= build/zlib-1.3.1
 build/zlib-1.3.1/zlib.h:

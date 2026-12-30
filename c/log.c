@@ -1,6 +1,7 @@
 #include "cli.h"
 #include "src/internal.h"
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -280,4 +281,131 @@ void log_event(void *data, const morph_event *e) {
     }
     yyjson_doc_free(args);
     yyjson_mut_doc_free(d);
+}
+
+static bool history_name(const char *s, bool audit) {
+    if (audit) return !strncmp(s, "guard_audit.", 12) && !strchr(s, '/') && strstr(s + 11, ".jsonl");
+    if (strlen(s) != 28 || strncmp(s, "mistermorph-", 12) || strcmp(s + 22, ".jsonl")) return false;
+    struct tm day = {0};
+    return strptime(s + 12, "%Y-%m-%d", &day) == s + 22;
+}
+
+// Read a bounded window ending at a byte offset. Cursor offsets refer to the
+// same file even if the writer has since appended more lines.
+int console_logs(const cli_options *o, char *path, char **out) {
+    bool audit = !strncmp(path, "audit/", 6), listing = eq(path, "audit/files");
+    char *q = strchr(path, '?');
+    if (q) *q++ = 0;
+    if (!listing && !eq(path, "audit/logs") && !eq(path, "logs/latest")) return 404;
+    long limit = audit ? 50 : 300;
+    char *file = NULL;
+    long long offset = -1;
+    while (q) {
+        char *arg = strsep(&q, "&"), *key = strsep(&arg, "=");
+        if (!arg || !decode_component(arg)) return 400;
+        if (eq(key, "limit")) {
+            char *end;
+            limit = strtol(arg, &end, 10);
+            if (*end || limit < 1 || limit > (audit ? 500 : 1000)) return 400;
+        } else if (eq(key, "file") && audit)
+            file = arg;
+        else if (eq(key, "cursor") && *arg) {
+            char *name = strsep(&arg, ":");
+            if (!arg || !*arg || !history_name(name, audit)) return 400;
+            char *end;
+            offset = strtoll(arg, &end, 10);
+            if (*end || offset < 0) return 400;
+            file = name;
+        }
+    }
+    if (file && !history_name(file, audit)) return 400;
+    char *dir = audit        ? state_path(o, "guard/audit")
+                : o->log.dir ? strdup(o->log.dir)
+                             : state_path(o, "logs");
+    if (!dir) return 500;
+    int fd = open(dir, O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_RDONLY);
+    free(dir);
+    if (fd < 0 && errno != ENOENT) return 500;
+    DIR *files = fd < 0 ? NULL : fdopendir(fd);
+    if (fd >= 0 && !files) {
+        close(fd);
+        return 500;
+    }
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *root = yyjson_mut_obj(d), *items = yyjson_mut_obj_add_arr(d, root, "items");
+    char name[NAME_MAX + 1] = "";
+    struct dirent *entry;
+    const char *current = "guard_audit.jsonl";
+    if (listing) yyjson_mut_obj_add_str(d, root, "default_file", current);
+    while (files && (entry = readdir(files))) {
+        const char *s = entry->d_name;
+        struct stat st;
+        if (!history_name(s, audit) || fstatat(fd, s, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
+            st.st_nlink != 1 || st.st_uid != geteuid())
+            continue;
+        if (listing) {
+            J *row = yyjson_mut_arr_add_obj(d, items);
+            yyjson_mut_obj_add_strcpy(d, row, "name", s);
+            yyjson_mut_obj_add_strcpy(d, row, "path", s);
+            yyjson_mut_obj_add_bool(d, row, "current", eq(s, current));
+            yyjson_mut_obj_add_int(d, row, "size_bytes", st.st_size);
+            struct tm t;
+            char stamp[32];
+            gmtime_r(&st.st_mtime, &t);
+            strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%SZ", &t);
+            yyjson_mut_obj_add_strcpy(d, row, "mod_time", stamp);
+        } else if (file ? eq(file, s) : audit ? eq(s, current) : strcmp(name, s) < 0)
+            snprintf(name, sizeof name, "%s", s);
+    }
+    int status = 500, input = -1;
+    char *buf = NULL;
+    if (!listing) {
+        yyjson_mut_obj_add_int(d, root, "limit", limit);
+        yyjson_mut_obj_add_bool(d, root, "exists", *name != 0);
+        off_t next = 0, size = 0;
+        if (*name) {
+            input = openat(fd, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+            struct stat st;
+            if (input < 0 || fstat(input, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+                st.st_uid != geteuid())
+                goto done;
+            size = st.st_size;
+            if (offset > size) {
+                status = 400;
+                goto done;
+            }
+            off_t end = offset < 0 ? size : offset;
+            size_t n = end > 4194304 ? 4194304 : (size_t)end;
+            buf = malloc(n + 1);
+            if (!buf || pread(input, buf, n, end - n) != (ssize_t)n) goto done;
+            size_t pos = n;
+            while (pos && limit--) {
+                if (buf[pos - 1] == '\n') pos--;
+                size_t stop = pos;
+                while (pos && buf[pos - 1] != '\n') pos--;
+                if (!pos && end > (off_t)n && stop < n - 1) {
+                    pos = stop + 1;
+                    break;
+                }
+                yyjson_mut_arr_append(items, yyjson_mut_strn(d, buf + pos, stop - pos));
+            }
+            next = end - n + pos;
+            yyjson_mut_obj_add_str(d, root, "file", name);
+            if (next) {
+                char cursor[NAME_MAX + 32];
+                snprintf(cursor, sizeof cursor, "%s:%lld", name, (long long)next);
+                yyjson_mut_obj_add_strcpy(d, root, "next_cursor", cursor);
+            }
+        }
+        yyjson_mut_obj_add_int(d, root, "size_bytes", size);
+        yyjson_mut_obj_add_bool(d, root, "has_next", next > 0);
+    }
+    *out = yyjson_mut_val_write(root, YYJSON_WRITE_ALLOW_INVALID_UNICODE, NULL);
+    if (*out) status = 200;
+done:
+    if (input >= 0) close(input);
+    if (files) closedir(files);
+    free(buf);
+    yyjson_mut_doc_free(d);
+    return status;
 }

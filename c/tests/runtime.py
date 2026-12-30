@@ -9,6 +9,7 @@ import sys
 import time
 from contextlib import contextmanager
 from http.client import HTTPConnection
+from urllib.parse import urlencode
 
 
 def peer():
@@ -85,9 +86,9 @@ def listener(binary, *args, secondary=False):
                 time.sleep(.02)
         request("tasks/missing", status=401, auth=False)
         if "--console-base-path=/app" in args:
-            def web(path, data=None, token="", status=200):
+            def web(path, data=None, token="", status=200, method=None):
                 conn = HTTPConnection("127.0.0.1", port, timeout=3)
-                conn.request("GET" if data is None else "POST", "/app/" + path,
+                conn.request(method or ("GET" if data is None else "POST"), "/app/" + path,
                              None if data is None else json.dumps(data),
                              {"Authorization": "Bearer " + token} if token else {})
                 response = conn.getresponse()
@@ -107,10 +108,80 @@ def listener(binary, *args, secondary=False):
             web("api/auth/renew", {}, key)
             assert json.loads(web("api/pwa/manifest.webmanifest"))["display"] == "standalone"
             assert b"serviceWorker" in web("") and b"fetch" in web("console_sw.js")
-            def admin(path, data=None, status=200):
-                return json.loads(web("api/"+path, data, key, status))
+            def admin(path, data=None, status=200, method=None):
+                return json.loads(web("api/"+path, data, key, status, method))
+            local = admin("endpoints")["items"][0]
+            assert local["endpoint_ref"] == "ep_console_local" and local["connected"]
+            def proxy(uri, data=None, method=None):
+                query = urlencode({"endpoint":local["endpoint_ref"], "uri":uri})
+                return admin("proxy?"+query,data,method=method)
+            request.proxy = proxy
+            assert proxy("/topics?limit=1")["items"] == []
+            assert proxy("/topics/activity")["topics"] == []
+            layout = {"tag_order":["work"],"topic_order":{"work":["chat-test"]}}
+            assert proxy("/topics/layout",layout,"PUT") == proxy("/topics/layout") == layout
+            assert proxy("/models/library")["models"]
+            assert proxy("/llm/profiles")["default"]["model"] == "demo"
+            assert "tools" in admin("settings/tools/schemas")
+            for provider in ("codex","xai"):
+                assert not admin("auth/"+provider+"/status")["logged_in"]
+                admin("auth/"+provider+"/login/poll",{"session_id":"missing"},404)
+            assert admin("settings/agent/models",{})["models"][0]["id"]=="test-list-model"
+            admin("settings/agent/models",{"endpoint":"https://example.invalid"},400)
+            skills = "settings/agent/skills"
+            assert admin(skills)["skills"][0]["id"] == "sample"
+            assert len(admin(skills+"/dir?id=sample")["entries"]) == 2
+            admin(skills+"/file?id=sample&path=link",status=404)
+            assert admin(skills+"/file?id=sample&path=SKILL.md")["content"] == "Example"
+            detail = admin(skills+"/detail?id=sample")
+            change = {"id":"sample","content":"Updated","revision":detail["revision"]}
+            assert admin(skills+"/update",change)["content"] == "Updated"
+            admin(skills+"/update",change,409)
+            assert admin(skills+"/remove",{"id":"sample"})["ok"]
+            assert admin(skills)["skills"] == []
+            assert "console-fixture" not in str(admin("settings/console"))
+            assert admin("settings/console/relay-status")["state"] == "disabled"
+            assert admin("settings/console",{"config_changes":{"console.user_name":"Alice"}},method="PUT")["config_values"]["console.user_name"]=="Alice"
+            admin("proxy?endpoint=ep_console_local&uri=%2Fshutdown",{},403)
+            admin("proxy?endpoint=ep_console_local&uri=%00",status=400)
+            if os.getenv("WITH_SQLITE") != "0":
+                assert admin("setup/integrity")["items"] == []
+                assert "identity" in proxy("/persona/identity")
+                assert proxy("/persona/identity",{"name":"Sample","soul":"First"},"PUT")["exists"]
+                identity=proxy("/persona/identity",{"name":"Renamed"},"PATCH")["identity"]
+                assert identity["name"]=="Renamed" and identity["soul"]=="First"
+                assert proxy("/persona/files/soul.md")["content"]=="First"
+                assert admin("setup/file?key=soul")["content"]=="First"
+                admin("setup/file?key=soul",{"content":"Second"},method="PUT")
+                assert proxy("/persona/files/soul.md")["content"]=="Second"
+                assert isinstance(proxy("/contacts/list")["items"],list)
+                assert isinstance(proxy("/memories")["items"],list)
+                tasks = proxy("/todo/tasks")
+                assert isinstance(tasks["tasks"],list)
+                change = {"tasks":[{"id":"sample","title":"Sample","content":"test","enabled":False}],"revision":tasks["revision"]}
+                saved = proxy("/todo/tasks",change,"PUT")
+                assert saved["revision"]>tasks["revision"] and saved["tasks"][0]["id"]=="sample"
+                admin("proxy?endpoint=ep_console_local&uri=%2Ftodo%2Ftasks",change,409,method="PUT")
+                proxy("/todo/tasks",{"tasks":tasks["tasks"],"revision":saved["revision"]},"PUT")
+                flows=proxy("/heartbeat/workflows",{"items":[{"title":"Sample","enabled":False,"instructions":"check"}]},"PUT")
+                flows["items"][0]["title"]="Renamed"
+                assert proxy("/heartbeat/workflows",flows,"PUT")["items"][0]["id"]==flows["items"][0]["id"]
+                proxy("/heartbeat/workflows",{"items":[]},"PUT")
+                assert proxy("/todo/runs/history?limit=4")["limit"] == 4
+                assert len(proxy("/stats/llm/daily?days=7&tz=UTC")["days"]) == 7
+                assert proxy("/stats/llm/usage")["summary"]["requests"] >= 0
             admin("settings/config", {"changes":{"max_steps":23,"llm.api_key":"fixture-secret"}})
             assert "fixture-secret" not in str(admin("settings/config"))
+            assert admin("secrets/info")["password_required"]
+            assert "fixture-secret" not in str(admin("secrets/keys"))
+            admin("secrets/reveal",{"path":"llm.api_key","password":"bad"},403)
+            assert admin("secrets/reveal",{"path":"llm.api_key","password":"console-fixture"})["value"]=="fixture-secret"
+            admin("secrets/reveal",{"path":"console.password","password":"console-fixture"},400)
+            admin("setup/secret",{"field_path":"fallback.api_key","value":"repair"},method="PUT")
+            admin("setup/secret",{"field_path":"fallback.api_key"},method="DELETE")
+            agent=admin("settings/agent",{"llm":{"inference_provider":"openai","model":"demo","abilities":["chat"],"endpoint":""},"tools":{}},method="PUT")
+            assert agent["secret_fields"]["llm"]["api_key"]["configured"] and "fixture-secret" not in str(agent)
+            assert agent["llm"]["abilities"]==["chat"]
             assert json.loads(Path("console-test.json").read_text())["max_steps"] == 23
             admin("settings/config", {"changes":{"max_steps":-1}}, 400)
             Path("uploads").mkdir()
@@ -118,11 +189,21 @@ def listener(binary, *args, secondary=False):
             file = admin("attachments", {"path":"sample.txt","data":"SGk="})
             assert admin("artifacts/preview", {"path":file["path"]})["data"]=="SGk="
             admin("artifacts/preview", {"path":"../console-test.json"}, 404)
+            assert admin("auth/me")["user_name"] == "Alice"
+            assert admin("settings/auto-update", {"auto_update":{"enabled":True}},method="PUT")["auto_update"]["enabled"]
+            assert not admin("settings/auto-update", {"reset":["auto_update.enabled"]},method="PUT")["auto_update"]["enabled"]
             admin("workspace", {"path":"."})
             ref = {"endpoint_ref":"test","url":"https://example.invalid","code":"A"*43}
             assert ref["code"] not in str(admin("endpoints",ref))
             admin("proxy", {"endpoint_ref":"test","path":"shutdown"}, 400)
-            admin("endpoints", {"endpoint_ref":"test","remove":True})
+            saved = admin("settings/console")
+            assert saved["endpoints"] == [{"name":"test","url":ref["url"],"auth_token_configured":True}]
+            edit = {"original_name":"test","name":"renamed","url":ref["url"],"auth_token":""}
+            result = admin("settings/console",{"endpoints":[edit]},method="PUT")
+            assert result["endpoints"][0]["name"] == "renamed" and ref["code"] not in str(result)
+            assert admin("endpoints")["items"][1]["endpoint_ref"] == "renamed"
+            admin("endpoints", {"endpoint_ref":"renamed","remove":True})
+            assert admin("settings/console")["endpoints"] == []
             private = subprocess.check_output(["openssl","genpkey","-algorithm","EC","-pkeyopt","ec_paramgen_curve:P-256"])
             public = subprocess.check_output(["openssl","pkey","-pubout","-outform","DER"],input=private)
             trust = {"name":"test","password":"console-fixture","public_key":base64.b64encode(public).decode()}
@@ -152,10 +233,23 @@ def listener(binary, *args, secondary=False):
             web("api/topics",token=second,status=401)
             web("api/auth/trust/login",proof,status=401)
             key = json.loads(web("api/auth/login", {"password": "console-fixture"}))["access_token"]
-            web("api/auth/logout", {}, key)
-            web("api/topics", token=key, status=401)
         request.url = f"http://127.0.0.1:{port}/runtime"
         yield request, wait
+        if "--console-base-path=/app" in args:
+            old = json.loads(web("api/auth/login", {"password":"console-fixture"}))["access_token"]
+            admin("settings/console",{"new_password":"x"*73},400,method="PUT")
+            changed = admin("settings/console",{"new_password":"second-fixture"},method="PUT")
+            assert "second-fixture" not in str(changed) and "$2b$" not in str(changed)
+            assert "second-fixture" not in Path("console-test.json").read_text()
+            web("api/topics",token=old,status=401)
+            web("api/auth/login",{"password":"console-fixture"},status=401)
+            web("api/auth/login",{"password":"second-fixture"})
+            web("api/auth/logout", {}, key)
+            web("api/topics", token=key, status=401)
+            key = json.loads(web("api/auth/login",{"password":"second-fixture"}))["access_token"]
+            admin("settings/console",{"clear_password":True},method="PUT")
+            assert not admin("auth/config")["password_required"]
+            web("api/topics")
         if secondary:
             request("shutdown",{})
         else:
@@ -322,7 +416,10 @@ def check(binary, mock):
     # bcrypt.GenerateFromPassword("console-fixture", bcrypt.MinCost)
     Path("console-test.json").write_text(json.dumps({"llm":{"model":"demo"},"logging":{"level":"","format":"text"},
         "console":{"password":"local-fixture","password_hash":"$2a$04$F524l32w8WX/i0hgGJm2HOO8vlkbR6OAmkc6.jVf8Y.ls4CITJ5lm"}}))
-    with listener(binary, "--config","console-test.json","--console-base-path=/app", "--console-session-ttl=1h", "--dir", ".", "--fetch-origin", url, "--search-url", url+"/search") as (api, wait):
+    Path("test-skills/sample").mkdir(parents=True)
+    Path("test-skills/sample/SKILL.md").write_text("Example")
+    Path("test-skills/sample/link").symlink_to("../../console-test.json")
+    with listener(binary, "--config","console-test.json","--skills-dir","test-skills","--console-base-path=/app", "--console-session-ttl=1h", "--dir", ".", "--fetch-origin", url, "--search-url", url+"/search") as (api, wait):
         job = api("tasks", {"task": "edit", "timeout": "5s"})
         pending = wait(job, "pending")
         approval = pending["approval_request_id"]
@@ -378,6 +475,9 @@ def check(binary, mock):
             text=True, capture_output=True, timeout=8)
         assert remote.returncode == 0 and remote.stdout == "ok\nok\n", remote
         assert [m["content"] for m in mock.log[-1]["messages"][1:]] == ["first", "ok", "next"]
+        submitted = api.proxy("/tasks", {"task":"web","topic_id":"web-proxy","trigger":"console_chat"})
+        wait(submitted)
+        assert api.proxy("/tasks?topic_id=web-proxy")["items"][0]["id"] == submitted["id"]
     if os.getenv("WITH_SQLITE") != "0":
         with listener(binary, "--config","config.json") as (api,wait):
             first_page = api("tasks?topic_id=chat-test&limit=1")

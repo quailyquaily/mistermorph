@@ -216,13 +216,15 @@ MISTERMORPH_RUNTIME_TOKEN="$MISTER_MORPH_SERVER_AUTH_TOKEN" build/ftlc/morph cha
 
 ### 内置 Console
 
-在网页打开 Settings。管理操作走本机 `/api/`，远程代理只转发任务、话题和审批。以下接口供 [C 版网页](console.html) 使用，与 [Go Console](../cmd/mistermorph/consolecmd/serve.go) 的接口并不完全兼容。
+[内置网页](console.html) 和 [NSH 网页](../web/console-nsh) 都可连接 C Console。管理请求走本机 `/api/`。NSH 用 `/api/proxy?endpoint=ep_console_local&uri=%2Ftopics` 访问本机话题，通过 `proxy/download` 读取头像。远程代理只允许任务、话题、审批和部分只读运行信息，禁止远程关机及读取配对码。详细覆盖范围见[对齐记录](../docs/arch/c-parity.md)。
+
+NSH 的设置接口分为 `settings/agent`、`settings/console`、`settings/system` 和 `settings/auto-update`。修改 SQLite 设置时带上上次查询返回的 `config_revision`。版本过期返回 409，重新读取后再编辑。改密用 `new_password`，清除用 `clear_password`。改密后保留当前会话，其他会话和已登记的设备信任失效。
 
 | 页面 | 行为 |
 | --- | --- |
 | Settings | `settings/config` 可修改默认和已有命名模型配置、备用模型、超时、步数、日志、Console 和 Relay 设置。写入当前配置文件或 `agent.db`，重启后生效。密钥只显示是否配置，可覆盖和删除。保存 YAML 会重新序列化，注释不会保留。 |
 | Devices | 登记时再次输入密码。浏览器用 Web Crypto 生成不可导出的 P-256 私钥，保存在 IndexedDB。服务端保存公钥。信任期 90 天，签名挑战有效期 2 分钟且只能使用一次。撤销后关闭该设备的会话及 WebSocket。 |
-| Endpoints | 填写名称、中继地址和配对码。选择已登记的端点后，`proxy` 通过端对端连接转发任务。状态目录下的 `console/endpoints.json` 含配对码，权限为 0600。 |
+| Endpoints | 填写名称、中继地址和配对码。选择已登记的端点后，`proxy` 通过端对端连接转发任务。默认保存在 `agent.db` 的 `meta` 表中，键为 `c.e2e.endpoints`。显式配置文件和无 SQLite 构建使用权限为 0600 的 `console/endpoints.json`。两种存储都含配对码，备份时应按凭据保护。 |
 | Files | 以 `--dir` 指定的目录为根。空闲时可为所有本地任务切换子目录。上传最多 760 KiB，使用随机前缀创建新文件并将相对路径加入草稿。可预览不超过 768 KiB 的文本和常见位图。 |
 | Notifications | 网页打开期间，可接收本地任务结束、失败和审批通知。使用浏览器安装 PWA 后，离线可加载页面框架。Service Worker 不缓存 API 响应。 |
 

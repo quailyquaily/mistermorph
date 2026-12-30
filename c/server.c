@@ -1,5 +1,5 @@
 #include "cli.h"
-#include "src/internal.h"
+#include "src/runtime_internal.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <signal.h>
@@ -35,9 +35,61 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
         stopping = 1;
         return 200;
     }
+    if (eq(resource, "settings/plugins")) {
+        if (post) return 405;
+        *out = strdup("{\"ok\":true,\"active\":false,\"items\":[]}");
+        return *out ? 200 : 500;
+    }
+    if (!post && eq(resource, "models/library")) {
+        *out = strdup(console_models_json);
+        return *out ? 200 : 500;
+    }
+    if (eq(resource, "settings/agent/skills") || !strncmp(resource, "settings/agent/skills/", 22))
+        return console_skills(&rt->engine->cfg, post, resource + 21, query, body, out);
+    if (!post && eq(resource, "topics/activity")) {
+        *out = morph_activity_json(rt);
+        return *out ? 200 : 500;
+    }
+    if (eq(resource, "voice/transcribe") || eq(resource, "voice/speech")) {
+        *out = strdup("{\"available\":false,\"error\":\"Voice processing is unavailable in this build\"}");
+        return post ? 503 : 200;
+    }
+    if (!post && (eq(resource, "commands") || eq(resource, "settings/credits"))) {
+        *out = strdup(eq(resource, "commands") ? console_commands_json : console_credits_json);
+        return *out ? 200 : 500;
+    }
+    if (!post &&
+        (eq(resource, "overview") || eq(resource, "health") || eq(resource, "settings/tools/schemas"))) {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        J *root = yyjson_mut_obj(d);
+        morph_engine *e = rt->engine;
+        if (eq(resource, "settings/tools/schemas")) {
+            J *tools = yyjson_mut_obj_add_obj(d, root, "tools");
+            yyjson_mut_obj_add_obj(d, root, "channels");
+            for (size_t i = 0; i < e->n; i++) {
+                morph_tool *t = e->tools + i;
+                J *row = yyjson_mut_obj_add_obj(d, tools, t->definition.name);
+                yyjson_mut_obj_add_str(d, row, "name", t->definition.name);
+                yyjson_mut_obj_add_str(d, row, "description", t->definition.description ?: "");
+                yyjson_mut_obj_add_val(d, row, "parameters",
+                                       yyjson_mut_raw(d, t->definition.parameters_json ?: "{}"));
+            }
+        } else {
+            yyjson_mut_obj_add_str(d, root, "health", "ok");
+            yyjson_mut_obj_add_str(d, root, "mode", "console");
+            yyjson_mut_obj_add_bool(d, root, "submit_enabled", true);
+            yyjson_mut_obj_add_str(d, root, "model", e->cfg.model.model ?: "");
+            yyjson_mut_obj_add_str(d, root, "provider", e->cfg.model.provider ?: "");
+            yyjson_mut_obj_add_str(d, root, "agent_name", "Morph");
+        }
+        *out = yyjson_mut_val_write(root, 0, NULL);
+        yyjson_mut_doc_free(d);
+        return *out ? 200 : 500;
+    }
     if (!post && eq(resource, "endpoints")) {
-        *out = strdup("{\"items\":[{\"endpoint_ref\":\"default\",\"name\":\"Morph\",\"connected\":true,"
-                      "\"mode\":\"console\",\"can_submit\":true,\"submit_endpoint_ref\":\"default\"}]}");
+        *out = strdup(
+            "{\"items\":[{\"endpoint_ref\":\"" LOCAL_ENDPOINT "\",\"name\":\"Morph\",\"connected\":true,"
+            "\"mode\":\"console\",\"can_submit\":true,\"submit_endpoint_ref\":\"" LOCAL_ENDPOINT "\"}]}");
         return 200;
     }
     char *id = strchr(resource, '/');
@@ -122,8 +174,8 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
 
 // One bounded request per loopback connection. Never accept chunked or
 // ambiguous framing. Workers continue while the listener handles a request.
-static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int fd, const char *token,
-                  char **out, bool *head) {
+static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, const char *token, char **out,
+                  bool *head) {
     char buf[8193];
     size_t used = 0;
     long end = now_ms() + 5000;
@@ -145,7 +197,7 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
         return 400;
     *head = eq(method, "HEAD");
     bool post = eq(method, "POST");
-    bool change = eq(method, "PUT") || eq(method, "DELETE");
+    bool change = eq(method, "PUT") || eq(method, "DELETE") || eq(method, "PATCH");
     if (!change && !post && !*head && !eq(method, "GET")) return 405;
     if (!change && !post && (eq(path, "/health") || eq(path, "/runtime/health"))) {
         *out = strdup("{\"status\":\"ok\",\"mode\":\"morph-c\",\"submit_enabled\":true}");
@@ -206,7 +258,7 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
     int status = have == len && !memchr(data, 0, len)
                      ? (local ? (change ? topic_change_route(rt, method, path + 9, data, out)
                                         : runtime_route(rt, post, path + 9, data, out))
-                              : console_api(rt, host, o, token, bearer, method, resource + 4, data, out))
+                              : console_api(fd, rt, host, o, token, bearer, method, resource + 4, data, out))
                      : 400;
     free(data);
     return status;
@@ -243,7 +295,7 @@ int serve(morph_runtime *rt, cli_options *o, const char *token) {
     int port = o->port;
     char generated[65];
     if (!token || !*token) {
-        if (!console_secret(generated)) {
+        if (!random_hex_32(generated)) {
             CLI_LOG(o, MORPH_ERR, "token_generation_failed");
             return 1;
         }
@@ -316,6 +368,7 @@ int serve(morph_runtime *rt, cli_options *o, const char *token) {
     }
     close(sock);
     console_tick(NULL);
+    console_oauth_stop();
     endpoint_stop(host);
     if (path && !lstat(path, &current) && current.st_dev == identity.st_dev &&
         current.st_ino == identity.st_ino)

@@ -106,7 +106,10 @@ static bool supported_settings(sqlite3 *db) {
     return ok;
 }
 
-yyjson_doc *load_settings(const char *root, bool *missing) {
+static const char revision_query[] =
+    "SELECT coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='config_revision'),0)";
+
+yyjson_doc *load_settings(const char *root, bool *missing, int *revision) {
     sqlite3 *db = open_agent_config(root);
     if (!db) return NULL;
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
@@ -121,6 +124,7 @@ yyjson_doc *load_settings(const char *root, bool *missing) {
         ok = rc == SQLITE_ROW && apply_setting(d, cfg, q);
     }
     sqlite3_finalize(q);
+    if (ok && revision) ok = (*revision = sql_scalar(db, revision_query)) >= 0;
     sql_exec(db, "ROLLBACK");
     sqlite3_close(db);
     if (missing) *missing = ok && !yyjson_mut_obj_size(cfg);
@@ -287,12 +291,59 @@ const char *profile_field(const char *path) {
     return NULL;
 }
 
-// Update only the submitted leaves. A Console edit must not replace routes,
-// endpoint rows, MCP definitions or provider options it does not understand.
-bool patch_settings(const char *root, const char *profile, V *changes, const char *actor) {
+static bool begin_patch(sqlite3 *db, int expected) {
+    if (!sql_exec(db, "BEGIN IMMEDIATE")) return false;
+    if (expected < 0 || sql_scalar(db, revision_query) == expected) return true;
+    sql_exec(db, "ROLLBACK");
+    errno = EAGAIN;
+    return false;
+}
+
+// Codes for an encrypted relay are separate from the direct HTTP credentials
+// in console_endpoints. Older Go builds must never send them as bearer tokens.
+bool load_paired_endpoints(morph_state *state, yyjson_mut_doc **rows) {
+    sqlite3_stmt *q = NULL;
+    if (sqlite3_prepare_v2(state->agent, "SELECT value FROM meta WHERE key='c.e2e.endpoints'", -1, &q, NULL))
+        return false;
+    int rc = sqlite3_step(q);
+    if (rc == SQLITE_ROW) {
+        const char *value = (const char *)sqlite3_column_text(q, 0);
+        yyjson_doc *doc = value ? yyjson_read(value, sqlite3_column_bytes(q, 0), 0) : NULL;
+        if (yyjson_is_arr(yyjson_doc_get_root(doc))) *rows = yyjson_doc_mut_copy(doc, NULL);
+        yyjson_doc_free(doc);
+    }
+    sqlite3_finalize(q);
+    return rc == SQLITE_DONE || *rows;
+}
+
+bool save_paired_endpoints(const char *root, J *rows, int expected) {
     sqlite3 *db = open_agent_config(root);
     if (!db) return false;
-    bool ok = sql_exec(db, "BEGIN IMMEDIATE");
+    bool ok = begin_patch(db, expected);
+    sqlite3_stmt *q = NULL;
+    char *json = yyjson_mut_val_write(rows, 0, NULL);
+    ok = ok && json && strlen(json) <= 1048576 &&
+         !sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO meta(key,value) VALUES('c.e2e.endpoints',?)", -1, &q,
+                             NULL) &&
+         !sqlite3_bind_text(q, 1, json, -1, SQLITE_STATIC) && sqlite3_step(q) == SQLITE_DONE;
+    sqlite3_finalize(q);
+    free(json);
+    ok = ok && config_revision(db) && sql_exec(db, "COMMIT");
+    if (!sqlite3_get_autocommit(db)) sql_exec(db, "ROLLBACK");
+    sqlite3_close(db);
+    return ok;
+}
+
+// Update only the submitted leaves. A Console edit must not replace routes,
+// endpoint rows, MCP definitions or provider options it does not understand.
+bool patch_settings(const char *root, const char *profile, V *changes, const char *actor, int expected) {
+    sqlite3 *db = open_agent_config(root);
+    if (!db) return false;
+    if (!begin_patch(db, expected)) {
+        sqlite3_close(db);
+        return false;
+    }
+    bool ok = true;
     char stamp[32];
     utc_now(stamp);
     size_t i, n;
@@ -303,9 +354,14 @@ bool patch_settings(const char *root, const char *profile, V *changes, const cha
         sqlite3_stmt *q = NULL;
         if (!strncmp(path, "llm.", 4)) {
             const char *column = profile_field(path);
+            bool abilities = eq(path, "llm.abilities");
+            if (abilities) column = "abilities";
+            if (eq(path, "llm.description")) column = "description";
             bool window = column && eq(column, "context_window_tokens");
             if (!column || (profile && !eq(column, path + 4)) ||
-                (!yyjson_is_null(v) && !(window ? yyjson_is_int(v) : yyjson_is_str(v)))) {
+                (!yyjson_is_null(v) && !(window      ? yyjson_is_int(v)
+                                         : abilities ? yyjson_is_arr(v)
+                                                     : yyjson_is_str(v)))) {
                 ok = false;
                 break;
             }
@@ -337,7 +393,11 @@ bool patch_settings(const char *root, const char *profile, V *changes, const cha
                  !sqlite3_bind_text(q, 1, name, len, SQLITE_TRANSIENT) &&
                  !sqlite3_bind_text(q, 4, actor, -1, SQLITE_STATIC) &&
                  !sqlite3_bind_text(q, 3, stamp, -1, SQLITE_STATIC);
-            if (ok && window) {
+            if (ok && abilities) {
+                char *json = yyjson_is_null(v) ? strdup("[]") : yyjson_val_write(v, 0, NULL);
+                ok = json && !sqlite3_bind_text(q, 2, json, -1, SQLITE_TRANSIENT);
+                free(json);
+            } else if (ok && window) {
                 if (!yyjson_is_null(v)) ok = !sqlite3_bind_int64(q, 2, yyjson_get_sint(v));
             } else if (ok)
                 ok = !sqlite3_bind_text(q, 2, yyjson_get_str(v) ?: "", -1, SQLITE_TRANSIENT);

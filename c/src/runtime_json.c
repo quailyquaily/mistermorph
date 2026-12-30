@@ -389,3 +389,45 @@ char *morph_notifications_json(morph_runtime *rt) {
     yyjson_mut_doc_free(d);
     return out;
 }
+
+char *morph_activity_json(morph_runtime *rt) {
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *root = yyjson_mut_obj(d), *rows = yyjson_mut_obj_add_arr(d, root, "topics");
+    timestamp(d, root, "now", time(NULL));
+    pthread_mutex_lock(&rt->lock);
+    for (size_t i = 0; i < rt->n; i++) {
+        topic *owner = rt->topics[i];
+        int running = 0, queued = 0, pending = 0, approvals = 0;
+        task *latest = NULL, *done = NULL;
+        for (task *t = rt->first; t; t = t->next) {
+            if (t->owner != owner) continue;
+            if (t->status == PENDING) {
+                pending++;
+                approvals += !!*t->approval;
+            } else if (t->status == RUNNING || t->status == QUEUED) {
+                running++;
+                queued += t->status == QUEUED;
+            } else {
+                latest = t;
+                if (t->status == DONE) done = t;
+            }
+        }
+        if (!latest && !pending && !running) continue;
+        J *row = yyjson_mut_arr_add_obj(d, rows);
+        yyjson_mut_obj_add_str(d, row, "id", owner->chat.id);
+        yyjson_mut_obj_add_str(d, row, "status", pending ? "pending" : running ? "running" : "");
+        yyjson_mut_obj_add_int(d, row, "running", running);
+        yyjson_mut_obj_add_int(d, row, "queued", queued);
+        yyjson_mut_obj_add_int(d, row, "pending", pending);
+        yyjson_mut_obj_add_int(d, row, "approvals", approvals);
+        if (latest) yyjson_mut_obj_add_str(d, row, "latest_outcome", states[latest->status]);
+        if (done) {
+            yyjson_mut_obj_add_str(d, row, "latest_done_task_id", done->id);
+            timestamp(d, row, "latest_done_at", done->created);
+        }
+    }
+    char *out = yyjson_mut_val_write(root, 0, NULL);
+    pthread_mutex_unlock(&rt->lock);
+    yyjson_mut_doc_free(d);
+    return out;
+}

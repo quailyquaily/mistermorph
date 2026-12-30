@@ -20,6 +20,7 @@ typedef struct {
 
 typedef struct {
     morph_config cfg;
+    struct morph_state *state;
     const char *command, *config_error, *config, *state_dir, *db, *mcp, *topic, *profile, *remote;
     char *task, *token_file;
     const char *args[2], *dest;
@@ -32,6 +33,7 @@ typedef struct {
     double ratio;
     bool force, profile_startup, listen_set;
     const char *password, *password_hash, *console_user;
+    char updated_hash[64];
     log_options log;
     int64_t ttl;
     long started;
@@ -47,6 +49,7 @@ void log_event(void *, const morph_event *);
     log_event(                                                                                               \
         &(o)->log,                                                                                           \
         &(morph_event){.level = severity, .event = name, .file = __FILE__, .line = __LINE__, __VA_ARGS__})
+bool validate_name(yyjson_mut_doc *, yyjson_mut_val *);
 bool trim_task(char *);
 enum { CLI_NATIVE = -1, CLI_GO = -2 };
 int parse_cli(cli_options *, int argc, char **argv);
@@ -66,15 +69,28 @@ yyjson_mut_doc *console_registry(const cli_options *, const char *, char **);
 bool console_save(const char *, yyjson_mut_val *);
 int console_upgrade(int, const char *, const char *);
 int console_tick(morph_runtime *);
+#define LOCAL_ENDPOINT "ep_console_local"
+bool decode_component(char *);
+int console_update_check(char *, char **);
+int console_logs(const cli_options *, char *, char **);
+int console_proxy(int, morph_runtime *, const cli_options *, const char *, char *, const char *, char **);
+int console_state(const cli_options *, const char *, char *, const char *, char **);
+bool console_hash_password(const char *, char[64]);
+int endpoint_preferences(const cli_options *, yyjson_mut_doc *, yyjson_mut_val *, yyjson_val *, int);
+int console_settings(const cli_options *, bool, yyjson_val *, const char *, char **);
+int console_preferences(cli_options *, const char *, const char *, const char *, char **, bool *);
 int console_admin(morph_runtime *, const cli_options *, bool, char *, const char *, char **);
-bool console_secret(char out[65]);
+bool random_hex_32(char out[65]);
 bool send_all(int, const void *, size_t);
 int console_asset(int, const cli_options *, char *, bool);
-int console_api(morph_runtime *, endpoint *, const cli_options *, const char *, const char *, const char *,
+void console_oauth_stop(void);
+int console_oauth(const cli_options *, bool, const char *, const char *, char **);
+int console_api(int, morph_runtime *, endpoint *, cli_options *, const char *, const char *, const char *,
                 char *, const char *, char **);
 int topic_change_route(morph_runtime *, const char *, char *, const char *, char **);
 int runtime_route(morph_runtime *, bool, char *, const char *, char **);
-yyjson_doc *endpoint_request(paired *, const char *, const char *);
+bool paired_resource(const char *, const char *);
+int endpoint_request(paired *, const char *, const char *, const char *, char **);
 yyjson_doc *remote_api(paired *, const char *, const char *, const char *);
 yyjson_doc *remote_task(paired *session, const char *base, const char *id, const char *topic,
                         const char *text, bool stop);
@@ -93,18 +109,25 @@ char *state_path(const cli_options *, const char *);
 bool ensure_directory(const char *);
 bool write_atomic(const char *, const char *, int);
 char *resolve_state_root(const cli_options *, yyjson_doc *);
-yyjson_doc *load_settings(const char *, bool *);
+yyjson_doc *load_settings(const char *, bool *, int *);
 const char *profile_field(const char *path);
-bool patch_settings(const char *, const char *, yyjson_val *, const char *actor);
+bool patch_settings(const char *, const char *, yyjson_val *, const char *actor, int expected);
+bool load_paired_endpoints(struct morph_state *, yyjson_mut_doc **);
+bool save_paired_endpoints(const char *, yyjson_mut_val *, int);
 bool save_settings(const char *, yyjson_mut_val *);
 typedef struct {
     const char *name, *data;
 } skill_file;
 extern const skill_file skill_files[];
+extern const char update_platform[], update_channel[], update_base[];
+extern const char console_commands_json[], console_credits_json[], console_models_json[];
 extern const char *const oauth_models[];
 extern const char default_soul[];
 bool install_state(const char *, const char *);
 int install_skills(cli_options *);
+int console_skills(const morph_config *, bool, const char *, char *, const char *, char **);
+bool write_atomic_at(int, const char *, const char *, int);
+int console_model_check(const cli_options *, bool, const char *, char **);
 int benchmark(cli_options *, yyjson_doc *);
 int admin_command(cli_options *);
 #endif

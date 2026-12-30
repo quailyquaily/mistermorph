@@ -425,6 +425,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "cannot open state directory or migrate schema\n");
             goto done;
         }
+        opts.state = state;
         if (opts.heartbeat) {
             char *task = morph_state_heartbeat(state);
             if (!task) goto done;

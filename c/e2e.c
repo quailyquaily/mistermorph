@@ -34,13 +34,26 @@ paired *connect_endpoint(const char *base, const char *code) {
     return NULL;
 }
 
-yyjson_doc *endpoint_request(paired *p, const char *path, const char *body) {
+bool paired_resource(const char *method, const char *resource) {
+    if (strlen(resource) > 900 || strstr(resource, "..") || strpbrk(resource, "#\\ \r\n")) return false;
+    if (eq(method, "PUT") || eq(method, "DELETE")) return !strncmp(resource, "topics/", 7);
+    bool get = eq(method, "GET");
+    if (!get && !eq(method, "POST")) return false;
+    size_t n = strcspn(resource, "/?");
+    if ((n == 5 && !strncmp(resource, "tasks", n)) || (n == 6 && !strncmp(resource, "topics", n)) ||
+        (n == 9 && !strncmp(resource, "approvals", n)))
+        return true;
+    return get && (eq(resource, "endpoints") || eq(resource, "commands") || eq(resource, "overview") ||
+                   eq(resource, "health") || eq(resource, "models/library"));
+}
+
+int endpoint_request(paired *p, const char *method, const char *path, const char *body, char **out) {
     uint32_t id = ++p->request;
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     J *h = yyjson_mut_obj(d), *fields = yyjson_mut_obj_add_obj(d, h, "headers");
     yyjson_mut_obj_add_str(d, h, "t", "hreq");
     yyjson_mut_obj_add_uint(d, h, "id", id);
-    yyjson_mut_obj_add_str(d, h, "method", body ? "POST" : "GET");
+    yyjson_mut_obj_add_str(d, h, "method", method);
     yyjson_mut_obj_add_str(d, h, "path", path);
     yyjson_mut_arr_add_str(d, yyjson_mut_obj_add_arr(d, fields, "Content-Type"), "application/json");
     char *text = yyjson_mut_val_write(h, 0, NULL);
@@ -48,7 +61,8 @@ yyjson_doc *endpoint_request(paired *p, const char *path, const char *body) {
     free(text);
     yyjson_mut_doc_free(d);
     size_t left = body ? strlen(body) : 0, credit = 262144;
-    bool sent = false, done = false, success = false;
+    bool sent = false, done = false;
+    uint64_t status = 0;
     char *result = NULL;
     size_t total = 0;
     while (ok && !done) {
@@ -71,7 +85,7 @@ yyjson_doc *endpoint_request(paired *p, const char *path, const char *body) {
         if (eq(type, "hack"))
             credit += yyjson_get_uint(yyjson_obj_get(v, "n"));
         else if (eq(type, "hres"))
-            success = yyjson_get_uint(yyjson_obj_get(v, "status")) / 100 == 2;
+            status = yyjson_get_uint(yyjson_obj_get(v, "status"));
         else if (eq(type, "hchunk"))
             ok = append_text(&result, &total, data, n) && send_chunk(p, "hrack", id, NULL, 0, n);
         else if (eq(type, "hend"))
@@ -81,9 +95,12 @@ yyjson_doc *endpoint_request(paired *p, const char *path, const char *body) {
         free(data);
         yyjson_doc_free(doc);
     }
-    yyjson_doc *out = done && success && result ? yyjson_read(result, total, 0) : NULL;
-    free(result);
-    return out;
+    if (!done || status < 200 || status > 599 || (result && strlen(result) != total)) {
+        free(result);
+        return 502;
+    }
+    *out = result;
+    return (int)status;
 }
 
 enum relay_state { CONNECTING, CONNECTED, REPLACED, FAILED };
@@ -176,14 +193,12 @@ static bool handle_frame(endpoint *e, paired *p, stream *streams, yyjson_doc **d
     if (eq(path, "/health") && eq(method, "GET")) {
         out = strdup("{\"status\":\"ok\",\"mode\":\"morph-c\"}");
         status = 200;
-    } else if (!strncmp(path, "/api/", 5) && strlen(path) < 1024 &&
-               (eq(method, "GET") || eq(method, "POST"))) {
+    } else if (!strncmp(path, "/api/", 5) && paired_resource(method, path + 5)) {
         char resource[1024];
         strcpy(resource, path + 5);
-        size_t n = strcspn(resource, "/?");
-        if ((n == 5 && !strncmp(resource, "tasks", n)) || (n == 6 && !strncmp(resource, "topics", n)) ||
-            (n == 9 && (!strncmp(resource, "approvals", n) || !strncmp(resource, "endpoints", n))))
-            status = runtime_route(e->runtime, eq(method, "POST"), resource, body ?: "", &out);
+        status = eq(method, "PUT") || eq(method, "DELETE")
+                     ? topic_change_route(e->runtime, method, resource, body ?: "", &out)
+                     : runtime_route(e->runtime, eq(method, "POST"), resource, body ?: "", &out);
     }
     char header[160];
     snprintf(header, sizeof(header),
@@ -366,9 +381,10 @@ static char *pairing_uri(const endpoint *e) {
 }
 
 int pairing_api(endpoint *e, bool post, const char *resource, char **out) {
+    bool status_only = eq(resource, "settings/console/relay-status");
     bool rotate = eq(resource, "settings/console/pairing/rotate");
     bool reconnect = eq(resource, "settings/console/pairing/reconnect") || eq(resource, "pairing/reconnect");
-    if (!rotate && !reconnect && !eq(resource, "settings/console/pairing-status")) return 404;
+    if (!status_only && !rotate && !reconnect && !eq(resource, "settings/console/pairing-status")) return 404;
     if (post != (rotate || reconnect)) return 405;
     if (post) {
         if (!e || (rotate && e->fixed)) return 409;
@@ -383,6 +399,14 @@ int pairing_api(endpoint *e, bool post, const char *resource, char **out) {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     J *root = yyjson_mut_obj(d);
     yyjson_mut_doc_set_root(d, root);
+    if (status_only) {
+        yyjson_mut_obj_add_bool(d, root, "enabled", e != NULL);
+        yyjson_mut_obj_add_str(d, root, "state", relay);
+        if (e) yyjson_mut_obj_add_str(d, root, "endpoint_url", e->base);
+        *out = yyjson_mut_write(d, 0, NULL);
+        yyjson_mut_doc_free(d);
+        return *out ? 200 : 500;
+    }
     J *s = root;
     if (reconnect) {
         yyjson_mut_obj_add_bool(d, root, "ok", true);

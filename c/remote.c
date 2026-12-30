@@ -92,8 +92,14 @@ yyjson_doc *remote_api(paired *session, const char *base, const char *resource, 
     while (n && base[n - 1] == '/') n--;
     char *url = NULL;
     if (asprintf(&url, "%.*s/%s", (int)n, base, resource) < 0) return NULL;
-    yyjson_doc *doc = session ? endpoint_request(session, url, body)
-                              : request(url, getenv("MISTERMORPH_RUNTIME_TOKEN"), body);
+    yyjson_doc *doc = NULL;
+    if (session) {
+        char *raw = NULL;
+        int status = endpoint_request(session, body ? "POST" : "GET", url, body, &raw);
+        if (status / 100 == 2 && raw) doc = yyjson_read(raw, strlen(raw), 0);
+        free(raw);
+    } else
+        doc = request(url, getenv("MISTERMORPH_RUNTIME_TOKEN"), body);
     free(url);
     return doc;
 }

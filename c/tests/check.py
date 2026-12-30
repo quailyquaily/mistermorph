@@ -79,6 +79,13 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/v1/models":
+            data = b'{"data":[{"id":"test-list-model"}]}'
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         assert self.path in ("/page","/search?q=a+b","/search?q=a%20b"), self.path
         self.send_response(200)
         self.send_header("Content-Length",str(len(self.path)))

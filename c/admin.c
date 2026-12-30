@@ -6,7 +6,7 @@
 #include <ctype.h>
 #include <chacha/subscription.h>
 
-static bool validate_name(yyjson_mut_doc *doc, J *root) {
+bool validate_name(yyjson_mut_doc *doc, J *root) {
     J *console = get(root, "console"), *v = get(console, "user_name");
     if (!v) return true;
     const char *s = yyjson_mut_get_str(v);
@@ -82,7 +82,7 @@ static int config_command(cli_options *o) {
     }
 #ifdef MORPH_SQLITE
     else
-        original = load_settings(dbpath, &missing);
+        original = load_settings(dbpath, &missing, NULL);
 #endif
     yyjson_mut_doc *d = original ? yyjson_doc_mut_copy(original, NULL) : NULL;
     yyjson_doc_free(original);
@@ -149,7 +149,7 @@ static int config_command(cli_options *o) {
             if (!v || !yyjson_mut_obj_add(changes, yyjson_mut_str(d, arg), yyjson_mut_val_mut_copy(d, v)))
                 goto done;
             yyjson_doc *patch = yyjson_mut_val_imut_copy(changes, NULL);
-            ok = patch && patch_settings(dbpath, NULL, yyjson_doc_get_root(patch), "cli");
+            ok = patch && patch_settings(dbpath, NULL, yyjson_doc_get_root(patch), "cli", -1);
             yyjson_doc_free(patch);
             goto done;
         }
@@ -281,7 +281,7 @@ int admin_command(cli_options *o) {
         else if (dir) {
             bool missing = false;
             dir[strlen(dir) - 1] = 0;
-            doc = load_settings(dir, &missing);
+            doc = load_settings(dir, &missing, NULL);
         }
 #endif
         printf("MisterMorph doctor\n\nConfig\n  Path  %s\n  Load  %s\n",o->config?:dir?:"",doc?"OK":"ERROR");

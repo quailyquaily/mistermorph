@@ -80,6 +80,21 @@ static J *parse_markdown(yyjson_mut_doc *d, int kind, char *text) {
     return items;
 }
 
+static J *job_list(yyjson_mut_doc *d, J *v) {
+    if (get(v, "version") && yyjson_mut_get_uint(get(v, "version")) != 1) return NULL;
+    J *tasks = get(v, "tasks"), *task;
+    if (!tasks && !yyjson_mut_obj_size(v)) tasks = yyjson_mut_arr(d);
+    if (!yyjson_mut_is_arr(tasks)) return NULL;
+    size_t i, n;
+    each(tasks, i, n, task) {
+        const char *id = str(task, "id");
+        if (!*id || strpbrk(id, " \r\n\t") || !*str(task, "content") ||
+            (*str(task, "at") && *str(task, "cron")) || (*str(task, "coder") && *str(task, "llm_profile")))
+            return NULL;
+    }
+    return tasks;
+}
+
 static J *parse_state(yyjson_mut_doc *d, int kind, char *text) {
     char *dest = text;
     for (char *src = text; *src; src++)
@@ -100,21 +115,7 @@ static J *parse_state(yyjson_mut_doc *d, int kind, char *text) {
     J *v = *text ? parse_value(d, text) : yyjson_mut_obj(d);
     if (!yyjson_mut_is_obj(v)) return NULL;
     if (kind == IDENTITY && get(v, "name_alts") && !yyjson_mut_is_arr(get(v, "name_alts"))) return NULL;
-    if (kind == CRON) {
-        if (get(v, "version") && yyjson_mut_get_uint(get(v, "version")) != 1) return NULL;
-        J *tasks = get(v, "tasks"), *task;
-        if (!tasks && !yyjson_mut_obj_size(v)) tasks = yyjson_mut_arr(d);
-        if (!yyjson_mut_is_arr(tasks)) return NULL;
-        size_t i, n;
-        each(tasks, i, n, task) {
-            const char *id = str(task, "id");
-            if (!*id || strpbrk(id, " \r\n\t") || !*str(task, "content") ||
-                (*str(task, "at") && *str(task, "cron")) ||
-                (*str(task, "coder") && *str(task, "llm_profile")))
-                return NULL;
-        }
-        return tasks;
-    }
+    if (kind == CRON) return job_list(d, v);
     return v;
 }
 
@@ -136,8 +137,7 @@ static bool import_state(sqlite3 *db, J **items) {
                     "VALUES(1,"
                     "coalesce(?1->>'name',''),coalesce(?1->'name_alts','[]'),coalesce(?1->>'creature',''),"
                     "coalesce(?1->>'vibe',''),coalesce(?1->>'emoji',''),json_remove(?1,'$.name','$.name_alts'"
-                    ",'$.creature','$.vibe','$.emoji')," STAMP
-                    ",'import') ON CONFLICT(id) DO UPDATE SET "
+                    ",'$.creature','$.vibe','$.emoji')," STAMP ",'import') ON CONFLICT(id) DO UPDATE SET "
                     "name=excluded.name,name_alts=excluded.name_alts,creature=excluded.creature,"
                     "vibe=excluded.vibe,emoji=excluded.emoji,extra=excluded.extra,updated_at=excluded."
                     "updated_at,updated_by='import'",
@@ -157,14 +157,16 @@ static bool import_state(sqlite3 *db, J **items) {
             !apply_rows(
                 db,
                 "WITH w AS (SELECT key AS pos,value->>'title' AS title,value->>'instructions' AS "
-                "steps,value->>'enabled' AS enabled,"
+                "steps,value->>'enabled' AS enabled,value->>'id' AS id,"
                 "row_number() OVER(PARTITION BY value->>'title' ORDER BY key) AS rank FROM json_each(?1)) "
                 "INSERT INTO "
                 "heartbeat_workflows(id,position,title,instructions,enabled,created_at,updated_at) "
                 "SELECT "
                 "coalesce(p.id,lower(hex(randomblob(16)))),w.pos,w.title,w.steps,w.enabled,coalesce(p."
-                "created_at," STAMP ")," STAMP " FROM w LEFT JOIN previous p USING(title,rank)",
-                items[HEARTBEAT]))
+                "created_at," STAMP ")," STAMP " FROM w LEFT JOIN previous p ON "
+                "CASE WHEN coalesce(w.id,'')<>'' THEN w.id=p.id ELSE w.title=p.title AND w.rank=p.rank END",
+                items[HEARTBEAT]) ||
+            !sql_exec(db, "DROP TABLE previous"))
             return false;
     }
     if (items[ACTIVE] && !sql_exec(db, "DELETE FROM contacts WHERE status='active'")) return false;
@@ -200,7 +202,8 @@ static bool import_state(sqlite3 *db, J **items) {
                 return false;
         }
     if (items[CRON] &&
-        (!sql_exec(db, "DELETE FROM jobs") ||
+        (!sql_exec(db, "CREATE TEMP TABLE old_jobs AS SELECT id,created_at,last_run_at,last_run_status FROM "
+                       "jobs;DELETE FROM jobs") ||
          !apply_rows(db,
                      "INSERT INTO "
                      "jobs(id,position,title,enabled,at,cron,tz,content,chat_id,mention,llm_profile,coder,"
@@ -214,7 +217,12 @@ static bool import_state(sqlite3 *db, J **items) {
                      "bash_env','[]'),coalesce(value->'triggers','[]'),"
                      "coalesce(value->'uses','[]'),coalesce(value->>'join','')," STAMP "," STAMP
                      " FROM json_each(?1)",
-                     items[CRON])))
+                     items[CRON]) ||
+         !sql_exec(db, "UPDATE jobs SET (created_at,last_run_at,last_run_status)=(SELECT "
+                       "created_at,last_run_at,last_run_status FROM old_jobs WHERE old_jobs.id=jobs.id) "
+                       "WHERE id IN (SELECT id FROM old_jobs);"
+                       "DROP TABLE old_jobs;INSERT INTO meta(key,value) VALUES('jobs_revision','1') ON "
+                       "CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1")))
         return false;
     return true;
 }
@@ -265,6 +273,11 @@ static J *read_rows(sqlite3 *db, yyjson_mut_doc *d, int kind, const char *sql) {
     return ok ? list : NULL;
 }
 
+static const char jobs_sql[] =
+    "SELECT "
+    "id,title,enabled,at,cron,tz,content,chat_id,mention,llm_profile,coder,workspace_dir,"
+    "bash_env,triggers,uses,join_mode AS \"join\" FROM jobs ORDER BY position";
+
 static bool export_state(sqlite3 *db, yyjson_mut_doc *d, J **items) {
     J *persona = read_rows(db, d, IDENTITY,
                            "SELECT name,name_alts,creature,vibe,emoji,extra FROM identity WHERE id=1");
@@ -282,10 +295,7 @@ static bool export_state(sqlite3 *db, yyjson_mut_doc *d, J **items) {
             "position) AS vals FROM contact_handles h "
             "WHERE h.contact_id=c.contact_id GROUP BY field)) AS extra FROM contacts c WHERE status=? ORDER "
             "BY c.contact_id");
-    J *jobs = read_rows(db, d, CRON,
-                        "SELECT "
-                        "id,title,enabled,at,cron,tz,content,chat_id,mention,llm_profile,coder,workspace_dir,"
-                        "bash_env,triggers,uses,join_mode AS \"join\" FROM jobs ORDER BY position");
+    J *jobs = read_rows(db, d, CRON, jobs_sql);
     if (!items[HEARTBEAT] || !items[ACTIVE] || !items[INACTIVE] || !jobs) return false;
     items[CRON] = yyjson_mut_obj(d);
     return yyjson_mut_obj_add_int(d, items[CRON], "version", 1) &&
@@ -363,7 +373,7 @@ int state_files(cli_options *o) {
     if (load && !any) ok = false;
     if (!load && ok) {
         bool missing = false;
-        yyjson_doc *cfg = o->config ? read_config(o->config) : load_settings(root, &missing);
+        yyjson_doc *cfg = o->config ? read_config(o->config) : load_settings(root, &missing, NULL);
         if (cfg)
             items[CONFIG] = yyjson_val_mut_copy(d, yyjson_doc_get_root(cfg));
         else
@@ -406,4 +416,446 @@ int state_files(cli_options *o) {
     yyjson_mut_doc_free(d);
     free(root);
     return !ok;
+}
+
+// Each query returns a single JSON document. Copy it before finalizing the statement.
+static int query_document(sqlite3 *db, const char *sql, char **out) {
+    sqlite3_stmt *q = NULL;
+    int rc = sqlite3_prepare_v2(db, sql, -1, &q, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_step(q);
+    if (rc == SQLITE_ROW) {
+        const unsigned char *s = sqlite3_column_text(q, 0);
+        if (s) *out = strdup((const char *)s);
+    }
+    sqlite3_finalize(q);
+    return *out ? 200 : rc == SQLITE_DONE ? 404 : 500;
+}
+
+#define TOTALS                                                                                               \
+    "'requests',count(*),'input_tokens',coalesce(sum(input_tokens),0),'output_tokens',coalesce(sum(output_"  \
+    "tokens),0),"                                                                                            \
+    "'total_tokens',coalesce(sum(total_tokens),0),'cached_input_tokens',coalesce(sum(cached_input_tokens),"  \
+    "0),"                                                                                                    \
+    "'cache_creation_input_tokens',coalesce(sum(cache_creation_input_tokens),0),'cost_currency',coalesce("   \
+    "max(cost_currency),''),"                                                                                \
+    "'total_cost',coalesce(sum(total_cost),0),'input_cost',coalesce(sum(input_cost),0),'output_cost',"       \
+    "coalesce(sum(output_cost),0),"                                                                          \
+    "'cached_input_cost',coalesce(sum(cached_input_cost),0),'cache_creation_input_cost',coalesce(sum(cache_" \
+    "creation_input_cost),0)"
+static const char usage_view[] =
+    "WITH models AS (SELECT json_object('model',model," TOTALS
+    ") v FROM llm_requests GROUP BY model ORDER BY sum(total_tokens) DESC),"
+    "hosts AS (SELECT json_object('api_host',api_host," TOTALS
+    ") v FROM llm_requests GROUP BY api_host ORDER BY sum(total_tokens) DESC) "
+    "SELECT json_object('generated_at'," STAMP
+    ",'updated_at',coalesce(strftime('%Y-%m-%dT%H:%M:%SZ',max(ts)/1000,'unixepoch'),''),"
+    "'projected_records',count(*),'summary',json_object(" TOTALS "),"
+    "'models',(SELECT json_group_array(json(v)) FROM models),'api_hosts',(SELECT json_group_array(json(v)) "
+    "FROM hosts)) FROM llm_requests";
+// Calendar boundaries use SQLite's localtime only for the host's own zone.
+// Changing TZ process-wide would also change timestamps in concurrent tasks.
+static int daily_usage(sqlite3 *db, char *query, char **out) {
+    long days = 30;
+    const char *zone = "UTC";
+    while (query) {
+        char *arg = strsep(&query, "&"), *key = strsep(&arg, "=");
+        if (!arg || !decode_component(arg)) return 400;
+        if (eq(key, "days")) {
+            char *end;
+            days = strtol(arg, &end, 10);
+            if (*end || days < 1) return 400;
+            if (days > 366) days = 366;
+        } else if (eq(key, "tz") && *arg)
+            zone = arg;
+    }
+    bool utc = eq(zone, "UTC") || eq(zone, "Etc/UTC");
+    if (!utc) {
+        char file[256];
+        ssize_t len = readlink("/etc/localtime", file, sizeof file - 1);
+        const char *local = getenv("TZ");
+        if (!local && len > 0) {
+            file[len] = 0;
+            char *p = strstr(file, "zoneinfo/");
+            if (p) local = p + 9;
+        }
+        if (!local || !eq(local, zone)) {
+            *out = strdup("{\"error\":\"This build supports UTC and the server time zone.\"}");
+            return 400;
+        }
+    }
+    const char *modifier = utc ? "" : ",'localtime'";
+    char *sql = sqlite3_mprintf(
+        "WITH RECURSIVE dates(d) AS (SELECT date('now'%s,'-%ld days') UNION ALL SELECT date(d,'+1 day') FROM "
+        "dates WHERE d<date('now'%s)),"
+        "requests AS MATERIALIZED (SELECT date(ts/1000,'unixepoch'%s) d,* FROM llm_requests WHERE "
+        "ts>=unixepoch('now','-%ld days')*1000),"
+        "period AS MATERIALIZED (SELECT * FROM requests WHERE d IN dates),"
+        "models AS (SELECT d,json_object('model',model," TOTALS ") v FROM period GROUP BY d,model),"
+        "summary_models AS (SELECT json_object('model',model," TOTALS ") v FROM period GROUP BY model),"
+        "daily AS (SELECT json_object('date',d,'models',(SELECT json_group_array(json(v)) FROM models WHERE "
+        "models.d=dates.d),"
+        "'requests',count(ts),'input_tokens',coalesce(sum(input_tokens),0),'output_tokens',coalesce(sum("
+        "output_tokens),0),"
+        "'total_tokens',coalesce(sum(total_tokens),0),'cached_input_tokens',coalesce(sum(cached_input_tokens)"
+        ",0),"
+        "'cost_currency',coalesce(max(cost_currency),''),'total_cost',coalesce(sum(total_cost),0)) v FROM "
+        "dates LEFT JOIN period USING(d) GROUP BY d ORDER BY d) "
+        "SELECT "
+        "json_object('generated_at',strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ','now'),'time_zone',%Q,'from',(SELECT "
+        "min(d) FROM dates),"
+        "'to',(SELECT max(d) FROM dates),'summary',json_object(" TOTALS
+        "),'models',(SELECT json_group_array(json(v)) FROM summary_models),"
+        "'days',(SELECT json_group_array(json(v)) FROM daily)) FROM period",
+        modifier, days - 1, modifier, modifier, days + 1, zone);
+    int rc = sql ? query_document(db, sql, out) : 500;
+    sqlite3_free(sql);
+    return rc;
+}
+
+#undef TOTALS
+
+static const char jobs_revision[] =
+    "SELECT coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='jobs_revision'),0)";
+
+static int save_workflows(const cli_options *o, int kind, const char *body) {
+    yyjson_doc *input = yyjson_read(body, strlen(body), 0);
+    V *root = yyjson_doc_get_root(input), *revision = yyjson_obj_get(root, "revision");
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    int status = 400;
+    J *items[NFILES] = {0};
+    if (!yyjson_is_obj(root) || (revision && !yyjson_is_uint(revision))) goto done;
+    if (kind == CRON) {
+        if (!yyjson_is_arr(yyjson_obj_get(root, "tasks"))) goto done;
+        items[CRON] = job_list(d, yyjson_val_mut_copy(d, root));
+        if (!items[CRON]) goto done;
+    } else {
+        V *rows = yyjson_obj_get(root, "items"), *row;
+        if (!yyjson_is_arr(rows)) goto done;
+        size_t i, n;
+        yyjson_arr_foreach(rows, i, n, row) {
+            const char *title = json_string(row, "title"), *instructions = json_string(row, "instructions");
+            if (!title || !*title || !instructions || !yyjson_is_bool(yyjson_obj_get(row, "enabled")))
+                goto done;
+        }
+        items[HEARTBEAT] = yyjson_val_mut_copy(d, rows);
+    }
+    sqlite3 *db = open_agent_config(o->state_dir);
+    status = 500;
+    if (db && sql_exec(db, "BEGIN IMMEDIATE")) {
+        if (kind == CRON && revision && yyjson_get_uint(revision) != (uint64_t)sql_scalar(db, jobs_revision))
+            status = 409;
+        else if (import_state(db, items) && sql_exec(db, "COMMIT"))
+            status = 200;
+        else if ((sqlite3_errcode(db) & 255) == SQLITE_CONSTRAINT)
+            status = 400;
+        if (status != 200) sql_exec(db, "ROLLBACK");
+    }
+    if (db) sqlite3_close(db);
+done:
+    yyjson_mut_doc_free(d);
+    yyjson_doc_free(input);
+    return status;
+}
+
+#define MEMORY_ROW                                                                                           \
+    "json_object('id',id,'subject',subject,'name',name,'type',type,'description',description,'body',body,'"  \
+    "visibility',visibility,'learned_in',learned_in,'told_by',told_by,'source_events',json(source_events),'" \
+    "created_at',created_at,'updated_at',updated_at,'updated_by_task',updated_by_task)"
+
+static int edit_memory(sqlite3 *db, const char *body, char **out) {
+    yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+    V *input = yyjson_doc_get_root(doc), *key, *v;
+    const char *id = json_string(input, "id");
+    int status = 400;
+    if (!id || !*id || yyjson_obj_size(input) < 2) goto done;
+    size_t i, n;
+    yyjson_obj_foreach(input, i, n, key, v) {
+        const char *name = yyjson_get_str(key), *value = yyjson_get_str(v);
+        if (!value || !*value || strlen(value) != yyjson_get_len(v)) goto done;
+        if (eq(name, "type")) {
+            if (!eq(value, "person") && !eq(value, "feedback") && !eq(value, "context") &&
+                !eq(value, "reference"))
+                goto done;
+        } else if (eq(name, "visibility")) {
+            if (!eq(value, "private") && !eq(value, "conversation") && !eq(value, "public")) goto done;
+        } else if (!eq(name, "id") && !eq(name, "description") && !eq(name, "body"))
+            goto done;
+    }
+    const char *sql =
+        "UPDATE memories SET "
+        "type=coalesce(?1->>'type',type),visibility=coalesce(?1->>'visibility',visibility),description="
+        "coalesce(?1->>'description',description),body=coalesce(?1->>'body',body),updated_at=" STAMP
+        " WHERE id=?1->>'id' RETURNING json_object('item'," MEMORY_ROW ")";
+    sqlite3_stmt *q = NULL;
+    status = 500;
+    if (!sqlite3_prepare_v2(db, sql, -1, &q, NULL) && !sqlite3_bind_text(q, 1, body, -1, SQLITE_STATIC)) {
+        int rc = sqlite3_step(q);
+        if (rc == SQLITE_DONE)
+            status = 404;
+        else if (rc == SQLITE_ROW) {
+            const char *json = (const char *)sqlite3_column_text(q, 0);
+            if (json && (*out = strdup(json))) status = 200;
+        }
+    }
+    if (sqlite3_finalize(q) != SQLITE_OK) {
+        free(*out);
+        *out = NULL;
+        status = 500;
+    }
+done:
+    yyjson_doc_free(doc);
+    return status;
+}
+
+int console_state(const cli_options *o, const char *method, char *path, const char *body, char **out) {
+    morph_state *s = o->state;
+    if (!s) return 0;
+    sqlite3 *db = s->agent;
+    bool read = eq(method, "GET") || eq(method, "HEAD");
+    if (read && (eq(path, "stats/llm/daily") || !strncmp(path, "stats/llm/daily?", 16)))
+        return daily_usage(s->usage, path[15] ? path + 16 : NULL, out);
+    if (eq(method, "PUT") && (eq(path, "todo/tasks") || eq(path, "heartbeat/workflows"))) {
+        int status = save_workflows(o, eq(path, "todo/tasks") ? CRON : HEARTBEAT, body);
+        if (status != 200) return status;
+        read = true;
+    }
+    if (eq(path, "memories")) {
+        if (eq(method, "PUT")) return edit_memory(s->memory, body, out);
+        if (!read) return 405;
+        return query_document(s->memory,
+                              "SELECT json_object('items',json_group_array(" MEMORY_ROW
+                              " ORDER BY updated_at DESC,id)) FROM memories",
+                              out);
+    }
+    if (read && eq(path, "todo/tasks")) {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        J *root = yyjson_mut_obj(d), *jobs = read_rows(db, d, CRON, jobs_sql);
+        int revision = sql_scalar(db, jobs_revision);
+        if (jobs && revision >= 0) {
+            yyjson_mut_obj_add_int(d, root, "version", 1);
+            yyjson_mut_obj_add_bool(d, root, "exists", true);
+            yyjson_mut_obj_add_int(d, root, "revision", revision);
+            yyjson_mut_obj_add_uint(d, root, "task_count", count(jobs));
+            yyjson_mut_obj_add_val(d, root, "tasks", jobs);
+            *out = yyjson_mut_val_write(root, 0, NULL);
+        }
+        yyjson_mut_doc_free(d);
+        return *out ? 200 : 500;
+    }
+    if (read && (!strncmp(path, "todo/runs/history?", 18) || eq(path, "todo/runs/history"))) {
+        char *q = strchr(path, '?');
+        if (q) q++;
+        const char *job = NULL, *from = NULL, *to = NULL;
+        long limit = 50;
+        while (q) {
+            char *arg = strsep(&q, "&"), *key = strsep(&arg, "=");
+            if (!arg || !decode_component(arg)) return 400;
+            if (eq(key, "limit")) {
+                char *end;
+                limit = strtol(arg, &end, 10);
+                if (*end || limit < 1 || limit > 500) return 400;
+            } else if (eq(key, "job_id"))
+                job = arg;
+            else if (eq(key, "from"))
+                from = arg;
+            else if (eq(key, "to"))
+                to = arg;
+        }
+        char *sql = sqlite3_mprintf(
+            "SELECT "
+            "json_object('limit',%ld,'items',json_group_array(json_object('job_id',job_id,'run_id',run_id,'"
+            "status',status,"
+            "'queued_at',queued_at,'started_at',started_at,'finished_at',finished_at,'task_id',task_id,'"
+            "error',error,'cause',json_object('kind',cause_kind,"
+            "'trigger_id',trigger_id,'from_job_id',from_job_id,'origin_run_id',origin_run_id,'note',note)))) "
+            "FROM (SELECT * FROM job_runs WHERE "
+            "(%Q IS NULL OR job_id=%Q) AND (%Q IS NULL OR julianday(queued_at)>=julianday(%Q)) AND (%Q IS "
+            "NULL OR julianday(queued_at)<julianday(%Q)) "
+            "ORDER BY queued_at DESC,seq DESC LIMIT %ld)",
+            limit, job, job, from, from, to, to, limit);
+        int rc = sql ? query_document(db, sql, out) : 500;
+        sqlite3_free(sql);
+        return rc;
+    }
+    if (read && eq(path, "stats/coder/quota"))
+        return query_document(
+            s->usage,
+            "SELECT json_object('generated_at'," STAMP ",'quotas',json_group_array(json(data) ORDER BY "
+            "backend),'available',json_group_object(backend,json('true'))) FROM coder_quota",
+            out);
+    if (read && (eq(path, "state/files") || eq(path, "persona/files"))) {
+        const char *sql =
+            "SELECT "
+            "json_object('items',json_group_array(json_object('name',name,'group',category,'exists',json("
+            "case when present then 'true' else 'false' end),'path','agent.db'))) "
+            "FROM (SELECT 'identity.yaml' name,'persona' category,exists(SELECT 1 FROM identity WHERE id=1) "
+            "present "
+            "UNION ALL SELECT 'soul.md','persona',exists(SELECT 1 FROM identity WHERE id=1 AND "
+            "length(trim(soul))>0) "
+            "UNION ALL SELECT 'cron.yaml','cron',1 UNION ALL SELECT 'HEARTBEAT.md','heartbeat',1) ";
+        char *query = NULL;
+        if (asprintf(&query, "%s%s", sql, eq(path, "persona/files") ? "WHERE category='persona'" : "") < 0)
+            return 500;
+        int rc = query_document(db, query, out);
+        free(query);
+        return rc;
+    }
+    if (read && eq(path, "setup/integrity")) {
+        yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+        J *root = yyjson_mut_obj(doc), *items = yyjson_mut_obj_add_arr(doc, root, "items");
+        yyjson_doc *cfg = o->config ? read_config(o->config) : load_settings(o->state_dir, NULL, NULL);
+        if (!cfg) {
+            J *row = yyjson_mut_arr_add_obj(doc, items);
+            yyjson_mut_obj_add_str(doc, row, "key", "config");
+            yyjson_mut_obj_add_str(doc, row, "name", "config.yaml");
+            yyjson_mut_obj_add_str(doc, row, "stage", "llm");
+            yyjson_mut_obj_add_str(doc, row, "status", "unreadable");
+            yyjson_mut_obj_add_str(doc, row, "error", "Cannot load configuration");
+        }
+        yyjson_doc_free(cfg);
+        int valid = sql_scalar(
+            db, "SELECT count(*) FROM identity WHERE NOT json_valid(name_alts) OR NOT json_valid(extra) OR "
+                "json_type(name_alts)!='array' OR json_type(extra)!='object'");
+        if (valid != 0) {
+            J *row = yyjson_mut_arr_add_obj(doc, items);
+            yyjson_mut_obj_add_str(doc, row, "key", "identity");
+            yyjson_mut_obj_add_str(doc, row, "name", "identity.yaml");
+            yyjson_mut_obj_add_str(doc, row, "stage", "persona");
+            yyjson_mut_obj_add_str(doc, row, "status", valid < 0 ? "unreadable" : "malformed");
+            yyjson_mut_obj_add_str(doc, row, "error", "Invalid saved identity");
+        }
+        *out = yyjson_mut_val_write(root, 0, NULL);
+        yyjson_mut_doc_free(doc);
+        return *out ? 200 : 500;
+    }
+    if (eq(path, "persona/identity") && (eq(method, "PUT") || eq(method, "PATCH"))) {
+        yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+        V *input = yyjson_doc_get_root(doc), *k, *v;
+        bool valid = yyjson_is_obj(input);
+        size_t i, n;
+        yyjson_obj_foreach(input, i, n, k, v) {
+            const char *key = yyjson_get_str(k);
+            if (eq(key, "name_alts")) {
+                if (!yyjson_is_arr(v)) valid = false;
+                V *alt;
+                size_t j, m;
+                yyjson_arr_foreach(v, j, m, alt) if (!yyjson_is_str(alt)) valid = false;
+            } else if (eq(key, "extra")) {
+                if (!yyjson_is_obj(v)) valid = false;
+            } else if (!json_string(input, key) || !(eq(key, "name") || eq(key, "creature") ||
+                                                     eq(key, "vibe") || eq(key, "emoji") || eq(key, "soul")))
+                valid = false;
+        }
+        yyjson_doc_free(doc);
+        if (!valid) return 400;
+        const char *sql =
+            "INSERT INTO identity(id,name,name_alts,creature,vibe,emoji,soul,extra,updated_at,updated_by) "
+            "VALUES(1,coalesce(?1->>'name',''),coalesce(?1->'name_alts','[]'),coalesce(?1->>'creature',''),"
+            "coalesce(?1->>'vibe',''),coalesce(?1->>'emoji',''),coalesce(?1->>'soul',''),coalesce(?1->'extra'"
+            ",'{}')," STAMP ",'console') "
+            "ON CONFLICT(id) DO UPDATE SET "
+            "name=coalesce(?1->>'name',name),name_alts=coalesce(?1->'name_alts',name_alts),"
+            "creature=coalesce(?1->>'creature',creature),vibe=coalesce(?1->>'vibe',vibe),emoji=coalesce(?1->>"
+            "'emoji',emoji),"
+            "soul=coalesce(?1->>'soul',soul),extra=coalesce(?1->'extra',extra),updated_at=excluded.updated_"
+            "at,updated_by='console'";
+        sqlite3_stmt *q = NULL;
+        bool ok = !sqlite3_prepare_v2(db, sql, -1, &q, NULL) &&
+                  !sqlite3_bind_text(q, 1, body, -1, SQLITE_STATIC) && sqlite3_step(q) == SQLITE_DONE;
+        sqlite3_finalize(q);
+        if (!ok) return 500;
+        read = true;
+    }
+    if (read && eq(path, "persona/identity"))
+        return query_document(
+            db,
+            "SELECT json_object('exists',json(case when i.id is null then 'false' else 'true' end),"
+            "'identity',json_object('name',coalesce(name,''),'name_alts',json(coalesce(name_alts,'[]')),"
+            "'creature',coalesce(creature,''),'vibe',coalesce(vibe,''),'emoji',coalesce(emoji,''),"
+            "'soul',coalesce(soul,''),'extra',json(coalesce(extra,'{}')),'updated_at',coalesce(updated_at,'')"
+            ","
+            "'updated_by',coalesce(updated_by,''))) FROM (SELECT 1) LEFT JOIN identity i ON i.id=1",
+            out);
+    if (read && eq(path, "contacts/list"))
+        return query_document(
+            db,
+            "SELECT json_object('items',json_group_array(json_patch(json_object("
+            "'contact_id',contact_id,'nickname',nickname,'kind',kind,'channel',channel,'status',status,"
+            "'paired',json(case paired when 1 then 'true' else 'false' end),'owner',json(case owner when 1 "
+            "then 'true' else 'false' end),"
+            "'last_interaction_at',last_interaction_at,'cooldown_until',cooldown_until),"
+            "(SELECT json_group_object(field,json(vals)) FROM (SELECT field,json_group_array(value ORDER BY "
+            "position) vals "
+            "FROM contact_handles h WHERE h.contact_id=c.contact_id GROUP BY field))) ORDER BY "
+            "last_interaction_at DESC,contact_id)) FROM contacts c",
+            out);
+    if (read && eq(path, "stats/llm/usage")) return query_document(s->usage, usage_view, out);
+    if (read && eq(path, "heartbeat/workflows")) {
+        char *task = morph_state_heartbeat(s);
+        char *items = NULL;
+        int rc = query_document(
+            db,
+            "SELECT json_group_array(json_object('id',id,'title',title,'instructions',instructions,"
+            "'enabled',json(case enabled when 1 then 'true' else 'false' end),'position',position) ORDER BY "
+            "position) FROM heartbeat_workflows",
+            &items);
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        J *root = yyjson_mut_obj(d);
+        if (task && rc == 200) {
+            yyjson_mut_obj_add_str(d, root, "task", task);
+            yyjson_mut_obj_add_bool(d, root, "task_empty", !*task);
+            yyjson_mut_obj_add_val(d, root, "items", yyjson_mut_raw(d, items));
+            *out = yyjson_mut_val_write(root, 0, NULL);
+        }
+        yyjson_mut_doc_free(d);
+        free(task);
+        free(items);
+        return *out ? 200 : 500;
+    }
+    bool persona = !strncmp(path, "persona/files/", 14);
+    if (!persona && strncmp(path, "state/files/", 12)) return 0;
+    const char *name = path + (persona ? 14 : 12);
+    int kind = eq(name, "identity.yaml") ? IDENTITY : eq(name, "soul.md") ? SOUL : -1;
+    if (kind < 0) return 400;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *root = yyjson_mut_obj(d), *items[NFILES] = {0};
+    int status = 500;
+    char *text = NULL;
+    if (read) {
+        J *rows = read_rows(db, d, kind,
+                            kind == IDENTITY
+                                ? "SELECT name,name_alts,creature,vibe,emoji,extra FROM identity WHERE id=1"
+                                : "SELECT soul FROM identity WHERE id=1 AND length(trim(soul))>0");
+        if (!rows) goto done;
+        if (!count(rows)) {
+            status = 404;
+            goto done;
+        }
+        text = render_state(kind, kind == IDENTITY ? at(rows, 0) : get(at(rows, 0), "soul"));
+        if (!text) goto done;
+        yyjson_mut_obj_add_str(d, root, "key", kind == IDENTITY ? "identity" : "soul");
+        yyjson_mut_obj_add_str(d, root, "path", names[kind]);
+        yyjson_mut_obj_add_str(d, root, "name", name);
+        yyjson_mut_obj_add_str(d, root, "content", text);
+    } else if (eq(method, "PUT")) {
+        yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+        const char *content = json_string(yyjson_doc_get_root(doc), "content");
+        if (content) text = strdup(content);
+        yyjson_doc_free(doc);
+        if (!text || !(items[kind] = parse_state(d, kind, text))) {
+            status = 400;
+            goto done;
+        }
+        if (!import_state(db, items)) goto done;
+        yyjson_mut_obj_add_bool(d, root, "ok", true);
+    } else {
+        status = 405;
+        goto done;
+    }
+    *out = yyjson_mut_val_write(root, 0, NULL);
+    if (*out) status = 200;
+done:
+    free(text);
+    yyjson_mut_doc_free(d);
+    return status;
 }

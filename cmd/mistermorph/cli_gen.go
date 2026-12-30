@@ -5,11 +5,18 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"github.com/quailyquaily/mistermorph/assets"
 	"github.com/quailyquaily/mistermorph/internal/codexauth"
+	"github.com/quailyquaily/mistermorph/internal/credits"
+	"github.com/quailyquaily/mistermorph/internal/modelslibrary"
+	"github.com/quailyquaily/mistermorph/internal/pricingutil"
+	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
+	"github.com/quailyquaily/mistermorph/internal/updatecheck"
 	"github.com/quailyquaily/mistermorph/internal/xaiauth"
 	"io/fs"
+	"runtime"
 	"strings"
 	"time"
 
@@ -35,9 +42,28 @@ func main() {
 	rt := newRootRuntime()
 	defer rt.Close()
 	root := rt.command
+	fmt.Printf("const char update_platform[]=%q, update_channel[]=%q, update_base[]=%q;\n", updatecheck.PlatformKey(runtime.GOOS, runtime.GOARCH), updatecheck.BuildChannel(), updatecheck.DefaultBaseURL)
+	data, err := credits.Load()
+	if err != nil {
+		panic(err)
+	}
+	catalog, _, err := pricingutil.LoadCatalog("", "")
+	if err != nil {
+		panic(err)
+	}
+	for _, item := range []struct {
+		name  string
+		value any
+	}{{"commands", map[string]any{"items": runtimecommands.Suggestions()}}, {"credits", data}, {"models", modelslibrary.Build(catalog)}} {
+		raw, err := json.Marshal(item.value)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Printf("const char console_%s_json[]=%q;\n", item.name, string(raw))
+	}
 	fmt.Printf("const char *const oauth_models[]={%q,%q};\n", codexauth.DefaultModel, xaiauth.DefaultModel)
 	fmt.Println("const skill_file skill_files[]={")
-	err := fs.WalkDir(assets.SkillsFS, "skills", func(path string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(assets.SkillsFS, "skills", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}

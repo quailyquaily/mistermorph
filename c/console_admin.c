@@ -1,165 +1,9 @@
 #include "pair.h"
+#include "src/transport.h"
 #include "src/runtime_internal.h"
 #include <errno.h>
 #include <mbedtls/base64.h>
 #include <sys/stat.h>
-
-// Only expose fields understood by the C configuration reader. Never serialize
-// the source document into a response (it can also contain arbitrary MCP env).
-static const struct field {
-    const char *path, *kind;
-} fields[] = {{"llm.model", "text"},
-              {"llm.provider", "text"},
-              {"llm.endpoint", "text"},
-              {"llm.api_key", "secret"},
-              {"llm.context_window_tokens", "number"},
-              {"llm.request_timeout", "duration"},
-              {"fallback.provider", "text"},
-              {"fallback.model", "text"},
-              {"fallback.endpoint", "text"},
-              {"fallback.api_key", "secret"},
-              {"timeout", "duration"},
-              {"max_steps", "number"},
-              {"console.listen", "listen"},
-              {"console.base_path", "path"},
-              {"console.session_ttl", "duration"},
-              {"console.password", "secret"},
-              {"console.pairing.enabled", "bool"},
-              {"server.auth_token", "secret"},
-              {"server.relay.enabled", "bool"},
-              {"server.relay.url", "relay"},
-              {"server.relay.token", "secret"},
-              {"logging.level", "level"},
-              {"logging.add_source", "bool"},
-              {"logging.include_thoughts", "bool"},
-              {"logging.include_tool_params", "bool"},
-              {"logging.include_skill_contents", "bool"},
-              {"logging.max_thought_chars", "number"},
-              {"logging.max_json_bytes", "number"},
-              {"logging.max_string_value_chars", "number"},
-              {"logging.max_skill_content_chars", "number"},
-              {"logging.format", "format"},
-              {"logging.file.max_age", "duration"}};
-
-static bool valid_field(const char *kind, V *v) {
-    if (yyjson_is_null(v)) return true;
-    if (eq(kind, "number"))
-        return yyjson_is_uint(v) && yyjson_get_uint(v) > 0 && yyjson_get_uint(v) <= 2147483647;
-    if (eq(kind, "bool")) return yyjson_is_bool(v);
-    const char *s = yyjson_get_str(v);
-    if (!s || strlen(s) != yyjson_get_len(v) || strlen(s) > 8192 || strpbrk(s, "\r\n")) return false;
-    if (eq(kind, "level") || eq(kind, "format")) return log_choice(kind, s) >= 0;
-    if (!*s) return false;
-    if (eq(kind, "duration")) return duration_ms(s) > 0;
-    if (eq(kind, "relay")) return valid_relay_url(s);
-    if (eq(kind, "path")) return *s == '/' && !strpbrk(s, "?# \\") && !strstr(s, "..");
-    if (eq(kind, "listen")) {
-        if (strncmp(s, "127.0.0.1:", 10) && strncmp(s, "localhost:", 10)) return false;
-        char *end;
-        long port = strtol(s + 10, &end, 10);
-        return !*end && port > 0 && port <= 65535;
-    }
-    return true;
-}
-
-static int settings(const cli_options *o, bool post, V *input, const char *resource, char **out) {
-    char *dir = state_path(o, "");
-    if (!dir) return 500;
-    dir[strlen(dir) - 1] = 0;
-
-    yyjson_doc *src = NULL;
-    if (o->config && eq(o->config, "-")) {
-        free(dir);
-        return 409;
-    }
-    if (o->config) src = read_config(o->config);
-#ifdef MORPH_SQLITE
-    else
-        src = load_settings(dir, NULL);
-#endif
-    int status = 409;
-    yyjson_mut_doc *d = src ? yyjson_doc_mut_copy(src, NULL) : yyjson_mut_doc_new(NULL);
-    yyjson_doc_free(src);
-
-    J *root = yyjson_mut_doc_get_root(d);
-    if (!yyjson_mut_is_obj(root)) goto done;
-    J *reply = yyjson_mut_obj(d), *items = yyjson_mut_obj_add_arr(d, reply, "items");
-    V *v;
-    J *profiles = get(get(root, "llm"), "profiles");
-    J *names = yyjson_mut_obj_add_arr(d, reply, "profiles"), *key, *record;
-    size_t idx, len;
-    yyjson_mut_obj_foreach(profiles, idx, len, key, record) {
-        const char *name = yyjson_mut_get_str(key);
-        if (*name && strlen(name) <= 80 &&
-            !name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")])
-            yyjson_mut_arr_add_str(d, names, name);
-    }
-    const char *profile =
-        !post && strchr(resource, '?') ? strchr(resource, '?') + 9 : json_string(input, "profile");
-    if (profile && *profile) {
-        if (!get(profiles, profile) || strlen(profile) > 80 ||
-            profile[strspn(profile, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")])
-            goto done;
-    }
-    status = 400;
-    V *changes = yyjson_obj_get(input, "changes");
-    if (post && (!yyjson_is_obj(changes) || !yyjson_obj_size(changes))) goto done;
-    size_t applied = 0;
-    for (size_t j = 0; j < sizeof fields / sizeof *fields; j++) {
-        const struct field f = fields[j];
-        if (strncmp(resource, "secrets/", 8) == 0 && !eq(f.kind, "secret")) continue;
-        J *value = NULL;
-        char path[192];
-        if (profile && *profile) {
-            if (strncmp(f.path, "llm.", 4)) continue;
-            snprintf(path, sizeof path, "llm.profiles.%s.%s", profile, f.path + 4);
-        } else
-            snprintf(path, sizeof path, "%s", f.path);
-        if (post) {
-            v = yyjson_obj_get(changes, f.path);
-            if (!v) continue;
-            if (!valid_field(f.kind, v) ||
-                !change_value(d, root, path, yyjson_val_mut_copy(d, v), yyjson_is_null(v), NULL))
-                goto done;
-            applied++;
-        } else {
-            J *row = yyjson_mut_arr_add_obj(d, items);
-            yyjson_mut_obj_add_str(d, row, "path", f.path);
-            yyjson_mut_obj_add_str(d, row, "kind", f.kind);
-            change_value(d, root, path, NULL, false, &value);
-            yyjson_mut_obj_add_bool(d, row, "configured", value != NULL);
-            if (value && !eq(f.kind, "secret") && !yyjson_mut_is_ctn(value))
-                yyjson_mut_obj_add_val(d, row, "value", yyjson_mut_val_mut_copy(d, value));
-        }
-    }
-    if (post) {
-        if (applied != yyjson_obj_size(changes)) goto done;
-        J *relay = get(get(root, "server"), "relay");
-        if (yyjson_mut_is_true(get(relay, "enabled")) && !*str(relay, "url")) goto done;
-        bool ok = false;
-        if (o->config) {
-            const char *ext = strrchr(o->config, '.');
-            char *text = encode_config(root, ext && eq(ext, ".json"));
-            ok = text && write_atomic(o->config, text, 0600);
-            free(text);
-        }
-#ifdef MORPH_SQLITE
-        else
-            ok = patch_settings(dir, profile, changes, "console");
-#endif
-        if (!ok) {
-            status = 500;
-            goto done;
-        }
-        yyjson_mut_obj_add_bool(d, reply, "restart_required", true);
-    }
-    *out = yyjson_mut_val_write(reply, 0, NULL);
-    status = *out ? 200 : 500;
-done:
-    yyjson_mut_doc_free(d);
-    free(dir);
-    return status;
-}
 
 // A single listener owns these small registries. Failed reads must not
 // turn into writes of an empty list.
@@ -186,9 +30,130 @@ bool console_save(const char *path, J *rows) {
     return ok;
 }
 
-static int endpoints(const cli_options *o, bool post, const char *resource, V *v, char **out) {
+static bool add_endpoint(yyjson_mut_doc *d, J *rows, const char *id, const char *url, const char *code) {
+    char rid[65];
+    if (!id || !*id || eq(id, LOCAL_ENDPOINT) || strlen(id) > 48 ||
+        id[strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")] ||
+        !valid_relay_url(url) || !code || !routing_id(code, rid) || count(rows) >= 64)
+        return false;
+    size_t i, n;
+    J *row;
+    each(rows, i, n, row) if (eq(str(row, "endpoint_ref"), id)) return false;
+    row = yyjson_mut_arr_add_obj(d, rows);
+    return row && yyjson_mut_obj_add_str(d, row, "endpoint_ref", id) &&
+           yyjson_mut_obj_add_str(d, row, "url", url) && yyjson_mut_obj_add_str(d, row, "code", code);
+}
+
+// A pairing code must never be exposed as an HTTP bearer token to a Go runtime.
+static yyjson_mut_doc *endpoint_registry(const cli_options *o, char **file) {
+#ifdef MORPH_SQLITE
+    if (o->state && !o->config) {
+        yyjson_mut_doc *saved = NULL;
+        if (!load_paired_endpoints(o->state, &saved)) return NULL;
+        if (saved) return saved;
+    }
+#endif
+    return console_registry(o, "console/endpoints.json", file);
+}
+
+// The HTTP listener is single threaded. Probe on use so a slow relay never stalls the endpoint list.
+static struct {
+    long checked;
+    bool connected;
+} health[64];
+
+static int paired_proxy(const cli_options *o, const char *ref, const char *method, const char *path,
+                        const char *body, char **out) {
+    if (!ref || !path || !paired_resource(method, path)) return 400;
     char *file = NULL;
-    yyjson_mut_doc *d = console_registry(o, "console/endpoints.json", &file);
+    yyjson_mut_doc *d = endpoint_registry(o, &file);
+    J *rows = yyjson_mut_doc_get_root(d), *row;
+    int status = rows ? 404 : 500;
+    size_t i, n;
+    each(rows, i, n, row) if (eq(str(row, "endpoint_ref"), ref)) {
+        char uri[910];
+        snprintf(uri, sizeof uri, "/api/%s", path);
+        paired *p = connect_endpoint(str(row, "url"), str(row, "code"));
+        status = p ? endpoint_request(p, method, uri, body, out) : 502;
+        if (p) pair_close(p);
+        if (i < 64) {
+            health[i].connected = status != 502;
+            health[i].checked = now_ms();
+        }
+        break;
+    }
+    yyjson_mut_doc_free(d);
+    free(file);
+    return status;
+}
+
+static bool save_endpoints(const cli_options *o, const char *file, J *rows, int revision) {
+    memset(health, 0, sizeof health);
+#ifdef MORPH_SQLITE
+    if (o->state && !o->config) return save_paired_endpoints(o->state_dir, rows, revision);
+#else
+    (void)o;
+    (void)revision;
+#endif
+    return file && console_save(file, rows);
+}
+
+int endpoint_preferences(const cli_options *o, yyjson_mut_doc *d, J *reply, V *changes, int revision) {
+    char *file = NULL;
+    yyjson_mut_doc *registry = endpoint_registry(o, &file);
+    J *rows = yyjson_mut_doc_get_root(registry), *row;
+    size_t i, n;
+    int status = 500;
+    if (!rows) goto done;
+    if (changes) {
+        status = 400;
+        if (!yyjson_is_arr(changes) || yyjson_arr_size(changes) > 64) goto done;
+        J *next = yyjson_mut_arr(registry);
+        V *item;
+        yyjson_arr_foreach(changes, i, n, item) {
+            const char *id = json_string(item, "name"), *url = json_string(item, "url"),
+                       *code = json_string(item, "auth_token");
+            const char *original = json_string(item, "original_name");
+            if (!code || !*code) {
+                size_t j, m;
+                each(rows, j, m, row) if (original && eq(original, str(row, "endpoint_ref")) && url &&
+                                          eq(url, str(row, "url"))) {
+                    code = str(row, "code");
+                    break;
+                }
+            }
+            if (!add_endpoint(registry, next, id, url, code)) goto done;
+        }
+        status = save_endpoints(o, file, next, revision) ? 200 : errno == EAGAIN ? 409 : 500;
+    } else {
+        J *list = yyjson_mut_obj_add_arr(d, reply, "endpoints");
+        each(rows, i, n, row) {
+            J *ep = yyjson_mut_arr_add_obj(d, list);
+            yyjson_mut_obj_add_strcpy(d, ep, "name", str(row, "endpoint_ref"));
+            yyjson_mut_obj_add_strcpy(d, ep, "url", str(row, "url"));
+            yyjson_mut_obj_add_bool(d, ep, "auth_token_configured", *str(row, "code") != 0);
+        }
+        status = 200;
+    }
+done:
+    yyjson_mut_doc_free(registry);
+    free(file);
+    return status;
+}
+
+static int endpoints(const cli_options *o, bool post, const char *resource, V *v, char **out) {
+    if (eq(resource, "proxy")) {
+        V *data = yyjson_obj_get(v, "body");
+        if (!post || (data && !yyjson_is_obj(data))) return 400;
+        char *body = data ? yyjson_val_write(data, 0, NULL) : NULL;
+        if (data && !body) return 500;
+        int rc = paired_proxy(o, json_string(v, "endpoint_ref"), body ? "POST" : "GET",
+                              json_string(v, "path"), body, out);
+        free(body);
+        return rc;
+    }
+    char *file = NULL;
+    yyjson_mut_doc *d = endpoint_registry(o, &file);
     J *rows = yyjson_mut_doc_get_root(d), *row, *found = NULL;
     int status = 500;
     if (!rows) goto done;
@@ -199,47 +164,17 @@ static int endpoints(const cli_options *o, bool post, const char *resource, V *v
         pos = i;
         break;
     }
-    if (eq(resource, "proxy")) {
-        const char *path = json_string(v, "path") ?: "";
-        V *data = yyjson_obj_get(v, "body");
-        size_t len = strcspn(path, "/?");
-        if (!post || !found || strlen(path) > 900 || strstr(path, "..") || strpbrk(path, "#%\\ \r\n") ||
-            !((len == 5 && !strncmp(path, "tasks", 5)) || (len == 6 && !strncmp(path, "topics", 6)) ||
-              (len == 9 && !strncmp(path, "approvals", 9))) ||
-            (data && !yyjson_is_obj(data))) {
-            status = 400;
-            goto done;
-        }
-        char *body = data ? yyjson_val_write(data, 0, NULL) : NULL;
-        paired *p = connect_endpoint(str(found, "url"), str(found, "code"));
-        yyjson_doc *reply = p && (!data || body) ? remote_api(p, NULL, path, body) : NULL;
-        if (reply) *out = yyjson_val_write(yyjson_doc_get_root(reply), 0, NULL);
-        yyjson_doc_free(reply);
-        if (p) pair_close(p);
-        free(body);
-        status = *out ? 200 : 502;
-        goto done;
-    }
     if (post) {
         status = 400;
-        if (!*id || eq(id, "default") || strlen(id) > 48 ||
-            id[strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")])
-            goto done;
         if (yyjson_is_true(yyjson_obj_get(v, "remove"))) {
             if (!found) goto done;
             yyjson_mut_arr_remove(rows, pos);
         } else {
             const char *url = json_string(v, "url"), *code = json_string(v, "code");
-            char rid[65];
-            if (!valid_relay_url(url) || !code || !routing_id(code, rid) || (!found && count(rows) >= 64))
-                goto done;
             if (found) yyjson_mut_arr_remove(rows, pos);
-            row = yyjson_mut_arr_add_obj(d, rows);
-            yyjson_mut_obj_add_str(d, row, "endpoint_ref", id);
-            yyjson_mut_obj_add_str(d, row, "url", url);
-            yyjson_mut_obj_add_str(d, row, "code", code);
+            if (!add_endpoint(d, rows, id, url, code)) goto done;
         }
-        if (!console_save(file, rows)) {
+        if (!save_endpoints(o, file, rows, -1)) {
             status = 500;
             goto done;
         }
@@ -248,16 +183,27 @@ static int endpoints(const cli_options *o, bool post, const char *resource, V *v
     for (i = 0; i <= count(rows); i++) {
         row = i ? at(rows, i - 1) : NULL;
         J *r = yyjson_mut_arr_add_obj(d, items);
-        const char *ref = row ? str(row, "endpoint_ref") : "default";
+        const char *ref = row ? str(row, "endpoint_ref") : LOCAL_ENDPOINT;
         yyjson_mut_obj_add_str(d, r, "endpoint_ref", ref);
         yyjson_mut_obj_add_str(d, r, "name", row ? ref : "Morph");
         yyjson_mut_obj_add_bool(d, r, "can_submit", true);
         yyjson_mut_obj_add_str(d, r, "submit_endpoint_ref", ref);
         yyjson_mut_obj_add_str(d, r, "mode", row ? "e2e" : "console");
-        if (row)
+        if (row) {
+            bool pending = i > 64 || !health[i - 1].checked || now_ms() - health[i - 1].checked > 30000;
+            yyjson_mut_obj_add_bool(d, r, "health_pending", pending);
+            yyjson_mut_obj_add_bool(d, r, "connected", !pending && health[i - 1].connected);
             yyjson_mut_obj_add_str(d, r, "url", str(row, "url"));
-        else
+        } else {
+            yyjson_mut_obj_add_str(d, r, "url", "in-process://console-local");
             yyjson_mut_obj_add_bool(d, r, "connected", true);
+            yyjson_mut_obj_add_bool(d, r, "health_pending", false);
+            const char *raw = o->cfg.identity;
+            yyjson_doc *identity = raw ? yyjson_read(raw, strlen(raw), 0) : NULL;
+            const char *name = json_string(yyjson_doc_get_root(identity), "name");
+            yyjson_mut_obj_add_strcpy(d, r, "agent_name", name && *name ? name : "Morph");
+            yyjson_doc_free(identity);
+        }
     }
     *out = yyjson_mut_val_write(root, 0, NULL);
     status = *out ? 200 : 500;
@@ -317,7 +263,7 @@ static int workspace(morph_runtime *rt, const char *resource, V *v, char **out) 
         char salt[65];
         if (strlen(path) > 160 || *path == '.' || strpbrk(path, "/\\") || !data || !*data ||
             mbedtls_base64_decode(raw, cap, &len, (const unsigned char *)data, strlen(data)) || !len ||
-            !console_secret(salt))
+            !random_hex_32(salt))
             goto done;
         snprintf(target, sizeof target, "upload-%.16s-%s", salt, path);
         path = target;
@@ -366,11 +312,50 @@ done:
     return status;
 }
 
+static bool layout_keys(V *list, size_t limit) {
+    if (!yyjson_is_arr(list) || yyjson_arr_size(list) > limit) return false;
+    size_t i, n;
+    V *v;
+    yyjson_arr_foreach(list, i, n, v) {
+        if (!yyjson_is_str(v) || !yyjson_get_len(v) || yyjson_get_len(v) > 160) return false;
+    }
+    return true;
+}
+
+static int topic_layout(const cli_options *o, const char *method, const char *body, char **out) {
+    char *dir = state_path(o, "topics"), *file = state_path(o, "topics/layout.json");
+    int status = 500;
+    if (!dir || !file || !ensure_directory(dir)) goto done;
+    if (eq(method, "GET")) {
+        struct stat st;
+        if (lstat(file, &st)) {
+            if (errno == ENOENT) *out = strdup("{\"tag_order\":[],\"topic_order\":{}}");
+        } else if (S_ISREG(st.st_mode) && st.st_size <= 1048576)
+            *out = read_document(file);
+    } else if (eq(method, "PUT")) {
+        yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+        V *root = yyjson_doc_get_root(doc), *groups = yyjson_obj_get(root, "topic_order"), *k, *v;
+        bool ok = layout_keys(yyjson_obj_get(root, "tag_order"), 500) && yyjson_is_obj(groups) &&
+                  yyjson_obj_size(groups) <= 500;
+        size_t i, n;
+        yyjson_obj_foreach(groups, i, n, k, v) if (yyjson_get_len(k) > 160 || !layout_keys(v, 2000)) ok =
+            false;
+        if (ok && write_atomic(file, body, 0600)) *out = strdup(body);
+        if (!ok) status = 400;
+        yyjson_doc_free(doc);
+    } else
+        status = 405;
+done:
+    free(dir);
+    free(file);
+    return *out ? 200 : status;
+}
+
 int console_admin(morph_runtime *rt, const cli_options *o, bool post, char *resource, const char *body,
                   char **out) {
     bool settings_path = eq(resource, "settings/config") ||
                          !strncmp(resource, "settings/config?profile=", 24) || eq(resource, "secrets/keys") ||
-                         eq(resource, "secrets/info");
+                         eq(resource, "secrets/reveal");
     bool endpoint_path = eq(resource, "endpoints") || eq(resource, "proxy");
     bool file_path = post && (eq(resource, "workspace") || eq(resource, "attachments") ||
                               eq(resource, "artifacts/preview"));
@@ -379,11 +364,75 @@ int console_admin(morph_runtime *rt, const cli_options *o, bool post, char *reso
     V *v = yyjson_doc_get_root(doc);
     int status;
     if (settings_path)
-        status = settings(o, post, v, resource, out);
+        status = console_settings(o, post, v, resource, out);
     else if (endpoint_path)
         status = endpoints(o, post, resource, v, out);
     else
         status = workspace(rt, resource, v, out);
     yyjson_doc_free(doc);
     return status;
+}
+
+// Decode one URLSearchParams component. Nested query escapes belong to the target URI.
+bool decode_component(char *s) {
+    char *out = s;
+    while (*s) {
+        unsigned char ch = *s++;
+        if (ch == '%') {
+            if (strspn(s, "0123456789abcdefABCDEF") < 2) return false;
+            char digits[3] = {s[0], s[1], 0};
+            ch = strtoul(digits, NULL, 16);
+            s += 2;
+        } else if (ch == '+')
+            ch = ' ';
+        if (ch < 32 || ch == 127) return false;
+        *out++ = ch;
+    }
+    *out = 0;
+    return true;
+}
+
+int console_proxy(int fd, morph_runtime *rt, const cli_options *o, const char *method, char *resource,
+                  const char *body, char **out) {
+    char *q = strchr(resource, '?'), *ref = NULL, *path = NULL;
+    if (!q) return 400;
+    *q++ = 0;
+    bool download = eq(resource, "proxy/download");
+    while (q) {
+        char *arg = strsep(&q, "&"), *key = strsep(&arg, "=");
+        if (!arg || !decode_component(arg)) return 400;
+        if (eq(key, "endpoint") && !ref)
+            ref = arg;
+        else if (eq(key, "uri") && !path)
+            path = arg;
+        else
+            return 400;
+    }
+    if (!ref || !*ref || !path || *path++ != '/' || !*path || *path == '/' || strstr(path, "..") ||
+        strpbrk(path, "#\\"))
+        return 400;
+    bool post = eq(method, "POST"), read = eq(method, "GET") || eq(method, "HEAD");
+    if (download && !read) return 405;
+    if (!eq(ref, LOCAL_ENDPOINT))
+        return paired_proxy(o, ref, read ? "GET" : method, path, read ? NULL : body, out);
+    if (!strncmp(path, "shutdown", 8)) return 403;
+    if (download && eq(path, "persona/profile_image")) {
+        cli_options files = *o;
+        files.static_dir = o->state_dir;
+        char image[] = "persona/profile_image.webp";
+        return console_asset(fd, &files, image, eq(method, "HEAD"));
+    }
+    if (download) return 404;
+    if (read && (!strncmp(path, "logs/", 5) || !strncmp(path, "audit/", 6)))
+        return console_logs(o, path, out);
+    if (eq(path, "llm/profiles") && read) return console_settings(o, false, NULL, path, out);
+    if (eq(path, "topics/layout")) return topic_layout(o, method, body, out);
+    if (!strncmp(path, "topics/", 7) && !post && !read)
+        return topic_change_route(rt, method, path, body, out);
+#ifdef MORPH_SQLITE
+    int status = console_state(o, method, path, body, out);
+    if (status) return status;
+#endif
+    if (!post && !read) return 405;
+    return runtime_route(rt, post, path, body, out);
 }

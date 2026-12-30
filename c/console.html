@@ -79,9 +79,9 @@ header{flex-wrap:wrap}#composer textarea{min-width:120px}
 const byId=id=>document.getElementById(id)
 const statusLine=byId('status'), login=byId('login'), composer=byId('composer'), stopButton=byId('stop')
 let token='', topic='', job='', steering=''
-let destination='default',editing=''
+let destination='ep_console_local',editing=''
 async function api(path,body,method){
- if(destination!=='default'&&/^(tasks|topics|approvals)([/?]|$)/.test(path)){
+ if(destination!=='ep_console_local'&&/^(tasks|topics|approvals)([/?]|$)/.test(path)){
   body={endpoint_ref:destination,path,body}
   path='proxy'
  }
@@ -214,7 +214,7 @@ byId('browse').onclick=async()=>{
  const line=document.createElement('div')
  line.className='topic-row'
  line.append(button)
- if(destination==='default'&&!/^(default$|_solo$|_awareness$|_agentlink_|_cron_)/.test(row.id)){
+ if(destination==='ep_console_local'&&!/^(default$|_solo$|_awareness$|_agentlink_|_cron_)/.test(row.id)){
   const rename=document.createElement('button'), remove=document.createElement('button')
   const path='topics/'+encodeURIComponent(row.id)
   rename.textContent='Rename'

@@ -17,6 +17,7 @@ void channel_stop(channel *);
 bool send_text(channel *, limit, const char *);
 char *read_line(channel *, limit, bool *eof);
 bool append_text(char **, size_t *, const char *, size_t);
+char *download_text(const char *, int, int);
 char *curl_response(channel *, limit, size_t);
 bool curl_header(channel *, limit, const char *, const char *);
 bool curl_option(channel *, limit, const char *, const char *);

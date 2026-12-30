@@ -21,7 +21,7 @@ bool change_value(yyjson_mut_doc *, yyjson_mut_val *, const char *, yyjson_mut_v
 const char *main_profile(V *route);
 #define get yyjson_mut_obj_get
 #define at yyjson_mut_arr_get
-#define count yyjson_mut_arr_size
+#define count(array) yyjson_mut_arr_size(array)
 #define each yyjson_mut_arr_foreach
 #define eq(a, b) (strcmp((a), (b)) == 0)
 

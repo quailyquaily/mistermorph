@@ -73,7 +73,7 @@ async function openTab(tab){
  if(tab==='devices')await loadDevices()
  if(tab==='endpoints')await loadEndpoints()
  if(tab==='files'){
-  if(destination!=='default'){byId('files').hidden=true;throw Error('Select the local endpoint to manage files.')}
+  if(destination!=='ep_console_local'){byId('files').hidden=true;throw Error('Select the local endpoint to manage files.')}
   const info=await api('workspace')
   byId('workspaceRoot').textContent=info.workspace_dir?'Root · '+info.workspace_dir:'Workspace disabled. Start Console with --dir.'
   byId('workspaceForm').querySelector('input').value=info.relative_dir||'.'
@@ -177,7 +177,7 @@ async function loadEndpoints(){
    await loadEndpoints()
   })
  }
- if(!page.items.some(e=>e.endpoint_ref===destination)){destination='default';resetTopic('')}
+ if(!page.items.some(e=>e.endpoint_ref===destination)){destination='ep_console_local';resetTopic('')}
  endpointSelect.value=destination
  byId('destination').hidden=page.items.length<2
 }
@@ -241,7 +241,7 @@ async function socketFor(task){
 }
 function taskStream(id){
  let socket,closed=false,latest,wake
- if(destination==='default')socketFor(id).then(ws=>{
+ if(destination==='ep_console_local')socketFor(id).then(ws=>{
   if(closed){ws.close();return}
   socket=ws
   ws.onmessage=e=>{latest=JSON.parse(e.data);wake?.()}

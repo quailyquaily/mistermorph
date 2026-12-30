@@ -19,13 +19,6 @@ static session sessions[64];
 static long blocked_until;
 static unsigned failures;
 
-bool console_secret(char out[65]) {
-    unsigned char bytes[32];
-    if (getrandom(bytes, sizeof(bytes), 0) != sizeof(bytes)) return false;
-    for (size_t i = 0; i < sizeof(bytes); i++) snprintf(out + i * 2, 3, "%02x", bytes[i]);
-    return true;
-}
-
 static bool matches(const char *actual, const char *expected) {
     return actual && expected && *expected && strlen(actual) == strlen(expected) &&
            !mbedtls_ct_memcmp(actual, expected, strlen(expected));
@@ -46,7 +39,7 @@ static bool trust_identity(const cli_options *o) {
         bool valid = saved && strlen(saved) == 64 && strspn(saved, "0123456789abcdef") == 64;
         if (valid)
             strcpy(server_id, saved);
-        else if (file && access(file, F_OK) && console_secret(key) && write_atomic(file, key, 0600))
+        else if (file && access(file, F_OK) && random_hex_32(key) && write_atomic(file, key, 0600))
             strcpy(server_id, key);
         free(saved);
         free(file);
@@ -64,7 +57,7 @@ static int challenge_issue(const cli_options *o, const char *body, char **out) {
     challenge *c = challenges;
     for (size_t i = 1; i < 128; i++)
         if (challenges[i].expires < c->expires) c = challenges + i;
-    if (!console_secret(c->nonce)) goto done;
+    if (!random_hex_32(c->nonce)) goto done;
     strcpy(c->id, id);
     c->expires = now_ms() + 120000;
     if (asprintf(out, "{\"challenge\":\"%s\",\"server_id\":\"%s\"}", c->nonce, server_id) < 0) *out = NULL;
@@ -108,6 +101,17 @@ static bool trust_key(const char *encoded, const char *id, V *login) {
 
 // musl crypt_blowfish writes a 60-byte bcrypt string and its terminator.
 extern char *__crypt_blowfish(const char *, const char *, char *);
+bool console_hash_password(const char *password, char hash[64]) {
+    // bcrypt uses 21 full base64 digits and two significant bits in the last digit.
+    static const char alphabet[] = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    unsigned char random[22];
+    if (getrandom(random, sizeof random, 0) != sizeof random) return false;
+    char salt[30] = "$2b$10$";
+    random[21] &= 0x30;
+    for (size_t i = 0; i < sizeof random; i++) salt[7 + i] = alphabet[random[i] & 63];
+    return __crypt_blowfish(password, salt, hash) && strlen(hash) == 60;
+}
+
 static bool verify_password(const cli_options *o, const char *candidate) {
     if (!candidate) return false;
     if (!o->password_hash) return matches(candidate, o->password);
@@ -167,7 +171,7 @@ static int devices(const cli_options *o, session *current, bool post, const char
         for (i = count(rows); i; i--)
             if (yyjson_mut_get_sint(get(at(rows, i - 1), "expires_at")) <= now)
                 yyjson_mut_arr_remove(rows, i - 1);
-        if (count(rows) >= 64 || !trust_identity(o) || !console_secret(key)) goto done;
+        if (count(rows) >= 64 || !trust_identity(o) || !random_hex_32(key)) goto done;
         row = yyjson_mut_arr_add_obj(d, rows);
         yyjson_mut_obj_add_str(d, row, "name", name);
         yyjson_mut_obj_add_str(d, row, "id", key);
@@ -233,7 +237,7 @@ static int stream_ticket(session *owner, const char *body, char **out) {
     for (size_t i = 0; i < 64; i++) {
         stream *s = streams + i;
         if (s->owner) continue;
-        if (!console_secret(s->ticket)) break;
+        if (!random_hex_32(s->ticket)) break;
         s->owner = owner;
         s->deadline = now_ms() + 30000;
         s->fd = -1;
@@ -316,11 +320,14 @@ int console_tick(morph_runtime *rt) {
     return timeout;
 }
 
-int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const char *token,
+int console_api(int fd, morph_runtime *rt, endpoint *host, cli_options *o, const char *token,
                 const char *bearer, const char *method, char *resource, const char *body, char **out) {
     bool post = eq(method, "POST");
-    bool change = eq(method, "PUT") || eq(method, "DELETE");
-    if (change && strncmp(resource, "topics/", 7)) return 405;
+    bool change = eq(method, "PUT") || eq(method, "DELETE") || eq(method, "PATCH");
+    if (change && strncmp(resource, "topics/", 7) && strncmp(resource, "proxy?", 6) &&
+        !eq(resource, "setup/secret") && strncmp(resource, "setup/file?", 11) &&
+        strncmp(resource, "settings/", 9))
+        return 405;
     long now = now_ms();
     bool required = o->password || o->password_hash;
     if (post && eq(resource, "auth/trust/challenge")) return challenge_issue(o, body, out);
@@ -355,13 +362,80 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
             return 401;
         }
         failures = 0;
-        if (!available || !console_secret(available->key)) return 503;
+        if (!available || !random_hex_32(available->key)) return 503;
         current = available;
     }
     // Pairing exposes a reusable remote credential. Require a session even
     // when the local browser obtains that session without a password.
     bool pairing = !strncmp(resource, "settings/console/pairing", 24) || eq(resource, "pairing/reconnect");
     if ((required || pairing) && !current && !matches(bearer, token)) return 401;
+    if (eq(resource, "setup/secret")) {
+        if (!eq(method, "PUT") && !eq(method, "DELETE")) return 405;
+        bool changed = false;
+        return console_preferences(o, method, resource, body, out, &changed);
+    }
+    if (eq(resource, "secrets/info")) {
+        if (post) return 405;
+        if (asprintf(out, "{\"store\":\"%s\",\"password_required\":%s,\"reveal\":%s}",
+                     o->config ? "file" : "sqlite", required ? "true" : "false",
+                     o->config && !eq(o->config, "-") ? "true" : "false") < 0) {
+            *out = NULL;
+            return 500;
+        }
+        return 200;
+    }
+    if (eq(resource, "secrets/keys") && post) return 405;
+    if (eq(resource, "secrets/reveal")) {
+        if (!post) return 405;
+        if (!current || !o->config || eq(o->config, "-")) return 403;
+        if (now < blocked_until) return 429;
+        yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+        bool valid = !required || verify_password(o, json_string(yyjson_doc_get_root(doc), "password"));
+        yyjson_doc_free(doc);
+        if (!valid) {
+            if (++failures >= 5) {
+                blocked_until = now + 30000;
+                failures = 0;
+            }
+            return 403;
+        }
+        failures = 0;
+        int status = console_admin(rt, o, post, resource, body, out);
+        if (status == 200) CLI_LOG(o, MORPH_INFO, "console_secret_revealed", .source = "config");
+        return status;
+    }
+    if (!strncmp(resource, "auth/codex/", 11) || !strncmp(resource, "auth/xai/", 9))
+        return console_oauth(o, post, resource, body, out);
+    if (!strncmp(resource, "proxy?", 6) || !strncmp(resource, "proxy/download?", 15))
+        return console_proxy(fd, rt, o, method, resource, body, out);
+    if (eq(resource, "settings/agent/models") || eq(resource, "settings/agent/test"))
+        return post ? console_model_check(o, eq(resource, "settings/agent/models"), body, out) : 405;
+    if (eq(resource, "settings/auto-update/check") || !strncmp(resource, "settings/auto-update/check?", 27))
+        return post ? console_update_check(resource, out) : 405;
+    if (eq(resource, "settings/console") || eq(resource, "settings/system") ||
+        eq(resource, "settings/agent") || eq(resource, "settings/auto-update")) {
+        bool changed = false;
+        int status = console_preferences(o, method, resource, body, out, &changed);
+        if (changed) {
+            memset(challenges, 0, sizeof challenges);
+            for (size_t i = 0; i < sizeof sessions / sizeof *sessions; i++)
+                if (sessions + i != current) memset(sessions + i, 0, sizeof(session));
+            if (current) current->device[0] = 0;
+        }
+        return status;
+    }
+#ifdef MORPH_SQLITE
+    if (eq(resource, "setup/file?key=identity") || eq(resource, "setup/file?key=soul")) {
+        char path[32];
+        strcpy(path, eq(resource + 15, "identity") ? "persona/files/identity.yaml" : "persona/files/soul.md");
+        int status = console_state(o, method, path, body, out);
+        return status ?: 503;
+    }
+    if (eq(resource, "setup/integrity") && !post && !change) {
+        int status = console_state(o, method, resource, body, out);
+        return status ?: 503;
+    }
+#endif
     if (change) return topic_change_route(rt, method, resource, body, out);
     bool issue = login || (post && eq(resource, "auth/renew"));
     if (issue) {
@@ -377,7 +451,16 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
         strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
     }
     if (whoami) {
-        const char *user = o->console_user ?: "";
+        yyjson_doc *profile = NULL;
+        if (o->config && !eq(o->config, "-")) profile = read_config(o->config);
+#ifdef MORPH_SQLITE
+        else if (!o->config && o->state)
+            profile = load_settings(o->state_dir, NULL, NULL);
+#endif
+        const char *user =
+            (profile ? json_string(yyjson_obj_get(yyjson_doc_get_root(profile), "console"), "user_name")
+                     : o->console_user)
+                ?: "";
         yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
         J *me = yyjson_mut_obj(d);
         yyjson_mut_obj_add_bool(d, me, "authenticated", true);
@@ -386,6 +469,7 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
         yyjson_mut_obj_add_str(d, me, "user_name", user);
         yyjson_mut_obj_add_str(d, me, "display_name", *user ? user : "Console User");
         *out = yyjson_mut_val_write(me, 0, NULL);
+        yyjson_doc_free(profile);
         yyjson_mut_doc_free(d);
         return *out ? 200 : 500;
     }
@@ -411,7 +495,8 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
         *out = morph_notifications_json(rt);
         return *out ? 200 : 500;
     }
-    if (pairing) return pairing_api(host, post, resource, out);
+    if (pairing || eq(resource, "settings/console/relay-status"))
+        return pairing_api(host, post, resource, out);
     if (!strncmp(resource, "shutdown", 8)) return 403;
     return console_admin(rt, o, post, resource, body, out);
 }
@@ -436,6 +521,9 @@ static const char *mime(const char *file) {
     if (eq(ext, ".woff2")) return "font/woff2";
     if (eq(ext, ".ico")) return "image/x-icon";
     if (eq(ext, ".svg")) return "image/svg+xml";
+    if (eq(ext, ".webp")) return "image/webp";
+    if (eq(ext, ".bin")) return "application/octet-stream";
+    if (eq(ext, ".webmanifest")) return "application/manifest+json";
     if (eq(ext, ".png")) return "image/png";
     if (eq(ext, ".wasm")) return "application/wasm";
     if (eq(ext, ".json")) return "application/json";

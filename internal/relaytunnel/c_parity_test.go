@@ -213,6 +213,7 @@ func TestCParityEndpoint(t *testing.T) {
 	waitForE2EHostState(t, server, StateConnected)
 	for _, call := range []struct{ path, body, want string }{
 		{"endpoints", `{"endpoint_ref":"test","url":"` + base + `","code":"` + clientCode + `"}`, `"mode":"e2e"`},
+		{"proxy?endpoint=test&uri=%2Ftasks", `{"task":"hello"}`, `"output":"paired"`},
 		{"proxy", `{"endpoint_ref":"test","path":"tasks","body":{"task":"hello"}}`, `"output":"paired"`},
 	} {
 		req, err := http.NewRequestWithContext(ctx, "POST", "http://"+addr+"/api/"+call.path, strings.NewReader(call.body))
