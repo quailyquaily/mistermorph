@@ -52,6 +52,13 @@ def listener(binary, *args, secondary=False):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     env = dict(os.environ, FIXTURE_KEY="fixture-key", MISTER_MORPH_SERVER_AUTH_TOKEN="local-fixture", MISTER_MORPH_FILE_STATE_DIR=str(Path.cwd()))
+    if "--console-base-path=/app" in args:
+        mock_bin=Path("quota-bin").resolve()
+        mock_bin.mkdir(exist_ok=True)
+        codex=mock_bin/"codex"
+        codex.write_text("#!/bin/sh\nread init; read ready; read query\necho '{\"id\":2,\"result\":{\"rateLimits\":{\"primary\":{\"usedPercent\":37,\"windowDurationMins\":300}}}}'\n")
+        codex.chmod(0o700)
+        env["PATH"]=str(mock_bin)+":"+env["PATH"]
     process = subprocess.Popen([binary, "console", "serve", "--console-listen", f"127.0.0.1:{port}", *args], env=env)
 
     def request(path, data=None, status=200, auth=True, method=None):
@@ -70,7 +77,7 @@ def listener(binary, *args, secondary=False):
     def wait(task, expected="done"):
         for _ in range(200):
             info = request("tasks/" + task["id"])
-            if info["status"] == expected:
+            if info["status"] == expected or (expected=="waiting" and info.get("awaiting_answer")):
                 return info
             assert info["status"] in ("queued", "running", "pending"), info
             time.sleep(.02)
@@ -122,10 +129,13 @@ def listener(binary, *args, secondary=False):
             assert proxy("/topics/layout",layout,"PUT") == proxy("/topics/layout") == layout
             assert proxy("/models/library")["models"]
             assert proxy("/llm/profiles")["default"]["model"] == "demo"
+            assert proxy("/voice/speech")["available"]
+            assert proxy("/voice/speech",{"text":"hello"})["audio"]=="YQBi"
+            assert admin("settings/agent/skills/store")["skills"][0]["name"]=="fixture"
             schemas=admin("settings/tools/schemas")
             assert schemas["tools"]["bash"]["parameters"]["required"]==["cmd"]
             assert schemas["tools"]["spawn"]["parameters"]["required"]==["task","tools"]
-            assert {t["name"] for t in schemas["channels"]["console"]}=={"skill_install","skill_install_preview"}
+            assert {t["name"] for t in schemas["channels"]["console"]}=={"skill_install","skill_install_preview","topic_search","topic_read","workspace_use","workspace_list","work_thread","ask_user"}
             for provider in ("codex","xai"):
                 assert not admin("auth/"+provider+"/status")["logged_in"]
                 admin("auth/"+provider+"/login/poll",{"session_id":"missing"},404)
@@ -160,6 +170,9 @@ def listener(binary, *args, secondary=False):
                 assert isinstance(proxy("/contacts/list")["items"],list)
                 assert isinstance(proxy("/contacts/chat-profile")["items"],list)
                 assert isinstance(proxy("/journal/search?q=sample&limit=5")["events"],list)
+                quota=proxy("/stats/coder/quota/refresh",{})
+                assert quota["quotas"][0]["windows"][0]["used_percent"]==37,quota
+                assert proxy("/stats/coder/quota")["quotas"]==quota["quotas"]
                 assert isinstance(proxy("/todo/runs")["runs"],list)
                 assert isinstance(proxy("/memories")["items"],list)
                 tasks = proxy("/todo/tasks")
@@ -195,7 +208,13 @@ def listener(binary, *args, secondary=False):
             assert proxy("/workspace/known",{"path":"uploads"})["workspaces"][1]["path"]=="uploads"
             assert len(proxy("/workspace/known?path=uploads",method="DELETE")["workspaces"])==1
             assert proxy("/workspace",{"workspace_dir":"uploads","topic_id":"web"},"PUT")["workspace_dir"]=="uploads"
+            assert proxy("/workspace?topic_id=web")["workspace_dir"]=="uploads"
+            assert proxy("/workspace?topic_id=other")["workspace_dir"]!="uploads"
             assert proxy("/workspace/tree?topic_id=web")["items"]==[]
+            Path("uploads/demo.html").write_text("demo")
+            preview=admin("artifacts/preview-ticket",{"endpoint_ref":local["endpoint_ref"],"dir_name":"workspace_dir","topic_id":"web","path":"demo.html"})
+            assert web(preview["entry_url"].removeprefix("/app/"))==b"demo"
+            assert admin("artifacts/preview-ticket/renew",{"ticket":preview["ticket"]})["entry_url"]==preview["entry_url"]
             admin("workspace", {"path":"uploads"})
             file = admin("attachments", {"path":"sample.txt","data":"SGk="})
             assert admin("artifacts/preview", {"path":file["path"]})["data"]=="SGk="
@@ -213,7 +232,15 @@ def listener(binary, *args, secondary=False):
             assert reply.status == 200, (reply.status, reply.read())
             attachment = json.loads(reply.read())["files"][0]
             conn.close()
+            download=urlencode({"endpoint":local["endpoint_ref"],"uri":"/files/download?dir_name=workspace_dir&path="+attachment["path"]})
+            assert web("api/proxy/download?"+download,token=key)==b"a\0b"
             assert Path(attachment["path"]).read_bytes() == b"a\0b"
+            conn = HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("POST","/app/api/proxy?endpoint=ep_console_local&uri=%2Fvoice%2Ftranscribe",form.replace(b'"files"',b'"audio"').replace(b".bin",b".wav"),
+                         {"Authorization":"Bearer "+key,"Content-Type":"multipart/form-data; boundary=fixture"})
+            reply=conn.getresponse()
+            assert reply.status==200 and json.loads(reply.read())["text"]=="hello",reply.status
+            conn.close()
             request.attachment = {"dir_name":attachment["dir_name"],"path":attachment["path"]}
             ref = {"endpoint_ref":"test","url":"https://example.invalid","code":"A"*43}
             assert ref["code"] not in str(admin("endpoints",ref))
@@ -256,6 +283,7 @@ def listener(binary, *args, secondary=False):
             web("api/auth/trust/login",proof,status=401)
             key = json.loads(web("api/auth/login", {"password": "console-fixture"}))["access_token"]
         request.url = f"http://127.0.0.1:{port}/runtime"
+        request.pid=process.pid
         yield request, wait
         if "--console-base-path=/app" in args:
             old = json.loads(web("api/auth/login", {"password":"console-fixture"}))["access_token"]
@@ -436,7 +464,12 @@ def check(binary, mock):
         assert json.loads(auth("login",forwarded)[1])["access_token"]
         assert json.loads(auth("login")[1])["access_token"]
     # bcrypt.GenerateFromPassword("console-fixture", bcrypt.MinCost)
-    Path("console-test.json").write_text(json.dumps({"llm":{"model":"demo"},"logging":{"level":"","format":"text"},
+    profile={"model":"audio-test","endpoint":url+"/v1","api_key":"local","inference_provider":"openai"}
+    dormant=json.loads(Path("mcp.json").read_text())["mcp"]["servers"][0]
+    Path("console-test.json").write_text(json.dumps({"llm":{"model":"demo","profiles":{"audio":profile},"routes":{"speech":"audio","transcription":"audio"}},
+        "skills":{"store":{"index_url":url+"/index.json"}},
+        "mcp":{"servers":[dict(dormant,on_demand=True)]},
+        "tools":{"bash":{"enabled":True,"injected_env_vars":[{"name":"EXPLICIT_VAR","value":"fixture-env"}]}},"logging":{"level":"","format":"text"},
         "secrets":{"allow_profiles":["fixture"]},
         "auth_profiles":{"fixture":{"credential":{"kind":"api_key","secret":"${FIXTURE_KEY}"},
             "allow":{"url_prefixes":[url+"/private"],"methods":["GET"],"deny_private_ips":False},
@@ -445,7 +478,7 @@ def check(binary, mock):
     Path("test-skills/sample").mkdir(parents=True)
     Path("test-skills/sample/SKILL.md").write_text("Example")
     Path("test-skills/sample/link").symlink_to("../../console-test.json")
-    with listener(binary, "--config","console-test.json","--skills-dir","test-skills","--console-base-path=/app", "--console-session-ttl=1h", "--dir", ".", "--fetch-origin", url, "--search-url", url+"/search") as (api, wait):
+    with listener(binary, "--config","console-test.json","--skills-dir","test-skills","--console-base-path=/app", "--console-session-ttl=1h", "--bash", "--dir", ".", "--fetch-origin", url, "--search-url", url+"/search") as (api, wait):
         job = api("tasks", {"task": "edit", "timeout": "5s"})
         pending = wait(job, "pending")
         approval = pending["approval_request_id"]
@@ -517,8 +550,61 @@ def check(binary, mock):
                                         "workspace_dir":".","file_references":[api.attachment]})
         wait(submitted)
         assert api.proxy("/tasks?topic_id=web-proxy")["items"][0]["id"] == submitted["id"]
+        for action,expected in (("$mcp_local","dynamic"),("env-test","fixture-env"),("change-setting","changed")):
+            request=api("tasks",{"task":action})
+            approval=wait(request,"pending")["approval_request_id"]
+            api("approvals/"+approval+"/approve",{})
+            wait(request)
+            assert expected in str(mock.log[-1]["messages"][-1]),mock.log[-1]["messages"][-1]
+        assert json.loads(Path("console-test.json").read_text())["max_steps"]==42
+        assert not any(t["function"]["name"].startswith("mcp_local") for t in mock.log[-1]["tools"])
+        question=api("tasks",{"task":"question-test"})
+        q=wait(question,"waiting")["result"]["questions"][0]
+        assert q["text"]=="Which city?" and q["status"]=="open"
+        assert any(t["status"]=="waiting" for t in api("topics/activity")["topics"])
+        answer="tasks/"+question["id"]+"/answer"
+        api(answer,{"question_id":"wrong","option":1},409)
+        assert api(answer,{"question_id":q["id"],"option":1})["answered"]
+        wait(question)
+        assert [m["content"] for m in mock.log[-1]["messages"] if m["role"]=="tool"]==["Porto"]
+        wait(api("tasks",{"task":"owner-test"}))
+        values=[json.loads(m["content"]) for m in mock.log[-1]["messages"] if m["role"]=="tool"]
+        assert values[0]["key"]["path"]=="logging.level" and values[1]["workspaces"]
+        assert values[2]["topics"] and values[3]["turns"]
+        for name in ("workspace-test","thread-test"):
+            request=api("tasks",{"topic_id":name,"task":name})
+            approval=wait(request,"pending")["approval_request_id"]
+            api("approvals/"+approval+"/approve",{})
+            wait(request)
+            if name=="workspace-test":
+                assert any("demo" in m["content"] for m in mock.log[-1]["messages"] if m["role"]=="tool")
+                assert api("workspace?topic_id="+name)["relative_dir"]=="."
+            else:
+                wait(api("tasks?topic_id=thread-child")["items"][0])
+        if os.getenv("WITH_SQLITE")!="0":
+            previous=api.proxy("/todo/tasks")
+            jobs=[{"id":"a","enabled":True,"content":"hello","triggers":[{"id":"p","kind":"poke"}]},
+                  {"id":"b","enabled":True,"content":"follow","uses":[{"job_id":"a"}]},
+                  {"id":"once","enabled":True,"content":"scheduled","triggers":[{"id":"s","kind":"schedule","at":"2000-05-12 09:00","tz":"Asia/Tokyo"}]}]
+            saved=api.proxy("/todo/tasks",{"tasks":jobs,"revision":previous["revision"]},"PUT")
+            run=api("todo/tasks/a/run",{},202)
+            api("todo/tasks/a/stop",{"run_id":"wrong"},404)
+            for _ in range(150):
+                history=api.proxy("/todo/runs/history?limit=10")["items"]
+                if {"b","once"} <= {item["job_id"] for item in history if item["status"]=="done"}: break
+                time.sleep(.03)
+            else: raise AssertionError(history)
+            assert any(item["run_id"]==run["run_id"] and item["status"]=="done" for item in history)
+            api.proxy("/heartbeat/workflows",{"items":[{"title":"Ping","enabled":True,"instructions":"check"}]},"PUT")
+            wait({"id":api("poke",{},202)["task_id"]})
+            api.proxy("/heartbeat/workflows",{"items":[]},"PUT")
+            api("poke/a",{},401,auth=False)
+            poked=api("poke/a",{},202)
+            api("todo/tasks/a/stop",{"run_id":poked["run_id"]},202)
+            api.proxy("/todo/tasks",{"tasks":previous["tasks"],"revision":saved["revision"]},"PUT")
     if os.getenv("WITH_SQLITE") != "0":
-        with listener(binary, "--config","config.json") as (api,wait):
+        with listener(binary, "--config","config.json","--dir",".") as (api,wait):
+            assert api("workspace?topic_id=web")["workspace_dir"]=="uploads"
             first_page = api("tasks?topic_id=chat-test&limit=1")
             assert first_page["has_next"] and first_page["items"][0]["task"]=="next",first_page
             first_id = first_page["items"][0]["id"]
@@ -588,3 +674,27 @@ def check(binary, mock):
 
 if __name__ == "__main__":
     peer()
+
+
+def soak(binary, mock, seconds):
+    """Exercise queue eviction and worker shutdown against the loopback fixture."""
+    mock.task, mock.reference, mock.log = "runtime", False, []
+    with listener(binary, "--model", "demo", "--log-level", "error") as (api, wait):
+        proc = Path("/proc", str(api.pid))
+        start = time.monotonic()
+        completed = 0
+        samples = []
+        while time.monotonic() < start + seconds:
+            batch = [api("tasks", {"task": "soak"}) for _ in range(8)]
+            for job in batch:
+                wait(job)
+            completed += len(batch)
+            mock.log.clear()
+            if completed % 256 == 0:
+                rss = int((proc/"statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")//1024
+                sample = (completed, len(list((proc/"fd").iterdir())), rss)
+                samples.append(sample)
+                print("tasks=%d fd=%d rss_kib=%d" % sample, flush=True)
+        if len(samples)>2:
+            assert samples[-1][1] <= samples[1][1]+2, samples
+        print(f"completed {completed} tasks in {time.monotonic()-start:.1f}s", flush=True)

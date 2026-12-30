@@ -61,6 +61,9 @@ func TestCParityChat(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		body := string(raw)
+		if !strings.Contains(body, "silver-needle") {
+			t.Error("missing automatic owner memory recall")
+		}
 		if !strings.Contains(body, "pine-cone") {
 			t.Error("missing Go journal history")
 		}
@@ -108,7 +111,7 @@ func TestCParityChat(t *testing.T) {
 	cmd := exec.CommandContext(ctx, os.Getenv("MORPH_C_BIN"), "--state-dir", root, "chat", "--topic", "shared", "--memory", "--model", "fixture", "--endpoint", server.URL+"/v1", "--api-key", "local")
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root, "MISTER_MORPH_FILE_STATE_DIR=" + root, "SSL_CERT_FILE=" + ca}
-	cmd.Stdin = strings.NewReader("cedar request\n/exit\n")
+	cmd.Stdin = strings.NewReader("grove request\n/exit\n")
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "sequoia") {
 		t.Fatalf("chat: %v %s", err, out)
 	}

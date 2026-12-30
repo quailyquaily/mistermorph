@@ -36,7 +36,23 @@ paired *connect_endpoint(const char *base, const char *code) {
 
 bool paired_resource(const char *method, const char *resource) {
     if (strlen(resource) > 900 || strstr(resource, "..") || strpbrk(resource, "#\\ \r\n")) return false;
-    if (eq(method, "PUT") || eq(method, "DELETE")) return !strncmp(resource, "topics/", 7);
+    bool read = eq(method, "GET"), post = eq(method, "POST"), put = eq(method, "PUT"),
+         del = eq(method, "DELETE");
+    if (read || post || put || del || eq(method, "PATCH")) {
+        const char *allowed[] = {"workspace",    "todo",           "heartbeat",       "persona",
+                                 "contacts",     "stats",          "memories",        "journal",
+                                 "llm/profiles", "settings/agent", "settings/config", "artifacts/preview",
+                                 "attachments",  "voice"};
+        for (size_t i = 0; i < sizeof allowed / sizeof *allowed; i++) {
+            size_t len = strlen(allowed[i]);
+            if (!strncmp(resource, allowed[i], len) &&
+                (!resource[len] || resource[len] == '?' || resource[len] == '/')) {
+                if (!strncmp(resource, "workspace/open", 14)) return false;
+                return true;
+            }
+        }
+    }
+    if (put || del) return !strncmp(resource, "topics/", 7);
     bool get = eq(method, "GET");
     if (!get && !eq(method, "POST")) return false;
     size_t n = strcspn(resource, "/?");
@@ -196,9 +212,7 @@ static bool handle_frame(endpoint *e, paired *p, stream *streams, yyjson_doc **d
     } else if (!strncmp(path, "/api/", 5) && paired_resource(method, path + 5)) {
         char resource[1024];
         strcpy(resource, path + 5);
-        status = eq(method, "PUT") || eq(method, "DELETE")
-                     ? topic_change_route(e->runtime, method, resource, body ?: "", &out)
-                     : runtime_route(e->runtime, eq(method, "POST"), resource, body ?: "", &out);
+        status = endpoint_route(e->runtime, e->options, method, resource, body ?: "", &out);
     }
     char header[160];
     snprintf(header, sizeof(header),

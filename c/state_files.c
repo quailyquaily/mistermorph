@@ -988,6 +988,84 @@ static int chat_profiles(const cli_options *o, char **out) {
     return *out ? 200 : 500;
 }
 
+// Codex exposes subscription limits over its local JSON-RPC stdio server.
+// Never read credentials here. A failed refresh keeps the previous sample.
+static bool refresh_codex(sqlite3 *db) {
+    const char *request =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":"
+        "\"mistermorph\",\"version\":\"1\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}\n";
+    channel io = {.fd = -1};
+    char *argv[] = {"codex", "app-server", "-c", "analytics.enabled=false", NULL};
+    limit l = {NULL, now_ms() + 8000};
+    bool saved = false;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *env = yyjson_mut_obj(d);
+    if (getenv("HOME")) yyjson_mut_obj_add_str(d, env, "HOME", getenv("HOME"));
+    yyjson_doc *vars = yyjson_mut_val_imut_copy(env, NULL);
+    if (!channel_launch(&io, argv, yyjson_doc_get_root(vars)) || !send_text(&io, l, request)) goto done;
+    for (int i = 0; i < 64; i++) {
+        bool eof = false;
+        char *line = read_line(&io, l, &eof);
+        if (!line) break;
+        yyjson_doc *doc = yyjson_read(line, strlen(line), 0);
+        free(line);
+        V *root = yyjson_doc_get_root(doc);
+        if (yyjson_get_int(yyjson_obj_get(root, "id")) != 2) {
+            yyjson_doc_free(doc);
+            continue;
+        }
+        V *rate = yyjson_obj_get(yyjson_obj_get(root, "result"), "rateLimits");
+        J *obj = yyjson_mut_obj(d), *windows = yyjson_mut_obj_add_arr(d, obj, "windows");
+        char stamp[32];
+        int64_t observed = utc_now(stamp);
+        yyjson_mut_obj_add_str(d, obj, "observed_at", stamp);
+        yyjson_mut_obj_add_str(d, obj, "backend", "codex");
+        yyjson_mut_obj_add_str(d, obj, "source", "read");
+        yyjson_mut_obj_add_str(d, obj, "plan", json_string(rate, "planType") ?: "");
+        bool limited = false;
+        for (int k = 0; k < 2; k++) {
+            const char *kind = k ? "secondary" : "primary";
+            V *v = yyjson_obj_get(rate, kind);
+            V *used = yyjson_obj_get(v, "usedPercent");
+            if (!yyjson_is_num(used)) continue;
+            J *w = yyjson_mut_arr_add_obj(d, windows);
+            yyjson_mut_obj_add_str(d, w, "kind", kind);
+            double percent = yyjson_get_num(used);
+            if (percent >= 100) limited = true;
+            yyjson_mut_obj_add_real(d, w, "used_percent", percent < 0 ? 0 : percent > 100 ? 100 : percent);
+            yyjson_mut_obj_add_uint(d, w, "window_minutes",
+                                    yyjson_get_uint(yyjson_obj_get(v, "windowDurationMins")));
+            time_t when = yyjson_get_sint(yyjson_obj_get(v, "resetsAt"));
+            struct tm tm;
+            char reset[32];
+            if (when > 0 && gmtime_r(&when, &tm) && strftime(reset, sizeof reset, "%FT%TZ", &tm))
+                yyjson_mut_obj_add_strcpy(d, w, "resets_at", reset);
+        }
+        yyjson_mut_obj_add_str(d, obj, "status", limited ? "rejected" : "allowed");
+        char *data = count(windows) ? yyjson_mut_val_write(obj, 0, NULL) : NULL;
+        sqlite3_stmt *q = NULL;
+        if (data && !sqlite3_prepare_v2(
+                        db,
+                        "INSERT INTO coder_quota(backend,observed_at,data) VALUES('codex',?,?) ON "
+                        "CONFLICT(backend) DO UPDATE SET observed_at=excluded.observed_at,data=excluded.data "
+                        "WHERE excluded.observed_at>=coder_quota.observed_at",
+                        -1, &q, NULL))
+            saved = sqlite3_bind_int64(q, 1, observed) == SQLITE_OK &&
+                    !sqlite3_bind_text(q, 2, data, -1, SQLITE_STATIC) && sqlite3_step(q) == SQLITE_DONE;
+        sqlite3_finalize(q);
+        free(data);
+        yyjson_doc_free(doc);
+        break;
+    }
+done:
+    channel_stop(&io);
+    yyjson_doc_free(vars);
+    yyjson_mut_doc_free(d);
+    return saved;
+}
+
 int console_state(const cli_options *o, const char *method, char *path, const char *body, char **out) {
     morph_state *s = o->state;
     if (!s) return 0;
@@ -1108,6 +1186,17 @@ int console_state(const cli_options *o, const char *method, char *path, const ch
         int rc = sql ? query_document(db, sql, out) : 500;
         sqlite3_free(sql);
         return rc;
+    }
+    if (eq(method, "POST") &&
+        (eq(path, "stats/coder/quota/refresh") || !strncmp(path, "stats/coder/quota/refresh?", 26))) {
+        bool ok = !strstr(path, "grok=only") && refresh_codex(s->usage);
+        const char *sql =
+            ok ? "SELECT json_object('generated_at'," STAMP ",'quotas',json_group_array(json(data) ORDER BY "
+                 "backend),'available',json_group_object(backend,json('true'))) FROM coder_quota"
+               : "SELECT json_object('generated_at'," STAMP ",'quotas',json_group_array(json(data) ORDER BY "
+                 "backend),'available',json_group_object(backend,json('true')),'errors',json_object('codex','"
+                 "live quota unavailable')) FROM coder_quota";
+        return query_document(s->usage, sql, out);
     }
     if (read && eq(path, "stats/coder/quota"))
         return query_document(

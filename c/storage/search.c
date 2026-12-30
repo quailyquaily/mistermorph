@@ -161,3 +161,42 @@ char *journal_read(morph_run *r, const char *args, void *data) {
     sqlite3_finalize(q);
     return out ?: strdup("journal event not found");
 }
+
+// Automatic recall only uses owner records. Quote terms, never interpret
+// task text as a MATCH expression. Leave explicit search semantics unchanged.
+char *recall_memory(void *data, const char *text) {
+    sqlite3 *db = ((morph_state *)data)->memory;
+    char *input = strndup(text, 2048), *cursor = input, *word;
+    if (!input) return NULL;
+    sqlite3_str *query = sqlite3_str_new(NULL);
+    int terms = 0;
+    while (terms < 16 && (word = strsep(&cursor, " \r\n\t.,:;!?()[]{}\""))) {
+        int runes = 0;
+        for (char *p = word; *p; p++)
+            if ((*p & 0xc0) != 0x80) runes++;
+        if (runes < 3 || runes > 64) continue;
+        sqlite3_str_appendf(query, "%s\"%w\"", terms ? " OR " : "", word);
+        terms++;
+    }
+    free(input);
+    char *match = sqlite3_str_finish(query), *answer = NULL;
+    if (!match || !terms) {
+        sqlite3_free(match);
+        return NULL;
+    }
+    sqlite3_stmt *q = NULL;
+    const char *sql =
+        "SELECT json_group_array(json_object('name',name,'description',description,'body',body)) FROM "
+        "(SELECT substr(m.name,1,128) name,substr(m.description,1,256) description,substr(m.body,1,768) body "
+        "FROM memory_text JOIN memories m ON m.rowid=memory_text.rowid WHERE memory_text MATCH ? AND "
+        "m.learned_in='owner' "
+        "ORDER BY bm25(memory_text,5,2,1),m.updated_at DESC,m.id LIMIT 4)";
+    if (!sqlite3_prepare_v2(db, sql, -1, &q, NULL) && !sqlite3_bind_text(q, 1, match, -1, SQLITE_TRANSIENT) &&
+        sqlite3_step(q) == SQLITE_ROW) {
+        const char *result = (const char *)sqlite3_column_text(q, 0);
+        if (result && !eq(result, "[]")) answer = strdup(result);
+    }
+    sqlite3_finalize(q);
+    sqlite3_free(match);
+    return answer;
+}

@@ -6,7 +6,7 @@
 typedef struct {
     char *id, *history;
     bool loaded;
-    struct acp_client *acp;
+    struct acp_client *acp, *coder;
 } session;
 morph_run *session_start(session *, morph_engine *, const morph_store *, const char *);
 bool session_commit(session *, const morph_store *, morph_run *);

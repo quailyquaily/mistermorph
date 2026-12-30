@@ -46,10 +46,13 @@ static size_t brief_length(const char *text) {
     return len;
 }
 
+static bool waiting_for_answer(task *t) {
+    return t->status == PENDING && t->run && eq(str(get(t->run->state, "pending"), "name"), "ask_user");
+}
 static J *task_info(morph_runtime *rt, yyjson_mut_doc *d, task *t, bool brief) {
     J *o = yyjson_mut_obj(d);
     yyjson_mut_obj_add_str(d, o, "id", t->id);
-    yyjson_mut_obj_add_str(d, o, "status", states[t->status]);
+    yyjson_mut_obj_add_str(d, o, "status", waiting_for_answer(t) ? "running" : states[t->status]);
     yyjson_mut_obj_add_str(d, o, "topic_id", t->owner->chat.id);
     if (brief) {
         yyjson_mut_obj_add_strn(d, o, "task", t->text, brief_length(t->text));
@@ -62,7 +65,21 @@ static J *task_info(morph_runtime *rt, yyjson_mut_doc *d, task *t, bool brief) {
     char duration[32];
     snprintf(duration, sizeof(duration), "%dms", t->timeout);
     yyjson_mut_obj_add_strcpy(d, o, "timeout", duration);
-    if (t->status == PENDING) yyjson_mut_obj_add_str(d, o, "approval_request_id", t->approval);
+    if (waiting_for_answer(t)) {
+        const char *args = str(get(t->run->state, "pending"), "args");
+        yyjson_doc *doc = yyjson_read(args, strlen(args), 0);
+        V *v = yyjson_doc_get_root(doc);
+        J *result = yyjson_mut_obj_add_obj(d, o, "result"),
+          *q = yyjson_mut_arr_add_obj(d, yyjson_mut_obj_add_arr(d, result, "questions"));
+        yyjson_mut_obj_add_str(d, q, "id", t->approval);
+        yyjson_mut_obj_add_strcpy(d, q, "text", json_string(v, "question") ?: "");
+        yyjson_mut_obj_add_str(d, q, "status", "open");
+        if (yyjson_obj_get(v, "options"))
+            yyjson_mut_obj_add_val(d, q, "options", yyjson_val_mut_copy(d, yyjson_obj_get(v, "options")));
+        yyjson_mut_obj_add_bool(d, o, "awaiting_answer", true);
+        yyjson_doc_free(doc);
+    } else if (t->status == PENDING)
+        yyjson_mut_obj_add_str(d, o, "approval_request_id", t->approval);
     if (t->status == FAILED) yyjson_mut_obj_add_str(d, o, "error", t->output ?: "failed");
     if (t->status == DONE) {
         J *result = yyjson_mut_obj_add_obj(d, o, "result");
@@ -182,6 +199,7 @@ int morph_change_topic(morph_runtime *rt, const char *id, const char *title, cha
         status = 200;
     } else {
         free(json);
+        if (rt->store.save_workspace) rt->store.save_workspace(rt->store.data, id, NULL);
         if (p) runtime_forget_topic(rt, p);
         status = 204;
     }
@@ -273,7 +291,8 @@ char *morph_page_json(morph_runtime *rt, bool topics, const char *topic_id, cons
         if (topics) {
             size_t *visited = map_slot(&seen, name, "", true);
             if (!visited || (*visited)++) continue;
-        } else if ((topic_id && !eq(topic_id, name)) || (status && !eq(status, states[t->status])))
+        } else if ((topic_id && !eq(topic_id, name)) ||
+                   (status && !eq(status, waiting_for_answer(t) ? "running" : states[t->status])))
             continue;
         if (before_cursor(&cursor, topics ? name : t->id)) continue;
         if (count(items) > limit) break;
@@ -332,7 +351,9 @@ char *morph_approvals_json(morph_runtime *rt, const char *id) {
     if (!id) items = yyjson_mut_obj_add_arr(d, root, "items");
     bool found = false;
     for (task *t = rt->first; t; t = t->next) {
-        if (t->status != PENDING || (id && !eq(id, t->approval))) continue;
+        if (t->status != PENDING || (id && !eq(id, t->approval)) ||
+            eq(str(get(t->run->state, "pending"), "name"), "ask_user"))
+            continue;
         found = true;
         J *o = id ? root : yyjson_mut_arr_add_obj(d, items);
         J *pending = get(t->run->state, "pending");
@@ -352,7 +373,8 @@ char *morph_approvals_json(morph_runtime *rt, const char *id) {
     return out;
 }
 
-char *morph_settings_json(morph_runtime *rt, bool workspace) {
+char *morph_settings_json(morph_runtime *rt, bool workspace) { return runtime_settings(rt, workspace, NULL); }
+char *runtime_settings(morph_runtime *rt, bool workspace, const char *name) {
     pthread_mutex_lock(&rt->lock);
     const morph_config *cfg = &rt->engine->cfg;
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
@@ -363,14 +385,21 @@ char *morph_settings_json(morph_runtime *rt, bool workspace) {
         yyjson_mut_obj_add_str(d, llm, "model", cfg->model.model);
         yyjson_mut_obj_add_str(d, llm, "provider", cfg->acp_config ? "acp" : cfg->model.provider ?: "openai");
     }
-    bool attached = workspace && rt->workspace && !eq(rt->workspace, ".");
-    yyjson_mut_obj_add_str(d, config, "workspace_dir", attached ? rt->workspace : cfg->directory ?: "");
+    topic *p;
+    if (!runtime_topic(rt, name, &p)) {
+        yyjson_mut_doc_free(d);
+        pthread_mutex_unlock(&rt->lock);
+        return NULL;
+    }
+    const char *active = p && p->workspace ? p->workspace : rt->workspace;
+    bool attached = workspace && active && !eq(active, ".");
+    yyjson_mut_obj_add_str(d, config, "workspace_dir", attached ? active : cfg->directory ?: "");
     if (workspace)
         yyjson_mut_obj_add_str(d, config, "source",
                                attached         ? "attachment"
                                : cfg->directory ? "default"
                                                 : "none");
-    yyjson_mut_obj_add_str(d, config, "relative_dir", rt->workspace ?: ".");
+    yyjson_mut_obj_add_str(d, config, "relative_dir", active ?: ".");
     char *out = yyjson_mut_val_write(o, 0, NULL);
     yyjson_mut_doc_free(d);
     pthread_mutex_unlock(&rt->lock);
@@ -403,11 +432,14 @@ char *morph_activity_json(morph_runtime *rt) {
     pthread_mutex_lock(&rt->lock);
     for (size_t i = 0; i < rt->n; i++) {
         topic *owner = rt->topics[i];
-        int running = 0, queued = 0, pending = 0, approvals = 0;
+        int running = 0, queued = 0, pending = 0, approvals = 0, waiting = 0;
         task *latest = NULL, *done = NULL;
         for (task *t = rt->first; t; t = t->next) {
             if (t->owner != owner) continue;
-            if (t->status == PENDING) {
+            if (waiting_for_answer(t)) {
+                waiting++;
+                running++;
+            } else if (t->status == PENDING) {
                 pending++;
                 approvals += !!*t->approval;
             } else if (t->status == RUNNING || t->status == QUEUED) {
@@ -421,7 +453,12 @@ char *morph_activity_json(morph_runtime *rt) {
         if (!latest && !pending && !running) continue;
         J *row = yyjson_mut_arr_add_obj(d, rows);
         yyjson_mut_obj_add_str(d, row, "id", owner->chat.id);
-        yyjson_mut_obj_add_str(d, row, "status", pending ? "pending" : running ? "running" : "");
+        yyjson_mut_obj_add_str(d, row, "status",
+                               waiting   ? "waiting"
+                               : pending ? "pending"
+                               : running ? "running"
+                                         : "");
+        yyjson_mut_obj_add_int(d, row, "waiting", waiting);
         yyjson_mut_obj_add_int(d, row, "running", running);
         yyjson_mut_obj_add_int(d, row, "queued", queued);
         yyjson_mut_obj_add_int(d, row, "pending", pending);

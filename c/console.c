@@ -1,3 +1,4 @@
+#include <limits.h>
 #include "websocket.h"
 #include <mbedtls/sha256.h>
 #include <mbedtls/base64.h>
@@ -320,6 +321,108 @@ int console_tick(morph_runtime *rt) {
     return timeout;
 }
 
+static const char *mime(const char *);
+static int send_asset(int, bool, int, const char *, size_t, const char *, bool);
+typedef struct {
+    char key[65], session_key[65], path[768];
+    session *owner;
+    int file;
+    long expires;
+} preview_ticket;
+static preview_ticket previews[32];
+
+static void expire_previews(long now) {
+    for (size_t i = 0; i < 32; i++) {
+        preview_ticket *t = &previews[i];
+        if (!*t->key) continue;
+        if (t->expires <= now ||
+            (t->owner && (t->owner->expires <= now || !matches(t->session_key, t->owner->key)))) {
+            close(t->file);
+            memset(t, 0, sizeof *t);
+        }
+    }
+}
+void preview_close(void) { expire_previews(LONG_MAX); }
+static int preview_read(int fd, char *resource, bool head) {
+    expire_previews(now_ms());
+    char *path = resource, *ticket = strsep(&path, "/");
+    if (!path || !decode_component(path)) return 400;
+    for (size_t i = 0; i < 32; i++) {
+        preview_ticket *t = previews + i;
+        if (!*t->key || !matches(ticket, t->key) || !eq(path, t->path)) continue;
+        int input = fcntl(t->file, F_DUPFD_CLOEXEC, 3);
+        struct stat st;
+        if (input < 0) return 500;
+        if (fstat(input, &st) || st.st_nlink != 1 || lseek(input, 0, SEEK_SET) < 0) {
+            close(input);
+            return 404;
+        }
+        return send_asset(fd, head, input, NULL, st.st_size, mime(path), true);
+    }
+    return 404;
+}
+static int preview_issue(morph_runtime *rt, const cli_options *o, session *owner, bool renew,
+                         const char *body, char **out) {
+    long now = now_ms();
+    expire_previews(now);
+    yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+    V *v = yyjson_doc_get_root(doc);
+    const char *path = json_string(v, "path"), *ticket = json_string(v, "ticket"),
+               *ref = json_string(v, "endpoint_ref");
+    int status = 400;
+    if (renew && !ticket) goto done;
+    if (!renew && (!path || !*path || strlen(path) >= 768 || strpbrk(path, "\\%?#\r\n") || !mime(path) ||
+                   denied_path(o->settings, "read_file", path) || (ref && !eq(ref, LOCAL_ENDPOINT)) ||
+                   !yyjson_equals_str(yyjson_obj_get(v, "dir_name"), "workspace_dir")))
+        goto done;
+    status = renew ? 404 : 503;
+    for (size_t i = 0; i < 32; i++) {
+        preview_ticket *t = previews + i;
+        if (renew) {
+            if (!*t->key || !matches(ticket, t->key) || t->owner != owner) continue;
+        } else {
+            if (*t->key) continue;
+            int dir = runtime_directory(rt, json_string(v, "topic_id"));
+            if (dir < 0) {
+                status = 403;
+                break;
+            }
+            int file = workspace_open(dir, path, O_RDONLY);
+            close(dir);
+            struct stat st;
+            status = 404;
+            if (file < 0) break;
+            if (fstat(file, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || !random_hex_32(t->key)) {
+                close(file);
+                break;
+            }
+            t->owner = owner;
+            t->file = file;
+            strcpy(t->path, path);
+            if (owner) strcpy(t->session_key, owner->key);
+        }
+        t->expires = now + 300000;
+        const char *base = o->base_path ?: "";
+        size_t n = strlen(base);
+        while (n && base[n - 1] == '/') n--;
+        char *url = NULL;
+        status = 500;
+        if (asprintf(&url, "%.*s/api/artifacts/preview/%s/%s", (int)n, base, t->key, t->path) < 0) break;
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        J *result = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_str(d, result, "entry_url", url);
+        yyjson_mut_obj_add_str(d, result, "ticket", t->key);
+        yyjson_mut_obj_add_int(d, result, "expires_in", 300);
+        *out = yyjson_mut_val_write(result, 0, NULL);
+        yyjson_mut_doc_free(d);
+        free(url);
+        status = *out ? 200 : 500;
+        break;
+    }
+done:
+    yyjson_doc_free(doc);
+    return status;
+}
 int console_api(int fd, morph_runtime *rt, endpoint *host, cli_options *o, const char *token,
                 const char *bearer, const char *method, char *resource, const char *body, size_t multipart,
                 char **out) {
@@ -346,6 +449,8 @@ int console_api(int fd, morph_runtime *rt, endpoint *host, cli_options *o, const
         else if (matches(bearer, s->key))
             current = s;
     }
+    if (!post && !change && !strncmp(resource, "artifacts/preview/", 18))
+        return preview_read(fd, resource + 18, eq(method, "HEAD"));
     if (login) {
         if (now < blocked_until) return 429;
         if (!available) return 503;
@@ -370,6 +475,9 @@ int console_api(int fd, morph_runtime *rt, endpoint *host, cli_options *o, const
     // when the local browser obtains that session without a password.
     bool pairing = !strncmp(resource, "settings/console/pairing", 24) || eq(resource, "pairing/reconnect");
     if ((required || pairing) && !current && !matches(bearer, token)) return 401;
+    if (eq(resource, "artifacts/preview-ticket") || eq(resource, "artifacts/preview-ticket/renew"))
+        return post ? preview_issue(rt, o, current, !!strstr(resource, "/renew"), body, out) : 405;
+    if (eq(resource, "system/restart")) return post ? request_restart(rt, o, body, out) : 405;
     if (eq(resource, "setup/secret")) {
         if (!eq(method, "PUT") && !eq(method, "DELETE")) return 405;
         bool changed = false;
@@ -525,10 +633,38 @@ static const char *mime(const char *file) {
     if (eq(ext, ".webp")) return "image/webp";
     if (eq(ext, ".bin")) return "application/octet-stream";
     if (eq(ext, ".webmanifest")) return "application/manifest+json";
+    if (eq(ext, ".jpg") || eq(ext, ".jpeg")) return "image/jpeg";
+    if (eq(ext, ".gif")) return "image/gif";
     if (eq(ext, ".png")) return "image/png";
     if (eq(ext, ".wasm")) return "application/wasm";
     if (eq(ext, ".json")) return "application/json";
     return NULL;
+}
+
+static int send_asset(int fd, bool head, int input, const char *content, size_t n, const char *type,
+                      bool preview) {
+    char header[512];
+    int len = snprintf(
+        header, sizeof(header),
+        "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: "
+        "no-store\r\nX-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n",
+        type, n,
+        preview ? "Content-Security-Policy: sandbox allow-scripts; default-src 'none'; img-src data: blob:; "
+                  "style-src 'unsafe-inline'; script-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\n"
+                : "X-Frame-Options: DENY\r\n");
+    if (send_all(fd, header, len) && !head) {
+        if (input < 0)
+            send_all(fd, content, n);
+        else
+            while (n) {
+                char buf[16384];
+                ssize_t got = read(input, buf, n < sizeof(buf) ? n : sizeof(buf));
+                if (got <= 0 || !send_all(fd, buf, got)) break;
+                n -= got;
+            }
+    }
+    if (input >= 0) close(input);
+    return 0;
 }
 
 // Static requests never follow links and never expose the state directory by default.
@@ -573,23 +709,5 @@ int console_asset(int fd, const cli_options *o, char *path, bool head) {
         n = st.st_size;
     } else if (content == console_page && !eq(file, "index.html"))
         return 404;
-    char header[512];
-    int len = snprintf(
-        header, sizeof(header),
-        "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: "
-        "no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
-        type, n);
-    if (send_all(fd, header, len) && !head) {
-        if (input < 0)
-            send_all(fd, content, n);
-        else
-            while (n) {
-                char buf[16384];
-                ssize_t got = read(input, buf, n < sizeof(buf) ? n : sizeof(buf));
-                if (got <= 0 || !send_all(fd, buf, got)) break;
-                n -= got;
-            }
-    }
-    if (input >= 0) close(input);
-    return 0;
+    return send_asset(fd, head, input, content, n, type, false);
 }

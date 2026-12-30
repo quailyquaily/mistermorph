@@ -59,9 +59,90 @@ static J *skill_meta(yyjson_mut_doc *doc, char *text) {
     return meta;
 }
 
+// Resolve GitHub links to a single instruction file. Never execute checkout hooks.
+static char *skill_url(const char *link) {
+    const char *prefix = "https://github.com/";
+    if (!link) return NULL;
+    if (strncmp(link, prefix, strlen(prefix))) return strdup(link);
+    char *copy = strdup(link + strlen(prefix)), *p = copy, *out = NULL;
+    if (!copy) return NULL;
+    char *owner = strsep(&p, "/"), *repo = strsep(&p, "/"), *kind = strsep(&p, "/"),
+         *ref = kind ? strsep(&p, "/") : "HEAD";
+    if (*owner && repo && *repo && ref && *ref && (!kind || eq(kind, "tree") || eq(kind, "blob")) &&
+        !strstr(link, "..") && !strpbrk(link, "?#\\ \r\n")) {
+        if (asprintf(&out, "https://raw.githubusercontent.com/%s/%s/%s/%s%s%s", owner, repo, ref, p ?: "",
+                     p && *p && !eq(kind, "blob") ? "/" : "", eq(kind ?: "", "blob") ? "" : "SKILL.md") < 0)
+            out = NULL;
+    }
+    free(copy);
+    return out;
+}
+
+static const char *index_url(morph_engine *e) {
+    const char *url =
+        json_string(yyjson_obj_get(yyjson_obj_get(e->settings, "skills"), "store"), "index_url");
+    return url && *url ? url
+                       : "https://raw.githubusercontent.com/quailyquaily/morph-skill-store/master/index.json";
+}
+static yyjson_doc *load_index(morph_engine *e, int ms) {
+    char *data = download_text(index_url(e), ms, 4 * 1024 * 1024);
+    yyjson_doc *d = data ? yyjson_read(data, strlen(data), 0) : NULL;
+    free(data);
+    V *root = yyjson_doc_get_root(d);
+    const char *repo = json_string(root, "repo");
+    if (!repo || !strchr(repo, '/') || strchr(strchr(repo, '/') + 1, '/') || strstr(repo, "..") ||
+        repo[strspn(repo, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-/")] ||
+        !yyjson_is_arr(yyjson_obj_get(root, "skills"))) {
+        yyjson_doc_free(d);
+        return NULL;
+    }
+    return d;
+}
+static bool valid_store_skill(V *item) {
+    const char *id = json_string(item, "id"), *path = json_string(item, "path"),
+               *commit = json_string(item, "commit");
+    return id && *id && !id[strspn(id, "0123456789abcdefghijklmnopqrstuvwxyz._-")] && path && *path &&
+           !strstr(path, "..") && !strpbrk(path, "\\?#\r\n") && commit && strlen(commit) == 40 &&
+           strspn(commit, "0123456789abcdefABCDEF") == 40 &&
+           json_string(yyjson_obj_get(item, "files"), "SKILL.md");
+}
+int skill_store(morph_engine *e, char **out) {
+    yyjson_doc *index = load_index(e, 10000);
+    if (!index) return 502;
+    V *root = yyjson_doc_get_root(index);
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    J *o = yyjson_mut_obj(doc), *list = yyjson_mut_obj_add_arr(doc, o, "skills");
+    yyjson_mut_obj_add_str(doc, o, "repo", json_string(root, "repo"));
+    yyjson_mut_obj_add_str(doc, o, "index_url", index_url(e));
+    char stamp[32];
+    struct tm tm;
+    time_t now = time(NULL);
+    gmtime_r(&now, &tm);
+    strftime(stamp, sizeof stamp, "%FT%TZ", &tm);
+    yyjson_mut_obj_add_str(doc, o, "fetched_at", stamp);
+    size_t i, n;
+    V *item;
+    yyjson_arr_foreach(yyjson_obj_get(root, "skills"), i, n, item) {
+        if (!valid_store_skill(item)) continue;
+        J *row = yyjson_val_mut_copy(doc, item);
+        bool installed = false;
+        for (size_t j = 0; j < e->skill_count; j++)
+            if (eq(e->catalog[j].id, json_string(item, "id"))) installed = true;
+        yyjson_mut_obj_add_bool(doc, row, "installed", installed);
+        yyjson_mut_arr_append(list, row);
+    }
+    *out = yyjson_mut_val_write(o, 0, NULL);
+    yyjson_mut_doc_free(doc);
+    yyjson_doc_free(index);
+    return *out ? 200 : 500;
+}
+
 static int remote_skill(cli_options *o, const char *dest) {
     if (o->dest && strcmp(o->dest, dest)) return 1;
-    char *text = download_text(o->args[0], o->cfg.timeout_ms ?: 20000, o->max_bytes ?: 524288);
+    char *resolved = skill_url(o->args[0]);
+    if (!resolved) return 1;
+    char *text = download_text(resolved, o->cfg.timeout_ms ?: 20000, o->max_bytes ?: 524288);
+    free(resolved);
     if (!text) return 1;
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     const char *name = str(skill_meta(doc, text), "name");
@@ -184,7 +265,32 @@ static char *skill_tool(morph_run *r, const char *args, void *install) {
     char *text = NULL, *out = NULL;
     char hash[65], id[65];
     int root = -1, dir = -1;
-    if (!url || !web_endpoint(url, false) || yyjson_obj_get(v, "store_id")) goto done;
+    char *resolved = NULL;
+    yyjson_doc *index = NULL;
+    const char *store = json_string(v, "store_id"), *expected = NULL;
+    if (store) {
+        if (url || install || !*store) goto done;
+        int remaining = morph_remaining_ms(r);
+        if (remaining <= 0) goto done;
+        index = load_index(r->engine, remaining < 10000 ? remaining : 10000);
+        if (!index) goto done;
+        V *catalog = yyjson_doc_get_root(index), *item;
+        size_t i, n;
+        yyjson_arr_foreach(yyjson_obj_get(catalog, "skills"), i, n, item) {
+            if (!valid_store_skill(item) || !yyjson_equals_str(yyjson_obj_get(item, "id"), store)) continue;
+            V *files = yyjson_obj_get(item, "files");
+            if (yyjson_obj_size(files) != 1) goto done;
+            expected = json_string(files, "SKILL.md");
+            if (asprintf(&resolved, "https://raw.githubusercontent.com/%s/%s/%s/SKILL.md",
+                         json_string(catalog, "repo"), json_string(item, "commit"),
+                         json_string(item, "path")) < 0)
+                resolved = NULL;
+            break;
+        }
+    } else
+        resolved = skill_url(url);
+    url = resolved;
+    if (!url || !web_endpoint(url, false)) goto done;
     if (install && (!yyjson_equals_str(yyjson_obj_get(v, "preview_id"), str(r->state, "skill_preview")) ||
                     !eq(url, str(r->state, "skill_source")) || *(json_string(v, "commit") ?: "") ||
                     (uint64_t)time(NULL) >= yyjson_mut_get_uint(get(r->state, "skill_expires"))))
@@ -197,6 +303,7 @@ static char *skill_tool(morph_run *r, const char *args, void *install) {
     if (!meta) goto done;
     const char *name = str(meta, "name");
     skill_revision(text, hash);
+    if (expected && strcasecmp(expected, hash)) goto done;
     J *reply = yyjson_mut_obj(d);
     if (!install) {
         if (!random_hex_32(id)) goto done;
@@ -242,6 +349,8 @@ static char *skill_tool(morph_run *r, const char *args, void *install) {
     }
     out = yyjson_mut_val_write(reply, 0, NULL);
 done:
+    free(resolved);
+    yyjson_doc_free(index);
     if (dir >= 0) close(dir);
     if (root >= 0) close(root);
     free(text);

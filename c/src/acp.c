@@ -4,7 +4,8 @@
 
 typedef struct acp_client {
     channel io;
-    char *session;
+    char *session, *cwd;
+    bool grok;
     uint64_t id;
 } client;
 
@@ -22,6 +23,7 @@ void acp_close(client *c) {
     }
     channel_stop(&c->io);
     free(c->session);
+    free(c->cwd);
     free(c);
 }
 
@@ -133,17 +135,38 @@ char *acp_coder(morph_run *r, const char *backend, const char *task, int dir) {
     snprintf(path, sizeof path, "/proc/self/fd/%d", dir);
     char *cwd = realpath(path, NULL);
     limit l = {r, r->deadline};
-    client *c = calloc(1, sizeof *c);
-    if (c) {
-        c->io.fd = -1;
-        if (!cwd || !channel_launch(&c->io, eq(backend, "grok") ? grok : copilot, NULL) ||
-            !initialize(c, l, cwd) || !request(c, l, "session/prompt", task) || !receive(c, l, &output)) {
-            free(output);
-            output = NULL;
-        }
+    client *c = r->coder ? *r->coder : NULL;
+    bool use_grok = eq(backend, "grok");
+    if (!cwd) return NULL;
+    if (c && (!eq(c->cwd, cwd) || c->grok != use_grok)) {
         acp_close(c);
+        *r->coder = NULL;
+        c = NULL;
     }
-    free(cwd);
+    if (!c) {
+        c = calloc(1, sizeof *c);
+        if (!c) {
+            free(cwd);
+            return NULL;
+        }
+        c->io.fd = -1;
+        c->cwd = cwd;
+        c->grok = use_grok;
+        if (!channel_launch(&c->io, use_grok ? grok : copilot, NULL) || !initialize(c, l, cwd)) {
+            acp_close(c);
+            return NULL;
+        }
+    } else
+        free(cwd);
+    if (!request(c, l, "session/prompt", task) || !receive(c, l, &output)) {
+        free(output);
+        output = NULL;
+        if (r->coder) *r->coder = NULL;
+        acp_close(c);
+    } else if (r->coder)
+        *r->coder = c;
+    else
+        acp_close(c);
     return output;
 }
 

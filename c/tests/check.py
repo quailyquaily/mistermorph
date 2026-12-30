@@ -25,6 +25,14 @@ reference = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 
 
 def replies(task, turn):
+    if task=="question-test" and not turn:
+        return [("ask_user",{"question":"Which city?","options":[{"label":"Tokyo"},{"label":"Porto"}]})]
+    if task=="workspace-test" and not turn:
+        return [("workspace_use",{"path":"uploads"}),("read_file",{"path":"demo.html"})]
+    if task=="thread-test" and not turn:
+        return [("work_thread",{"topic_id":"thread-child","task":"child run"})]
+    if task=="owner-test" and not turn:
+        return [("config_get",{"path":"logging.level"}),("workspace_list",{}),("topic_search",{"query":"chat-test"}),("topic_read",{"topic_id":"chat-test"})]
     if task in ("use $LABEL.", "restore $label") and turn == 0:
         return [("read_file", {"path":p}) for p in (
             "file_state_dir/skills/group/pack/SKILL.md", "file_state_dir/skills/unused/SKILL.md",
@@ -99,6 +107,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path=="/index.json":
+            payload={"repo":"owner/repo","skills":[{"name":"fixture","id":"fixture","path":"skills/fixture","commit":"a"*40,"files":{"SKILL.md":"b"*64}}]}
+            self.send_response(200)
+            data=json.dumps(payload).encode()
+            self.send_header("Content-Length",str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path in ("/file","/private","/SKILL.md") or self.path.startswith("/search?"):
             if self.path=="/private":
                 assert self.headers["Authorization"]=="Bearer fixture-key"
@@ -139,6 +155,19 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_PATCH = do_PUT = do_DELETE = entry
 
     def do_POST(self):
+        if self.path.startswith("/v1/audio/"):
+            body=self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path.endswith("speech"):
+                assert json.loads(body)["input"]=="hello"
+                payload=b"a\0b"
+            else:
+                assert b"a\0b" in body
+                payload=b'{"text":"hello","language":"en"}'
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if self.path.startswith("/v1/images/"):
             body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert body["model"]=="test-image" and self.headers["Authorization"]=="Bearer fixture"
@@ -179,6 +208,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(429 if task == "retry" else 503)
             return
         answer = replies(task, turn)
+        if task=="runtime" and msg in ("question-test","owner-test","workspace-test","thread-test"): answer=replies(msg,0)
+        if task=="runtime" and msg=="$mcp_local":answer=[("mcp_local__echo",{"value":"dynamic"})]
+        if task=="runtime" and msg=="env-test":answer=[("bash",{"cmd":"printf $EXPLICIT_VAR","run_in_subtask":True})]
+        if task=="runtime" and msg=="change-setting":answer=[("config_set",{"path":"max_steps","value":"42"})]
         if task=="job-tools" and turn==1:
             job=json.loads(msg)["tasks"][0]["id"]
             answer=[("job_manage",{"id":job,"action":"update","cron":"0 10 * * *"}),
@@ -415,6 +448,9 @@ with tempfile.TemporaryDirectory() as tmp:
         os.environ.update(OPENAI_BASE_URL=f"https://localhost:{server.server_port}/v1",
                           SSL_CERT_FILE=str(Path("ca.pem").resolve()),OPENAI_API_KEY="local",
                           MORPH_API_KEY="local",MORPH_MODEL="demo",NO_PROXY="localhost,127.0.0.1")
+        if os.getenv("MORPH_SOAK_SECONDS"):
+            runtime.soak(out/"morph", server, int(os.environ["MORPH_SOAK_SECONDS"]))
+            sys.exit(0)
         for app in [out/"morph"] + ([reference] if reference else []):
             for task in ("direct","multi","files"):
                 run(server,app,task)

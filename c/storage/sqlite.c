@@ -156,6 +156,42 @@ static bool recover(void *data, void *ctx, bool (*visit)(void *, const char *, c
     return rc == SQLITE_DONE;
 }
 
+static bool load_workspace(void *data, const char *name, char **path) {
+    sqlite3 *db = ((morph_state *)data)->agent;
+    sqlite3_stmt *q = NULL;
+    bool ok = false;
+    if (!sqlite3_prepare_v2(db,
+                            "SELECT workspace_dir FROM workspace_attachments WHERE scope_key='console:'||?",
+                            -1, &q, NULL) &&
+        !sqlite3_bind_text(q, 1, name, -1, SQLITE_STATIC)) {
+        int rc = sqlite3_step(q);
+        ok = rc == SQLITE_DONE;
+        if (rc == SQLITE_ROW) {
+            const char *value = (const char *)sqlite3_column_text(q, 0);
+            ok = value && strlen(value) == (size_t)sqlite3_column_bytes(q, 0) && (*path = strdup(value));
+        }
+    }
+    sqlite3_finalize(q);
+    return ok;
+}
+static bool save_workspace(void *data, const char *name, const char *path) {
+    sqlite3 *db = ((morph_state *)data)->agent;
+    char stamp[32];
+    utc_now(stamp);
+    char *sql =
+        !path ? sqlite3_mprintf("DELETE FROM workspace_attachments WHERE scope_key='console:'||%Q", name)
+              : sqlite3_mprintf(
+                    "INSERT INTO workspace_attachments(scope_key,workspace_dir,updated_at) SELECT "
+                    "'console:'||%Q,%Q,%Q WHERE %Q IS NOT NULL ON CONFLICT(scope_key) DO UPDATE SET "
+                    "workspace_dir=excluded.workspace_dir,updated_at=excluded.updated_at;"
+                    "INSERT INTO workspace_uses VALUES(%Q,%Q) ON CONFLICT(workspace_dir) DO UPDATE SET "
+                    "used_at=excluded.used_at",
+                    name, path, stamp, name, path, stamp);
+    bool ok = sql && sql_exec(db, sql);
+    sqlite3_free(sql);
+    return ok;
+}
+
 bool morph_state_bind(morph_state *s, morph_config *cfg, morph_store *store) {
     if (!s || !cfg || !store || !read_identity(s, cfg)) return false;
     *store = (morph_store){.data = s,
@@ -164,6 +200,8 @@ bool morph_state_bind(morph_state *s, morph_config *cfg, morph_store *store) {
                            .topics = journal_topics,
                            .topic = journal_topic};
     if (cfg->guard) {
+        store->load_workspace = load_workspace;
+        store->save_workspace = save_workspace;
         store->approval = approval;
         store->recover = recover;
     }

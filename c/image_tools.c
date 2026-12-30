@@ -1,4 +1,6 @@
 #include "cli.h"
+#include "src/runtime_internal.h"
+#include <sys/mman.h>
 #include "src/transport.h"
 #include <mbedtls/base64.h>
 #include <sys/socket.h>
@@ -34,6 +36,139 @@ static char *input_image(int dir, const char *path) {
     return encoded;
 }
 
+// Curl reads request options on stdin. Binary recordings live only in an anonymous file.
+static char *media_request(chacha_config cfg, limit l, const char *resource, const char *body,
+                           const char *audio, size_t len, const char *ext, size_t *size) {
+    const char *base = cfg.base_url ?: "https://api.openai.com/v1";
+    if (!web_endpoint(base, false) || !cfg.api_key || !*cfg.api_key || !cfg.model) return NULL;
+    char *url = NULL, *auth = NULL, *raw = NULL, *model = NULL;
+    int file = -1;
+    channel io = {.fd = -1};
+    char *argv[] = {"curl",           "-q",       "-fs", "--proto", "=https", "--globoff",
+                    "--max-filesize", "16777216", "-K",  "-",       NULL};
+    if (asprintf(&url, "%s%s%s", base, base[strlen(base) - 1] == '/' ? "" : "/", resource) < 0) return NULL;
+    if (asprintf(&auth, "Bearer %s", cfg.api_key) < 0) {
+        free(url);
+        return NULL;
+    }
+    if (!channel_launch(&io, argv, NULL) || !curl_header(&io, l, "Authorization", auth) ||
+        (cfg.ca_file && !curl_option(&io, l, "cacert = ", cfg.ca_file)) ||
+        !curl_option(&io, l, "url = ", url))
+        goto done;
+    if (audio) {
+        file = memfd_create("morph-recording", MFD_CLOEXEC);
+        if (file < 0 || write(file, audio, len) != (ssize_t)len) goto done;
+        char form[128];
+        snprintf(form, sizeof form, "file=@/proc/%d/fd/%d;filename=audio.%s", getpid(), file, ext);
+        if (asprintf(&model, "model=%s", cfg.model) < 0) {
+            model = NULL;
+            goto done;
+        }
+        if (!curl_option(&io, l, "form-string = ", model) || !curl_option(&io, l, "form = ", form)) goto done;
+    } else if (!curl_header(&io, l, "Content-Type", "application/json") ||
+               !curl_option(&io, l, "data-raw = ", body))
+        goto done;
+    if (!shutdown(io.fd, SHUT_WR)) raw = curl_bytes(&io, l, 16777216, size);
+done:
+    channel_stop(&io);
+    if (file >= 0) close(file);
+    free(url);
+    free(auth);
+    free(model);
+    return raw;
+}
+
+int voice_route(morph_runtime *rt, bool speech, bool post, const char *body, size_t bytes,
+                const char *filename, char **out) {
+    morph_engine *e = rt->engine;
+    const char *purpose = speech ? "speech" : "transcription";
+    V *llm = yyjson_obj_get(e->settings, "llm"),
+      *route = yyjson_obj_get(yyjson_obj_get(llm, "routes"), purpose),
+      *settings = yyjson_obj_get(llm, purpose);
+    const char *name = route ? main_profile(route) : NULL;
+    chacha_config cfg = {0};
+    bool ready = name && *name;
+    if (ready && eq(name, "default"))
+        cfg = e->cfg.model;
+    else if (ready)
+        ready = e->load_profile && e->load_profile(&cfg, yyjson_obj_get(e->profiles, name), false);
+    ready = ready && cfg.model && cfg.api_key && *cfg.api_key &&
+            (!cfg.provider || eq(cfg.provider, "openai") || eq(cfg.provider, "openai_resp"));
+    if (bytes > 25 * 1024 * 1024) return 413;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *obj = yyjson_mut_obj(d);
+    yyjson_doc *doc = NULL;
+    int status = 200;
+    char *request = NULL, *raw = NULL, *encoded = NULL;
+    if (!post || !ready) {
+        yyjson_mut_obj_add_bool(d, obj, "available", ready);
+        if (ready) {
+            yyjson_mut_obj_add_str(d, obj, "profile", name);
+            yyjson_mut_obj_add_str(d, obj, "model", cfg.model);
+        } else if (post)
+            status = 409;
+        goto result;
+    }
+    status = 400;
+    const char *ext = NULL;
+    if (speech) {
+        doc = yyjson_read(body, strlen(body), 0);
+        const char *text = json_string(yyjson_doc_get_root(doc), "text");
+        if (!text || !*text || strlen(text) > 16384) goto done;
+        J *params = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_str(d, params, "model", cfg.model);
+        yyjson_mut_obj_add_str(d, params, "input", text);
+        const char *voice = json_string(settings, "voice"),
+                   *instructions = json_string(settings, "instructions");
+        yyjson_mut_obj_add_str(d, params, "voice", voice && *voice ? voice : "alloy");
+        if (instructions && *instructions) yyjson_mut_obj_add_str(d, params, "instructions", instructions);
+        yyjson_mut_obj_add_str(d, params, "response_format", "mp3");
+        request = yyjson_mut_val_write(params, 0, NULL);
+        if (!request) goto done;
+    } else {
+        if (!bytes || !filename) goto done;
+        ext = strrchr(filename, '.');
+        if (!ext || !ext[1] || strlen(ext) > 9 ||
+            ext[1 + strspn(ext + 1, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")])
+            goto done;
+        ext++;
+    }
+    size_t size = 0;
+    int timeout = duration_ms(json_string(settings, "request_timeout") ?: "60s");
+    raw = media_request(cfg, (limit){NULL, now_ms() + (timeout > 0 ? timeout : 60000)},
+                        speech ? "audio/speech" : "audio/transcriptions", request, speech ? NULL : body,
+                        bytes, ext, &size);
+    status = 502;
+    if (!raw || !size) goto done;
+    if (speech) {
+        size_t capacity = 4 * ((size + 2) / 3) + 1, n;
+        encoded = calloc(capacity, 1);
+        if (!encoded ||
+            mbedtls_base64_encode((unsigned char *)encoded, capacity, &n, (unsigned char *)raw, size))
+            goto done;
+        yyjson_mut_obj_add_str(d, obj, "audio", encoded);
+        yyjson_mut_obj_add_str(d, obj, "mime_type", "audio/mpeg");
+        yyjson_mut_obj_add_str(d, obj, "format", "mp3");
+    } else {
+        doc = yyjson_read(raw, size, 0);
+        V *root = yyjson_doc_get_root(doc);
+        const char *text = json_string(root, "text");
+        if (!text) goto done;
+        yyjson_mut_obj_add_str(d, obj, "text", text);
+        yyjson_mut_obj_add_str(d, obj, "language", json_string(root, "language") ?: "");
+    }
+    status = 200;
+result:
+    *out = yyjson_mut_val_write(obj, 0, NULL);
+    if (!*out) status = 500;
+done:
+    free(encoded);
+    free(request);
+    free(raw);
+    yyjson_doc_free(doc);
+    yyjson_mut_doc_free(d);
+    return status;
+}
 static char *image_tool(morph_run *r, const char *args, void *edit) {
     morph_engine *e = r->engine;
     yyjson_doc *input = yyjson_read(args, strlen(args), 0), *response = NULL;
@@ -42,9 +177,8 @@ static char *image_tool(morph_run *r, const char *args, void *edit) {
                *src = json_string(v, "input_path");
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     J *req = yyjson_mut_obj(d);
-    char *image = NULL, *body = NULL, *url = NULL, *auth = NULL, *raw = NULL, *out = NULL;
+    char *image = NULL, *body = NULL, *raw = NULL, *out = NULL;
     unsigned char *decoded = NULL;
-    channel io = {.fd = -1};
     limit l = {r, r->deadline};
     chacha_config cfg = e->cfg.model;
     const char *profile = e->image_profile;
@@ -58,7 +192,7 @@ static char *image_tool(morph_run *r, const char *args, void *edit) {
     if (edit) {
         if (!src && !yyjson_is_false(yyjson_obj_get(v, "use_active_image")))
             src = str(r->state, "active_image");
-        image = input_image(e->dir, src);
+        image = input_image(r->dir, src);
         if (!image) goto done;
         J *item = yyjson_mut_arr_add_obj(d, yyjson_mut_obj_add_arr(d, req, "images"));
         yyjson_mut_obj_add_str(d, item, "image_url", image);
@@ -66,21 +200,10 @@ static char *image_tool(morph_run *r, const char *args, void *edit) {
     yyjson_mut_obj_add_str(d, req, "prompt", prompt);
     yyjson_mut_obj_add_str(d, req, "model", cfg.model);
     body = yyjson_mut_val_write(req, 0, NULL);
-    const char *base = cfg.base_url ?: "https://api.openai.com/v1";
-    if (!body || !web_endpoint(base, false) ||
-        asprintf(&url, "%s%simages/%s", base, base[strlen(base) - 1] == '/' ? "" : "/",
-                 edit ? "edits" : "generations") < 0 ||
-        asprintf(&auth, "Bearer %s", cfg.api_key) < 0)
-        goto done;
-    char *argv[] = {"curl",           "-q",       "-fs", "--proto", "=https", "--globoff",
-                    "--max-filesize", "16777216", "-K",  "-",       NULL};
-    if (!channel_launch(&io, argv, NULL) || !curl_header(&io, l, "Authorization", auth) ||
-        !curl_header(&io, l, "Content-Type", "application/json") ||
-        (cfg.ca_file && !curl_option(&io, l, "cacert = ", cfg.ca_file)) ||
-        !curl_option(&io, l, "data-raw = ", body) || !curl_option(&io, l, "url = ", url) ||
-        shutdown(io.fd, SHUT_WR))
-        goto done;
-    raw = curl_response(&io, l, 16777216);
+    if (!body) goto done;
+    size_t bytes = 0;
+    raw = media_request(cfg, l, edit ? "images/edits" : "images/generations", body, NULL, 0, NULL, &bytes);
+    if (raw && memchr(raw, 0, bytes)) goto done;
     if (!raw) goto done;
     response = yyjson_read(raw, strlen(raw), 0);
     V *root = yyjson_doc_get_root(response), *item = yyjson_arr_get_first(yyjson_obj_get(root, "data"));
@@ -97,7 +220,7 @@ static char *image_tool(morph_run *r, const char *args, void *edit) {
         snprintf(generated, sizeof generated, "image-%.16s.%s", id, mime + 6);
         path = generated;
     }
-    if (!morph_remaining_ms(r) || !workspace_create(e->dir, path, decoded, size)) goto done;
+    if (!morph_remaining_ms(r) || !workspace_create(r->dir, path, decoded, size)) goto done;
     put(r, r->state, "active_image", path);
     J *result = yyjson_mut_obj(d), *file = yyjson_mut_obj_add_obj(d, result, "image");
     yyjson_mut_obj_add_str(d, file, "path", path);
@@ -109,11 +232,8 @@ static char *image_tool(morph_run *r, const char *args, void *edit) {
     if (usage) yyjson_mut_obj_add_val(d, result, "usage", yyjson_val_mut_copy(d, usage));
     out = yyjson_mut_val_write(result, 0, NULL);
 done:
-    channel_stop(&io);
     free(image);
     free(body);
-    free(url);
-    free(auth);
     free(raw);
     free(decoded);
     yyjson_doc_free(input);

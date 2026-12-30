@@ -28,6 +28,7 @@ bool save_context(morph_state *, const morph_request_info *, const char *, const
 void *raw_deflate(const char *, size_t *);
 char *raw_inflate(const void *, size_t);
 char *index_text(const char *, const char *, V *);
+char *recall_memory(void *, const char *);
 char *memory_search(morph_run *, const char *, void *);
 char *search_events(morph_state *, const char *, const char *, const char *, const char *, const char *, int,
                     bool);

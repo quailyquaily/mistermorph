@@ -288,3 +288,47 @@ void mcp_close_all(morph_engine *e) {
     yyjson_doc_free(e->mcp_config);
     e->mcp_config = NULL;
 }
+
+// A task can request a dormant server after startup. Keep discovery private
+// to the run so other workers' tool pointers and prompts stay valid.
+bool mcp_for_task(morph_run *r, const char *task) {
+    morph_engine *base = r->engine;
+    if (!base->mcp_config || !strstr(task, "$mcp_")) return true;
+    V *root = yyjson_doc_get_root(base->mcp_config);
+    V *servers = yyjson_obj_get(yyjson_obj_get(root, "mcp") ?: root, "servers");
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    J *cfg = yyjson_mut_obj(doc), *selected = yyjson_mut_obj_add_arr(doc, cfg, "servers");
+    yyjson_mut_doc_set_root(doc, cfg);
+    size_t i, n;
+    V *entry;
+    yyjson_arr_foreach(servers, i, n, entry) {
+        const char *name = json_string(entry, "name");
+        if (!name || !yyjson_is_true(yyjson_obj_get(entry, "on_demand")) ||
+            yyjson_is_false(yyjson_obj_get(entry, "enable")) || !task_ref(task, "mcp_", name))
+            continue;
+        server *p = base->servers;
+        while (p && !eq(p->name, name)) p = p->next;
+        if (!p) yyjson_mut_arr_append(selected, yyjson_val_mut_copy(doc, entry));
+    }
+    bool ok = true;
+    if (count(selected)) {
+        morph_engine *local = malloc(sizeof *local);
+        ok = local != NULL;
+        if (local) {
+            *local = *base;
+            local->tools = NULL;
+            local->n = local->tool_capacity = 0;
+            local->tool_index = (strmap){0};
+            local->servers = NULL;
+            local->mcp_config = NULL;
+            r->engine = local;
+            r->private_registry = true;
+            for (size_t k = 0; ok && k < base->n; k++) ok = morph_register(local, base->tools[k]);
+            if (ok)
+                ok =
+                    mcp_load_doc(local, yyjson_mut_doc_imut_copy(doc, NULL), task, r->error, sizeof r->error);
+        }
+    }
+    yyjson_mut_doc_free(doc);
+    return ok;
+}

@@ -129,6 +129,8 @@ static char *memory_forget(morph_run *r, const char *args, void *data) {
 }
 
 bool morph_state_install_memory(morph_engine *e, morph_state *s) {
+    e->recall = recall_memory;
+    e->recall_data = s;
     return register_builtin(e, "memory_save", memory_save, s, false, false) &&
            register_builtin(e, "memory_forget", memory_forget, s, false, false) &&
            register_builtin(e, "memory_search", memory_search, s, false, false) &&

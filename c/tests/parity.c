@@ -74,6 +74,20 @@ int main(int argc, char **argv) {
         doc = yyjson_read(input, n, 0);
         V *v = yyjson_doc_get_root(doc);
         if (!v) return 2;
+        if (eq(mode, "schedule")) {
+            size_t i, len;
+            V *row;
+            yyjson_arr_foreach(v, i, len, row) {
+                time_t value = yyjson_get_sint(yyjson_arr_get(row, 1));
+                putchar(schedule_due(yyjson_get_str(yyjson_arr_get(row, 2)) ?: "",
+                                     yyjson_get_str(yyjson_arr_get(row, 0)),
+                                     yyjson_get_str(yyjson_arr_get(row, 3)) ?: "UTC", value)
+                            ? '1'
+                            : '0');
+            }
+            yyjson_doc_free(doc);
+            return 0;
+        }
         if (eq(mode, "replay")) out = replay(v);
         if (eq(mode, "loop")) out = loop_results(v);
         if (eq(mode, "index"))

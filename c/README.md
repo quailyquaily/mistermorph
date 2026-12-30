@@ -174,7 +174,7 @@ C Relay 只提供健康检查和 `/v1/e2e/host`、`/v1/e2e/client` 两个 WebSoc
 3. 在本机登录 Console，打开 **Pair device** 查看配对二维码和配对码。二维码使用 `morph://connect` 格式。通过可信渠道把配对码交给客户端。中继机无需配对码。
 4. 客户端将配对码设为 `MISTER_MORPH_CONNECT_CODE`，运行 `morph chat --runtime-url https://relay.example.com`。地址只填中继站点。配对成功后即可访问话题、任务、审批和 endpoint 列表。客户端不需要服务令牌。配对管理和关闭服务只允许从本机操作。
 
-**持有码的人可以读取对话、执行任务和批准工具调用。** 在网页中选 **Rotate code** 会断开已有连接，旧码不能重新连接。**Reconnect** 重新向 Relay 注册当前配对码。C 版暂不支持按设备撤销授权、局域网直连和 Go 版设备登录会话。
+**持有码的人可以读取对话、执行任务、批准工具调用、访问部分设置和工作区文件。** 在网页中选 **Rotate code** 会断开已有连接，旧码不能重新连接。**Reconnect** 重新向 Relay 注册当前配对码。C 版暂不支持按设备撤销授权、局域网直连和 Go 版设备登录会话。
 
 使用四库状态目录时，自动生成的配对码保存在 `agent.db` 的 `console_pairing_codes` 表。其他模式仅保留在内存中，重启后需要重新配对。也可以在 endpoint 设置 `MISTER_MORPH_CONNECT_CODE` 固定配对码，内容为 32 个安全随机字节的无填充 base64url 编码，共 43 字符。此时网页不允许轮换，需更新环境变量并重启。使用下节的本机直连时，先在客户端取消设置配对码。
 
@@ -228,7 +228,7 @@ NSH 的设置接口分为 `settings/agent`、`settings/console`、`settings/syst
 | Files | 以 `--dir` 指定的目录为根。空闲时可为所有本地任务切换子目录。上传最多 760 KiB，使用随机前缀创建新文件并将相对路径加入草稿。可预览不超过 768 KiB 的文本和常见位图。 |
 | Notifications | 网页打开期间，可接收本地任务结束、失败和审批通知。使用浏览器安装 PWA 后，离线可加载页面框架。Service Worker 不缓存 API 响应。 |
 
-NSH 网页的 `workspace/browse`、`workspace/tree`、`workspace/directory` 和 `workspace/known` 以 `--dir` 为根目录。工作区切换影响本进程的所有话题。提交任务时如指定了工作区，它必须和当前目录一致。`files/upload` 每次接收一个文件，最大 768 KiB。
+NSH 网页的 `workspace/browse`、`workspace/tree`、`workspace/directory` 和 `workspace/known` 以 `--dir` 为根目录。带话题 ID 的工作区设置只影响该话题，有 SQLite 时可跨重启恢复。省略话题 ID 会在进程空闲时切换默认目录。工具 `workspace_use` 只在当前任务内生效。提交任务时指定的目录必须与话题工作区一致。`files/upload` 每次接收一个文件，最大 768 KiB。
 
 网页支持切换话题、运行中追加、停止、审批、回答预览和用量显示。Edit 仅可修改本进程仍有完整历史的已完成任务。归档记录只读。ACP 不支持历史编辑。
 
@@ -238,12 +238,14 @@ NSH 网页的 `workspace/browse`、`workspace/tree`、`workspace/directory` 和 
 
 [工具定义生成器](tool_gen.go) 从 Go 的工具目录生成名称、说明和 JSON Schema。`settings/tools/schemas` 返回定义目录，模型请求只携带本次运行可用的工具。可用性取决于构建选项、配置、工作区和子任务权限。
 
+- `config_get` 和 `config_set` 只处理字段目录中的非敏感标量。Console 写入需要审批。`topic_search`、`topic_read`、`work_thread` 和 `ask_user` 用于查阅对话、提交其他话题的任务和等待回答。
+- Shell 可通过 `keep_running` 保留后台进程。提权需要在 Console 中审批，并设置 `tools.bash.elevation.askpass` 的绝对路径。长输出最多另存 8 MiB，日志文件可能包含敏感数据。工作区目录和路径检查不能隔离外部程序。
 - `codemode` 在每次调用时创建独立的 QuickJS 运行时。脚本可用 `await tools.read_file({path:"README"})` 等只读调用，结果为字符串。用 `text`、`console.log` 和 `return` 输出。默认超时 120 秒，最多调用 256 次，JS 堆限 64 MiB，输出限 64 KiB。可用 `tools.codemode.enabled: false` 关闭。脚本没有系统模块，不能直接写文件或执行命令。原生工具分配的内存不计入 JS 堆上限。
 - `list_model_profiles` 只返回名称、模型、描述和当前选择。`spawn` 支持工具白名单、命名模型和 JSON 输出。指定 `output_schema` 时检查结果能否解析为 JSON，不校验自定义模式。`plan_create` 用单独的模型请求生成步骤。
 - `tools.powershell.enabled` 和 `tools.coder.enabled` 需要显式开启并指定工作区。PowerShell 需要本机的 `pwsh`。编码工具调用本机已有的 CLI，具有当前用户的系统权限。Console 会请求审批。
-- `contacts_list`、`job_list` 和 `job_manage` 使用状态目录中的 SQLite 数据。任务修改检查版本号，查询只显示环境变量名。C 版可以保存日程，暂不负责定时执行。
+- `contacts_list`、`job_list` 和 `job_manage` 使用状态目录中的 SQLite 数据。任务修改检查版本号，查询只显示环境变量名。启用 SQLite 的 Console 会执行已有日程和心跳工作流。可通过 `cron.enabled` 和 `heartbeat.enabled` 分别关闭自动触发。测试时请使用独立的状态目录。
 - `llm.routes.image` 指定图片模型配置。生成和编辑使用 OpenAI 格式的 HTTPS 接口，结果保存在工作区，拒绝覆盖已有文件。编辑可引用本轮上一次生成的图片。
-- 有技能目录时，Console 支持预览、审批和安装 HTTPS 单文件 `SKILL.md`。预览有效期十分钟。审批后重新下载，核对来源、名称和内容摘要，安装后重启生效。预览内容来自第三方，应先审核。
+- 有技能目录时，Console 支持预览、审批和安装 HTTPS 单文件 `SKILL.md`，也可从 GitHub 链接或 `skills.store.index_url` 指定的索引获取。预览有效期十分钟。审批后重新下载，核对来源、名称和内容摘要，安装后重启生效。预览内容来自第三方，应先审核。
 
 ### 文件和网络工具
 
@@ -326,7 +328,7 @@ build/ftlc/morph run --model "$MORPH_MODEL" --mcp mcp.json '用 notes 搜索最�
 build/ftlc/morph run --model "$MORPH_MODEL" --mcp mcp.json '用 $mcp_remote 搜索项目文档'
 ```
 
-嵌入时在 `morph_start` 前调用一次 `morph_mcp_load`。传入任务文本用于选择按需服务。CLI 的 chat 和 serve 启动时没有任务文本，只加载常驻服务。配置加载失败会撤回本次注册的工具。每个服务的发现时间最多 10 秒，若任务超时设置更短则用该设置。发现后，同一 Engine 的各次运行共享已选择的服务和会话。
+嵌入时在 `morph_start` 前调用一次 `morph_mcp_load`。传入任务文本用于选择按需服务。交互服务启动时只加载常驻服务，后续任务可以用 `$mcp_服务名` 显式选择按需服务。配置加载失败会撤回本次注册的工具。每个服务的发现时间最多 10 秒，若任务超时设置更短则用该设置。启动时加载的服务可在同一 Engine 内共享。运行期间按需启动的服务在任务结束后释放。
 
 | 行为 | C 实现和 Go 对照 |
 | --- | --- |
@@ -357,6 +359,8 @@ make sanitize
 `make check-services` 用非法参数比较组合入口和 Go 服务的错误输出与退出码，命令在实际启动前退出。另有文件测试验证快照显式跳过四个数据库的行为。
 
 测试使用 Python、OpenSSL、curl 和 GNU time，只连接本机回环服务。compare 另需已安装的 Go 模块，使用 [Go MCP SDK 服务](tests/mcp_server.go) 验证两种传输。[模拟服务](tests/mcp_fixture.py) 另覆盖分页、白名单、工具错误、断线重连和取消。测试复用 Chacha 的临时证书生成函数。文件操作和 Shell 测试在临时目录运行。sanitize 使用 GCC 的 ASan 和 UBSan 重编内核和依赖。
+
+新增工具、调度和端对端接口的范围见[对齐记录](../docs/arch/c-parity.md)。`make fuzz` 运行固定种子的输入变异测试。`make soak SOAK_SECONDS=300` 用本地模拟模型连续运行五分钟。
 
 真实模型验证单独运行 `make live`，可能计费。设置 `MORPH_MODEL`、`MORPH_API_KEY`，可选 `MORPH_PROVIDER` 和 `MORPH_BASE_URL`。[验证脚本](tests/live.py) 在临时目录生成随机角色名和技能文档，检查模型能否读出文档中的随机值、写入指定文件，并用角色名回答。
 

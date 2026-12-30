@@ -13,6 +13,29 @@ static void stop(int sig) {
     stopping = 1;
 }
 
+int request_restart(morph_runtime *rt, cli_options *opts, const char *body, char **out) {
+    yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+    V *root = yyjson_doc_get_root(doc), *force = yyjson_obj_get(root, "force");
+    bool valid = yyjson_is_obj(root) && (!force || yyjson_is_bool(force)),
+         force_restart = yyjson_is_true(force);
+    yyjson_doc_free(doc);
+    if (!valid) return 400;
+    if (opts->config && eq(opts->config, "-")) return 409;
+    pthread_mutex_lock(&rt->lock);
+    bool busy = false;
+    for (task *t = rt->first; t; t = t->next)
+        if (t->status < DONE) busy = true;
+    pthread_mutex_unlock(&rt->lock);
+    if (busy && !force_restart) {
+        *out = strdup("{\"restarting\":false,\"busy\":true}");
+        return 409;
+    }
+    *out = strdup("{\"restarting\":true}");
+    opts->restart = true;
+    stopping = 1;
+    return 202;
+}
+
 int topic_change_route(morph_runtime *rt, const char *method, char *resource, const char *body, char **out) {
     if (strncmp(resource, "topics/", 7)) return 405;
     char *id = resource + 7, *action = strchr(id, '/');
@@ -32,13 +55,19 @@ static bool submission_workspace(morph_runtime *rt, V *root) {
     if (!dir) return true;
     const char *path = json_string(root, "workspace_dir");
     pthread_mutex_lock(&rt->lock);
-    const char *active = rt->workspace && !eq(rt->workspace, ".") ? rt->workspace : rt->engine->cfg.directory;
+    topic *p;
+    if (!runtime_topic(rt, json_string(root, "topic_id"), &p)) {
+        pthread_mutex_unlock(&rt->lock);
+        return false;
+    }
+    const char *active = p && p->workspace ? p->workspace : rt->workspace;
+    if (!active || eq(active, ".")) active = rt->engine->cfg.directory;
     bool ok = path && active && eq(path, active);
     pthread_mutex_unlock(&rt->lock);
     return ok;
 }
 
-static char *task_files(morph_runtime *rt, const char *text, V *files) {
+static char *task_files(morph_runtime *rt, const char *name, const char *text, V *files) {
     if (!yyjson_is_arr(files) || !yyjson_arr_size(files) || yyjson_arr_size(files) > 32) return NULL;
     size_t i, n;
     V *item;
@@ -50,7 +79,10 @@ static char *task_files(morph_runtime *rt, const char *text, V *files) {
             return NULL;
         struct stat st;
         pthread_mutex_lock(&rt->lock);
-        int fd = workspace_open(rt->engine->dir, path, O_RDONLY);
+        topic *p;
+        int fd = !runtime_topic(rt, name, &p)
+                     ? -1
+                     : workspace_open(p && p->workspace ? p->dir : rt->engine->dir, path, O_RDONLY);
         pthread_mutex_unlock(&rt->lock);
         if (fd < 0) return NULL;
         bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1;
@@ -82,6 +114,7 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
         *out = strdup(console_models_json);
         return *out ? 200 : 500;
     }
+    if (eq(resource, "settings/agent/skills/store")) return post ? 405 : skill_store(rt->engine, out);
     if (eq(resource, "settings/agent/skills") || !strncmp(resource, "settings/agent/skills/", 22))
         return console_skills(&rt->engine->cfg, post, resource + 21, query, body, out);
     if (!post && eq(resource, "topics/activity")) {
@@ -89,8 +122,7 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
         return *out ? 200 : 500;
     }
     if (eq(resource, "voice/transcribe") || eq(resource, "voice/speech")) {
-        *out = strdup("{\"available\":false,\"error\":\"Voice processing is unavailable in this build\"}");
-        return post ? 503 : 200;
+        return voice_route(rt, eq(resource, "voice/speech"), post, body, 0, NULL, out);
     }
     if (!post && (eq(resource, "commands") || eq(resource, "settings/credits"))) {
         *out = strdup(eq(resource, "commands") ? console_commands_json : console_credits_json);
@@ -102,7 +134,7 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
         J *root = yyjson_mut_obj(d);
         morph_engine *e = rt->engine;
         if (eq(resource, "settings/tools/schemas")) {
-            tool_schemas(d,root);
+            tool_schemas(d, root);
         } else {
             yyjson_mut_obj_add_str(d, root, "health", "ok");
             yyjson_mut_obj_add_str(d, root, "mode", "console");
@@ -142,7 +174,7 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
     } else if (!post && !action && topics && id)
         *out = morph_topic_json(rt, id);
     else if (!post && !id && eq(resource, "workspace"))
-        *out = morph_settings_json(rt, true);
+        *out = runtime_settings(rt, true, query && !strncmp(query, "topic_id=", 9) ? query + 9 : NULL);
     else if (!post && id && !action && eq(resource, "settings") && eq(id, "agent"))
         *out = morph_settings_json(rt, false);
     else if (post && id && action && eq(action, "stop") && (topics || eq(resource, "tasks"))) {
@@ -166,7 +198,7 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
                                         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")])
                        : !yyjson_obj_get(root, "topic_id"));
             V *files = yyjson_obj_get(root, "file_references");
-            char *prompt = valid && files ? task_files(rt, text, files) : NULL;
+            char *prompt = valid && files ? task_files(rt, topic, text, files) : NULL;
             if (files && !prompt) valid = false;
             char *key = valid ? morph_submit(rt, topic, prompt ?: text, ms) : NULL;
             free(prompt);
@@ -185,6 +217,9 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
             if (valid) *out = morph_replace(rt, topic, id, text, ms);
             yyjson_doc_free(d);
             if (!*out) return valid ? 409 : 400;
+        } else if (post && id && action && eq(action, "answer")) {
+            *out = runtime_answer(rt, id, true, body);
+            if (!*out) return 409;
         } else if (post && id && action && eq(action, "steer")) {
             yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
             const char *text = json_string(yyjson_doc_get_root(doc), "task");
@@ -214,10 +249,11 @@ static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, con
     char *body = NULL;
     while (!body && used < sizeof(buf) - 1 && now_ms() < end) {
         ssize_t n = recv(fd, buf + used, sizeof(buf) - 1 - used, 0);
-        if (n <= 0 || memchr(buf + used, 0, n)) return 400;
+        if (n <= 0) return 400;
         used += n;
         buf[used] = 0;
-        body = strstr(buf, "\r\n\r\n");
+        body = memmem(buf, used, "\r\n\r\n", 4);
+        if (memchr(buf, 0, body ? (size_t)(body - buf) : used)) return 400;
     }
     if (!body) return 400;
     *body = 0;
@@ -235,7 +271,8 @@ static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, con
         *out = strdup("{\"status\":\"ok\",\"mode\":\"morph-c\",\"submit_enabled\":true}");
         return 200;
     }
-    bool local = !strncmp(path, "/runtime/", 9);
+    bool poke = eq(path, "/poke") || !strncmp(path, "/poke/", 6);
+    bool local = poke || !strncmp(path, "/runtime/", 9);
     char *resource = path;
     if (!local && o->base_path && *o->base_path) {
         size_t n = strlen(o->base_path);
@@ -260,7 +297,9 @@ static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, con
             if (bearer || strncmp(value, "Bearer ", 7)) return 401;
             bearer = value + 7;
         } else if (!strcasecmp(line, "Content-Type") && !strncasecmp(value, "multipart/form-data;", 20)) {
-            if (boundary || local || !post || strncmp(resource, "api/proxy?", 10)) return 400;
+            if (boundary || !post ||
+                (local ? !eq(path, "/runtime/voice/transcribe") : strncmp(resource, "api/proxy?", 10)))
+                return 400;
             const char *param = value + 20;
             param += strspn(param, " \t");
             if (strncasecmp(param, "boundary=", 9)) return 400;
@@ -278,9 +317,10 @@ static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, con
             if (seen || !*value || value[strspn(value, "0123456789")]) return 400;
             seen = true;
             len = strtoul(value, NULL, 10);
-            if (len > 1024 * 1024) return 413;
+            if (len > 26 * 1024 * 1024) return 413;
         }
     }
+    if (!boundary && len > 1024 * 1024) return 413;
     if (local && (!bearer || strcmp(bearer, token))) return 401;
     size_t have = used - (size_t)(body - buf);
     if (have > len) return 400;
@@ -299,7 +339,18 @@ static int handle(morph_runtime *rt, endpoint *host, cli_options *o, int fd, con
                                                 !memcmp(data + 2, boundary, strlen(boundary)) &&
                                                 !memcmp(data + 2 + strlen(boundary), "\r\n", 2)
                                           : !memchr(data, 0, len));
-    int status = have == len && valid ? (local ? (change ? topic_change_route(rt, method, path + 9, data, out)
+    int status = 0;
+#ifdef MORPH_SQLITE
+    if (local && valid) status = scheduler_route(rt, o, method, poke ? path + 1 : path + 9, data, out);
+#endif
+    if (local && valid && boundary) status = upload_form(rt, true, data, len, out);
+    if (!status && poke) status = valid ? 404 : 400;
+    if (!status && local && valid &&
+        (!strncmp(path + 9, "workspace", 9) || !strncmp(path + 9, "todo/", 5) ||
+         !strncmp(path + 9, "stats/", 6) || !strncmp(path + 9, "heartbeat/", 10)))
+        status = endpoint_route(rt, o, method, path + 9, data, out);
+    if (!status)
+        status = have == len && valid ? (local ? (change ? topic_change_route(rt, method, path + 9, data, out)
                                                          : runtime_route(rt, post, path + 9, data, out))
                                                : console_api(fd, rt, host, o, token, bearer, method,
                                                              resource + 4, data, boundary ? len : 0, out))
@@ -377,6 +428,9 @@ int serve(morph_runtime *rt, cli_options *o, const char *token) {
     if (o->profile_startup) CLI_LOG(o, MORPH_INFO, "console_startup", .duration_ms = now_ms() - o->started);
     while (!stopping) {
         struct pollfd p = {sock, POLLIN, 0};
+#ifdef MORPH_SQLITE
+        scheduler_tick(rt, o, false);
+#endif
         if (poll(&p, 1, console_tick(rt)) <= 0) continue;
         int fd = accept4(sock, NULL, NULL, SOCK_CLOEXEC);
         if (fd < 0) {
@@ -400,6 +454,7 @@ int serve(morph_runtime *rt, cli_options *o, const char *token) {
                          "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
                          status,
                          status == 200   ? "OK"
+                         : status == 202 ? "Accepted"
                          : status == 204 ? "No Content"
                                          : "Error",
                          strlen(body), head ? "" : body);
@@ -411,9 +466,13 @@ int serve(morph_runtime *rt, cli_options *o, const char *token) {
         close(fd);
     }
     close(sock);
-    console_tick(NULL);
-    console_oauth_stop();
     endpoint_stop(host);
+#ifdef MORPH_SQLITE
+    scheduler_tick(rt, o, true);
+#endif
+    console_tick(NULL);
+    preview_close();
+    console_oauth_stop();
     if (path && !lstat(path, &current) && current.st_dev == identity.st_dev &&
         current.st_ino == identity.st_ino)
         unlink(path);

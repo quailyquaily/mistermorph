@@ -20,6 +20,10 @@ typedef struct {
     // Return 1 on success, 0 on a stale claim, -1 on storage errors.
     int (*approval)(void *data, const char *topic, const char *record, bool consume);
     bool (*recover)(void *data, void *ctx, bool (*visit)(void *, const char *, const char *));
+    // Workspace attachments are absolute paths. A missing attachment reads as NULL.
+    bool (*load_workspace)(void *, const char *, char **);
+    // NULL topic records a recent use only. NULL path removes the attachment.
+    bool (*save_workspace)(void *, const char *, const char *);
 } morph_store;
 
 typedef struct morph_runtime morph_runtime;

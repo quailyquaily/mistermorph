@@ -15,8 +15,11 @@
 typedef yyjson_mut_val J;
 typedef yyjson_val V;
 const char *json_string(V *, const char *);
+bool denied_path(V *, const char *, const char *);
 bool workspace_create(int, const char *, const void *, size_t);
 int workspace_open(int, const char *, int);
+bool schedule_due(const char *, const char *, const char *, time_t);
+bool cron_matches(const char *, const struct tm *);
 bool change_value(yyjson_mut_doc *, yyjson_mut_val *, const char *, yyjson_mut_val *, bool,
                   yyjson_mut_val **);
 const char *main_profile(V *route);
@@ -46,6 +49,8 @@ struct morph_engine {
     yyjson_doc *mcp_config;
     yyjson_doc *acp_config;
     V *profiles, *settings;
+    char *(*recall)(void *, const char *);
+    void *recall_data;
     const char *image_profile;
     bool (*load_profile)(chacha_config *, V *, bool);
 };
@@ -62,7 +67,12 @@ struct morph_run {
     char *preview;
     size_t preview_len, preview_cap;
     morph_engine *engine;
-    struct acp_client **acp;
+    bool automated, private_registry, owns_dir;
+    morph_run *shell_observer, *web_observer; // Borrowed until the parent joins this child.
+    int dir;
+    struct morph_runtime *runtime;
+    struct acp_client **acp, **coder;
+    uint64_t child_tokens;
     yyjson_mut_doc *doc;
     J *state, *history;
     int wake[2], depth;
@@ -113,13 +123,14 @@ char *web_tool(morph_run *, const char *, void *);
 bool install_tools(morph_engine *);
 bool visible(morph_run *, morph_tool *);
 bool dispatch(morph_run *, int decision);
-chacha_result *auxiliary_request(morph_run *, J *history, const char *model);
+chacha_result *auxiliary_request(morph_run *, J *history, const char *model, const char *purpose);
 int context_window(int, const char *, const char *);
 bool compact(morph_run *, bool force);
 bool ask_model(morph_run *);
 bool acp_prompt(morph_run *);
 void acp_close(struct acp_client *);
 // Takes ownership even on failure.
+bool mcp_for_task(morph_run *, const char *);
 bool mcp_load_doc(morph_engine *, yyjson_doc *, const char *, char *, size_t);
 void mcp_close_all(morph_engine *e);
 pid_t start_process(int dir, char **argv, char **env, int input, int output, bool merge_err);

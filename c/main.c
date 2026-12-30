@@ -43,10 +43,12 @@ static morph_decision approval(void *data, const char *name, const char *args) {
         yyjson_doc_free(doc);
         return read ? MORPH_ALLOW : MORPH_ASK;
     }
-    return eq(name, "write_file") || eq(name, "edit_file") || eq(name, "bash") || eq(name, "powershell") ||
-                   eq(name, "contacts_send") || eq(name, "agent_send") || eq(name, "skill_install") ||
-                   eq(name, "coder") || eq(name, "image_generate") || eq(name, "image_edit") ||
-                   eq(name, "memory_save") || eq(name, "memory_forget") || !strncmp(name, "mcp_", 4)
+    return eq(name, "workspace_use") || eq(name, "ask_user") || eq(name, "work_thread") ||
+                   eq(name, "config_set") || eq(name, "write_file") || eq(name, "edit_file") ||
+                   eq(name, "bash") || eq(name, "powershell") || eq(name, "contacts_send") ||
+                   eq(name, "agent_send") || eq(name, "skill_install") || eq(name, "coder") ||
+                   eq(name, "image_generate") || eq(name, "image_edit") || eq(name, "memory_save") ||
+                   eq(name, "memory_forget") || !strncmp(name, "mcp_", 4)
                ? MORPH_ASK
                : MORPH_ALLOW;
 }
@@ -356,7 +358,7 @@ static char *channel_send(morph_run *r, const char *args, void *data) {
                     o->config ? "--config" : NULL,
                     (char *)o->config,
                     NULL};
-    snprintf(dir, sizeof dir, "/proc/self/fd/%d", r->engine->dir);
+    snprintf(dir, sizeof dir, "/proc/self/fd/%d", r->dir);
     char *workspace = realpath(dir, NULL);
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     J *obj = yyjson_mut_obj(d);
@@ -579,6 +581,7 @@ int main(int argc, char **argv) {
     if (yyjson_is_false(yyjson_obj_get(yyjson_obj_get(tool_config, "web_search"), "enabled")))
         opts.cfg.search_url = NULL;
     e = morph_new(&opts.cfg);
+    if (e && !install_owner_tools(e, &opts, server)) goto done;
     if (e) bind_profiles(e, &opts);
     if (e && server && opts.cfg.skill_root_count && !install_skill_tools(e)) goto done;
     if (e && opts.cfg.files && !install_image_tools(e, &opts)) goto done;
@@ -676,5 +679,10 @@ cleanup:
     free(opts.skills);
     free(opts.task);
     free(opts.token_file);
+    if (opts.restart) {
+        execv("/proc/self/exe", argv);
+        perror("restart");
+        return 1;
+    }
     return status;
 }

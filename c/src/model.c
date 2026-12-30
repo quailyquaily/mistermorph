@@ -183,11 +183,31 @@ done:
     return result;
 }
 
-chacha_result *auxiliary_request(morph_run *r, J *history, const char *model) {
+static bool named_model(morph_engine *e, const char *name, chacha_config *profile) {
+    if (!name || !*name) return false;
+    V *llm = yyjson_obj_get(e->settings, "llm");
+    V *config = eq(name, "default") ? llm : yyjson_obj_get(e->profiles, name);
+    *profile = (chacha_config){0};
+    return config && e->load_profile && e->load_profile(profile, config, false);
+}
+static V *route_config(morph_engine *e, const char *purpose) {
+    return yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(e->settings, "llm"), "routes"), purpose);
+}
+chacha_result *auxiliary_request(morph_run *r, J *history, const char *model, const char *purpose) {
     chacha_error err = {0};
     chacha_config profile = r->selected.model ? r->selected : r->engine->cfg.model;
+    V *route = route_config(r->engine, purpose);
+    if (route && !named_model(r->engine, main_profile(route), &profile)) return NULL;
     if (model && *model) profile.model = model;
-    return request(r, profile, history, true, NULL, &err);
+    chacha_result *result = request(r, profile, history, true, NULL, &err);
+    size_t i, n;
+    V *item;
+    yyjson_arr_foreach(yyjson_obj_get(route, "fallback_profiles"), i, n, item) {
+        if (result || !morph_remaining_ms(r)) break;
+        if (named_model(r->engine, yyjson_get_str(item), &profile))
+            result = request(r, profile, history, true, NULL, &err);
+    }
+    return result;
 }
 
 static bool accept(morph_run *r, chacha_result *result) {
@@ -249,8 +269,14 @@ static bool accept(morph_run *r, chacha_result *result) {
 bool ask_model(morph_run *r) {
     morph_config *cfg = &r->engine->cfg;
     bool recovered = false;
-    for (int p = 0; p <= (!r->selected.model && cfg->fallback.model != NULL); ++p) {
+    V *fallbacks =
+        r->selected.model ? NULL : yyjson_obj_get(route_config(r->engine, "main_loop"), "fallback_profiles");
+    size_t nprofiles = yyjson_arr_size(fallbacks);
+    for (size_t p = 0; p <= nprofiles + (!r->selected.model && cfg->fallback.model != NULL); ++p) {
         chacha_config profile = p ? cfg->fallback : r->selected.model ? r->selected : cfg->model;
+        if (p && p <= nprofiles &&
+            !named_model(r->engine, yyjson_get_str(yyjson_arr_get(fallbacks, p - 1)), &profile))
+            continue;
         if (p) RUN_LOG(r, MORPH_WARN, "llm_fallback", .model = profile.model);
         for (int i = 0; morph_remaining_ms(r); ++i) {
             stream_state stream = {.run = r};

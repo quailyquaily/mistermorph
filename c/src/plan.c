@@ -28,7 +28,7 @@ char *create_plan(morph_run *r, V *args) {
         "fields. Use only available tools. The first step is in_progress, others pending.");
     yyjson_mut_obj_add_str(d, user, "role", "user");
     yyjson_mut_obj_add_str(d, user, "text", payload);
-    chacha_result *res = auxiliary_request(r, history, model);
+    chacha_result *res = auxiliary_request(r, history, model, "plan_create");
     free(payload);
     if (res) {
         const char *text = res->choice_count ? res->choices[0].text : NULL;

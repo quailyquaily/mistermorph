@@ -42,7 +42,9 @@ OBJ = $(patsubst src/%.c,$(OUT)/%.o,$(SRC))
 all: $(OUT)/morph
 $(OUT)/%.o: src/%.c Makefile $(wildcard include/*.h src/*.h) | $(OUT)
 	$(CC) $(MORPH_CFLAGS) -I$(OUT) -c $< -o $@
-$(OUT)/tools.inc: tool_gen.go $(wildcard ../internal/toolschema/*.go ../tools/builtin/*.go ../agent/*.go ../internal/skillinstall/*.go ../internal/memorytools/*.go) | $(OUT)
+$(OUT)/fields.inc: tool_gen.go $(wildcard ../internal/configtools/*.go) | $(OUT)
+	go run tool_gen.go fields > $@.tmp && mv $@.tmp $@
+$(OUT)/tools.inc: tool_gen.go $(wildcard ../internal/ownertools/*.go ../internal/configtools/*.go ../internal/channelruntime/taskruntime/*.go) $(wildcard ../internal/toolschema/*.go ../tools/builtin/*.go ../agent/*.go ../internal/skillinstall/*.go ../internal/memorytools/*.go) | $(OUT)
 	go run tool_gen.go > $@.tmp && mv $@.tmp $@
 $(OUT)/tools.o: $(OUT)/tools.inc
 $(OUT)/libmorph.a: $(OBJ)
@@ -62,7 +64,7 @@ $(OUT)/document.o: document.c cli.h $(YAML)/include/yaml.h Makefile $(wildcard i
 $(OUT)/console.inc: console.html console_ui.js console_embed.py console_sw.js console.svg console.webmanifest ../web/console-nsh/lib/vendor/qrcode.js | $(OUT)
 	python3 console_embed.py > $@.tmp && mv $@.tmp $@
 CLI_FLAGS = -I$(JS) -I$(OUT) -I$(CHACHA)/vendor/mbedtls/include -I$(CHACHA)/m0 -DMBEDTLS_CONFIG_FILE='"tls_config.h"'
-CLI = image_tools.c codemode.c $(JSOBJ) vendor/musl/crypt_blowfish.c $(OUT)/document.o $(YOBJ) $(OUT)/console.inc admin.c log.c tui.c tui.h console.c console_oauth.c console_settings.c console_admin.c relay.c pair.c e2e.c websocket.c files.c benchmark.c skills.c main.c config.c server.c remote.c cli.h $(OUT)/cli.o
+CLI = owner_tools.c $(OUT)/fields.inc image_tools.c codemode.c $(JSOBJ) vendor/musl/crypt_blowfish.c $(OUT)/document.o $(YOBJ) $(OUT)/console.inc admin.c log.c tui.c tui.h console.c console_oauth.c console_settings.c console_admin.c relay.c pair.c e2e.c websocket.c files.c benchmark.c skills.c main.c config.c server.c remote.c cli.h $(OUT)/cli.o
 ifeq ($(WITH_SQLITE),1)
 ZLIB ?= build/zlib-1.3.1
 build/zlib-1.3.1/zlib.h:
@@ -75,7 +77,7 @@ $(OUT)/schema.inc: schema_gen.go $(foreach pkg,agentdb domainjournal memories ll
 STORAGE = $(patsubst storage/%.c,$(OUT)/store-%.o,$(wildcard storage/*.c))
 $(OUT)/store-%.o: storage/%.c storage/state.h $(OUT)/schema.inc $(ZLIB)/zlib.h $(SQLITE)/sqlite3.c Makefile $(wildcard include/*.h src/*.h)
 	$(CC) $(MORPH_CFLAGS) -Isrc -I$(OUT) -I$(SQLITE) -I$(ZLIB) -DZ_SOLO -c $< -o $@
-CLI += compact.c state_files.c snapshot.c settings.c sqlite.c $(STORAGE) $(ZOBJ) $(OUT)/sqlite-fts.o
+CLI += scheduler.c compact.c state_files.c snapshot.c settings.c sqlite.c $(STORAGE) $(ZOBJ) $(OUT)/sqlite-fts.o
 CLI_FLAGS += -DMORPH_SQLITE -Isrc -I$(SQLITE)
 
 $(OUT)/parity: tests/parity.c config.c files.c $(OUT)/document.o $(YOBJ) $(OUT)/cli.o $(STORAGE) $(ZOBJ) $(OUT)/sqlite-fts.o $(OUT)/libmorph.a $(SDK)
@@ -113,7 +115,7 @@ test: all $(OUT)/host
 compare: build/reference build/mcp-server all $(OUT)/host
 	python3 tests/check.py $(CHACHA) $(OUT) build/reference
 sanitize:
-	$(MAKE) CC=gcc OUT=build/asan$(VARIANT) EXTRA="-O0 -g -fsanitize=address,undefined -fno-sanitize-recover=all" MORPH_CFLAGS="-D_GNU_SOURCE -std=gnu23 -Iinclude -I$(CHACHA)/include -I$(CHACHA)/vendor/yyjson -pthread -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie" test $(if $(filter 1,$(WITH_SQLITE)),parity)
+	$(MAKE) CC=gcc OUT=build/asan$(VARIANT) EXTRA="-O0 -g -fsanitize=address,undefined -fno-sanitize-recover=all" MORPH_CFLAGS="-D_GNU_SOURCE -std=gnu23 -Iinclude -I$(CHACHA)/include -I$(CHACHA)/vendor/yyjson -pthread -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie" test fuzz $(if $(filter 1,$(WITH_SQLITE)),parity)
 
 .PHONY: sdk
 sdk:
@@ -137,3 +139,12 @@ live: all
 # Optional SQLite adapter. No SQLite symbols in libmorph.a.
 $(OUT)/sqlite-fts.o: $(SQLITE)/sqlite3.c Makefile | $(OUT)
 	$(CC) $(HARDEN) -std=gnu23 -O1 -DSQLITE_ENABLE_FTS5 -DSQLITE_OMIT_LOAD_EXTENSION -c $< -o $@
+
+.PHONY: fuzz soak
+$(OUT)/fuzz: tests/fuzz.c $(OUT)/libmorph.a $(SDK)
+	$(CC) $(MORPH_CFLAGS) -Isrc $^ -lm -o $@
+fuzz: $(OUT)/fuzz
+	$< $(FUZZ_ARGS)
+SOAK_SECONDS ?= 300
+soak: all
+	MORPH_SOAK_SECONDS=$(SOAK_SECONDS) python3 tests/check.py $(CHACHA) $(OUT)

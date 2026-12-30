@@ -294,7 +294,7 @@ char *web_tool(morph_run *r, const char *args, void *data) {
     if (download && !search) {
         size_t size;
         char *bytes = curl_bytes(&io, l, cap, &size);
-        if (bytes && workspace_create(r->engine->dir, download, bytes, size)) {
+        if (bytes && workspace_create(r->dir, download, bytes, size)) {
             yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
             J *obj = yyjson_mut_obj(d);
             yyjson_mut_obj_add_bool(d, obj, "saved", true);

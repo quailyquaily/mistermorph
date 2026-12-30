@@ -36,7 +36,7 @@ static char *search_files(morph_run *r, const char *args, void *data) {
     const char *query = json_string(yyjson_doc_get_root(input), "query");
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     J *list = yyjson_mut_arr(doc);
-    int fd = openat(r->engine->dir, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    int fd = openat(r->dir, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     if (fd >= 0) search_dir(r, fd, "", query ?: "", doc, list, 0);
     char *out = yyjson_mut_val_write(list, 0, NULL);
     yyjson_doc_free(input);
@@ -161,14 +161,15 @@ fail:
     return NULL;
 }
 
-static bool denied_path(V *settings, const char *path) {
+bool denied_path(V *settings, const char *tool, const char *path) {
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
-    V *deny = yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(settings, "tools"), "read_file"), "deny_paths");
+    V *deny = yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(settings, "tools"), tool), "deny_paths");
     const char *defaults[] = {"agent.db", "jobs.db", "config.yaml.imported", "config.yaml"};
     for (size_t i = 0; i < 4 + yyjson_arr_size(deny); i++) {
         const char *key = i < 4 ? defaults[i] : yyjson_get_str(yyjson_arr_get(deny, i - 4));
         if (!key || !*key) continue;
+        if (!eq(tool, "read_file") && strstr(path, key)) return true;
         const char *value = strchr(key, '/') ? path : base;
         size_t len = strlen(key);
         if (strncmp(value, key, len)) continue;
@@ -199,7 +200,7 @@ static char *file_tool(morph_run *r, const char *args, void *write_mode) {
         goto done;
     }
     V *settings = r->engine->settings;
-    if (!r->engine->cfg.files || denied_path(settings, path)) goto done;
+    if (!r->engine->cfg.files || denied_path(settings, "read_file", path)) goto done;
     V *writer = yyjson_obj_get(yyjson_obj_get(settings, "tools"), "write_file");
     uint64_t max_bytes = yyjson_get_uint(yyjson_obj_get(writer, "max_bytes")) ?: 524288;
     if (write_mode &&
@@ -208,7 +209,7 @@ static char *file_tool(morph_run *r, const char *args, void *write_mode) {
     if (write_mode && !edit && yyjson_obj_get(v, "mode") &&
         (!mode || (*mode && !append && strcasecmp(mode, "overwrite"))))
         goto done;
-    fd = workspace_open(r->engine->dir, path, edit ? O_RDWR : write_mode ? O_WRONLY | O_CREAT : O_RDONLY);
+    fd = workspace_open(r->dir, path, edit ? O_RDWR : write_mode ? O_WRONLY | O_CREAT : O_RDONLY);
     struct stat info;
     if (fd < 0 || fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_nlink != 1) goto done;
     if (write_mode) {
@@ -235,7 +236,7 @@ static char *file_tool(morph_run *r, const char *args, void *write_mode) {
             yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
             J *obj = yyjson_mut_obj(d);
             char base[64];
-            snprintf(base, sizeof base, "/proc/self/fd/%d", r->engine->dir);
+            snprintf(base, sizeof base, "/proc/self/fd/%d", r->dir);
             char *dir = realpath(base, NULL), *abs = NULL;
             if (dir && asprintf(&abs, "%s/%s", dir, path) >= 0)
                 yyjson_mut_obj_add_str(d, obj, "abs_path", abs);
@@ -318,7 +319,9 @@ static char *child_task(morph_run *parent, V *args) {
     const char *schema = json_string(args, "output_schema"), *observer = json_string(args, "observe_profile");
     if ((yyjson_obj_get(args, "model_profile") && !profile) ||
         (yyjson_obj_get(args, "output_schema") && !schema) ||
-        (observer && *observer && !eq(observer, "default")) || yyjson_obj_get(args, "model"))
+        (observer && *observer && !eq(observer, "default") && !eq(observer, "long_shell") &&
+         !eq(observer, "web_extract")) ||
+        yyjson_obj_get(args, "model"))
         return strdup("invalid model or unsupported observer profile");
     if (parent->allowed_tools && !tools) tools = parent->allowed_tools;
     size_t i, n;
@@ -339,6 +342,12 @@ static char *child_task(morph_run *parent, V *args) {
         put(child, yyjson_mut_arr_get_last(child->history), "text", instruction);
         free(instruction);
     }
+    if (parent->managed && observer) {
+        if (eq(observer, "long_shell")) child->shell_observer = parent;
+        if (eq(observer, "web_extract")) child->web_observer = parent;
+    }
+    child->dir = parent->dir;
+    child->automated = parent->automated;
     child->selected = selected;
     child->profile_name = profile && *profile ? profile : parent->profile_name;
     child->allowed_tools = tools;
@@ -357,7 +366,9 @@ static char *child_task(morph_run *parent, V *args) {
         snprintf(id, sizeof id, "task-%016llx",
                  (unsigned long long)yyjson_mut_get_uint(get(child->state, "id")));
         out = tools || schema ? subtask_result(id, schema, answer, s == MORPH_DONE) : strdup(answer ?: "");
-        number(parent, parent->state, "tokens", morph_tokens(parent) + morph_tokens(child));
+        pthread_mutex_lock(&parent->lock);
+        parent->child_tokens += morph_tokens(child);
+        pthread_mutex_unlock(&parent->lock);
     }
     morph_run_free(child);
     return out;
@@ -449,8 +460,10 @@ void tool_schemas(yyjson_mut_doc *d, J *root) {
       *console = yyjson_mut_obj_add_arr(d, channels, "console");
     for (size_t i = 0; i < sizeof definitions / sizeof *definitions; i++) {
         const chacha_tool *t = definitions + i;
-        J *row = !strncmp(t->name, "skill_install", 13) ? yyjson_mut_arr_add_obj(d, console)
-                                                        : yyjson_mut_obj_add_obj(d, tools, t->name);
+        J *row = (!strncmp(t->name, "skill_install", 13) || !strncmp(t->name, "workspace_", 10) ||
+                  !strncmp(t->name, "topic_", 6) || eq(t->name, "ask_user") || eq(t->name, "work_thread"))
+                     ? yyjson_mut_arr_add_obj(d, console)
+                     : yyjson_mut_obj_add_obj(d, tools, t->name);
         yyjson_mut_obj_add_str(d, row, "name", t->name);
         yyjson_mut_obj_add_str(d, row, "description", t->description);
         yyjson_mut_obj_add_val(d, row, "parameters", yyjson_mut_raw(d, t->parameters_json));
@@ -495,7 +508,7 @@ bool install_tools(morph_engine *e) {
            (!e->cfg.shell || register_builtin(e, "bash", builtin, "bash", false, false)) &&
            (!e->cfg.powershell || register_builtin(e, "powershell", builtin, "powershell", false, false)) &&
            (!e->cfg.coder || register_builtin(e, "coder", builtin, "coder", false, false)) &&
-           (!e->cfg.workers || register_builtin(e, "spawn", builtin, "spawn", false, true)) &&
+           (!e->cfg.workers || register_builtin(e, "spawn", builtin, "spawn", true, true)) &&
            (!e->cfg.plan || register_builtin(e, "plan_create", builtin, "plan_create", false, true)) &&
            register_builtin(e, "tool_search", builtin, "tool_search", true, true);
 }

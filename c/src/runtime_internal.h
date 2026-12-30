@@ -6,6 +6,8 @@ enum { TASK_CAP = 256 };
 typedef struct task task;
 typedef struct {
     session chat;
+    int dir;
+    char *workspace;
     task *head, *tail;
     time_t created, updated;
     context_usage usage;
@@ -21,7 +23,9 @@ struct task {
     state status;
     int timeout, remaining, decision;
     unsigned readers;
-    bool cancel, committing;
+    bool cancel, committing, automated;
+    char *profile;
+    chacha_config selected;
     context_usage usage;
     morph_run *run;
 };
@@ -46,4 +50,9 @@ struct morph_runtime {
 void runtime_forget_topic(morph_runtime *, topic *);
 bool runtime_record(morph_runtime *, task *, state, const char *);
 task *runtime_find_task(morph_runtime *, const char *id);
+bool runtime_topic(morph_runtime *, const char *, topic **);
+int runtime_workspace(morph_runtime *, const char *, morph_run *, const char *);
+char *runtime_settings(morph_runtime *, bool, const char *);
+char *runtime_answer(morph_runtime *, const char *, bool, const char *);
+char *runtime_submit(morph_runtime *, const char *, const char *, int, const char *, bool);
 #endif
