@@ -45,15 +45,6 @@ type Field =
 // Each channel's fields, in the Vue page's order. `key` is the i18n stem: `<stem>_label`,
 // `<stem>_placeholder`, `<stem>_note`.
 const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
-  line: {
-    metaKey: "settings_console_line_token_note",
-    fields: [
-      { kind: "secret", field: "channel_access_token", key: "settings_console_line_channel_access_token" },
-      { kind: "secret", field: "channel_secret", key: "settings_console_line_channel_secret" },
-      { kind: "list", field: "allowed_group_ids_text", key: "settings_console_line_allowed_group_ids", rows: 4 },
-      { kind: "trigger" },
-    ],
-  },
   lark: {
     metaKey: "settings_console_lark_token_note",
     fields: [
@@ -792,6 +783,17 @@ function WeComPanel(props: { s: SettingsStore }) {
   );
 }
 
+/**
+ * Where the service a plugin channel talks to sends its webhook requests: the path under the
+ * Console's address, for a channel that takes any (its `webhook` capability); "" otherwise.
+ */
+export function pluginWebhookPath(plugin: any): string {
+  const channel = plugin?.channel;
+  const id = String(channel?.id || "").trim();
+  const capabilities = Array.isArray(channel?.capabilities) ? channel.capabilities : [];
+  return id && capabilities.includes("webhook") ? `/webhooks/channel/${id}` : "";
+}
+
 function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigState }) {
   const s = props.s;
   const managed = () => s.channelManagedItem(s.openChannel());
@@ -818,6 +820,19 @@ function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigStat
                   disabled={s.pluginChannelWorking() || s.consoleLoading() || s.consoleSaving()}
                   onChanged={() => void s.loadChannelPlugins()}
                 />
+              )}
+            </If>
+            <If when={pluginWebhookPath(plugin())}>
+              {(path) => (
+                <View class={`gap-1.5 ${CARD_CORNERS} border border-line-faint bg-card p-3`} testID="settings-channel-webhook">
+                  <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("settings_channel_webhook_label")}</Text>
+                  <View selectable>
+                    <Text class="font-mono text-sm text-(--text-sm) text-foreground" testID="settings-channel-webhook-path">
+                      {path()}
+                    </Text>
+                  </View>
+                  <Text class="text-xs text-(--text-xs) leading-normal text-muted-foreground">{t("settings_channel_webhook_note")}</Text>
+                </View>
               )}
             </If>
             <If when={(plugin().config_fields?.length || 0) > 0}>

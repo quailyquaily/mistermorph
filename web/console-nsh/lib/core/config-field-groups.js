@@ -279,7 +279,6 @@ function channelFields(channel, options = {}) {
 }
 
 export const CHANNEL_CONFIG_GROUPS = [
-  channelFields("line", { title: "LINE", baseURL: true, webhook: true }),
   channelFields("lark", { title: "Lark", baseURL: true }),
   channelFields("mixin", { title: "Mixin", group: false }),
   channelFields("wechat", { title: "WeChat" }),
@@ -302,8 +301,8 @@ function channelTriggerFields(id, title) {
 export const CHANNEL_TRIGGER_CONFIG_GROUPS = [
   channelTriggerFields("plugin:telegram", "Telegram"),
   channelTriggerFields("plugin:slack", "Slack"),
+  channelTriggerFields("plugin:line", "LINE"),
   channelTriggerFields("plugin:discord", "Discord"),
-  channelTriggerFields("line", "LINE"),
   channelTriggerFields("lark", "Lark"),
 ];
 

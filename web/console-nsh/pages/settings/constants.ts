@@ -96,6 +96,7 @@ export const TOOL_CHANNELS: ToolChannel[] = [
   },
   { id: "telegram", title: "Telegram", logo: telegramLogo, tools: ["send_file", "send_photo", "send_voice", "message_react", "ask_user"] },
   { id: "slack", title: "Slack", logo: slackLogo, tools: ["send_file", "message_react", "ask_user"] },
+  { id: "line", title: "LINE", logo: lineLogo, tools: ["ask_user"] },
   { id: "lark", title: "Lark", logo: larkLogo, tools: ["send_file", "send_photo", "send_voice", "message_react"] },
   { id: "mixin", title: "Mixin", logo: mixinLogo, tools: ["send_file", "send_photo", "send_voice"] },
   { id: "discord", title: "Discord", logo: discordLogo, tools: ["send_file", "message_react"] },
@@ -140,7 +141,6 @@ export const CHANNEL_ITEMS = [
   { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
   { id: "wechat", titleKey: "settings_console_wechat_title", required: ["bot_token"] },
   { id: "lark", titleKey: "settings_console_lark_title", required: ["app_id", "app_secret"] },
-  { id: "line", titleKey: "settings_console_line_title", required: ["channel_access_token", "channel_secret"] },
   { id: "mixin", titleKey: "settings_console_mixin_title", required: ["keystore_file"] },
 ];
 
