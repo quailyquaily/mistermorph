@@ -177,6 +177,97 @@ func TestBotTokenOrder(t *testing.T) {
 	}
 }
 
+// envReader is a config reader set up as the CLI's and the Console's are: it reads
+// MISTER_MORPH_* by itself, and config is what its config file says.
+func envReader(t *testing.T, config string) *viper.Viper {
+	t.Helper()
+	v := viper.New()
+	v.SetEnvPrefix("MISTER_MORPH")
+	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "_"))
+	v.AutomaticEnv()
+	if config != "" {
+		v.SetConfigType("yaml")
+		if err := v.ReadConfig(strings.NewReader(config)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return v
+}
+
+// The config reader of a real run puts MISTER_MORPH_TELEGRAM_BOT_TOKEN before the config's
+// telegram.bot_token; the token is read in the documented order all the same.
+func TestBotTokenOrderWithAReaderThatReadsTheEnvironment(t *testing.T) {
+	ctx := context.Background()
+	store, p, stateDir := telegramStore(t)
+	resolve := func(r Reader) string {
+		t.Helper()
+		values, _, _, err := ResolveRuntimeConfig(ctx, store, p, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, _ := values["bot_token"].(string)
+		if direct, _ := Credentials(ctx, layeredWith(r.(*viper.Viper), stateDir)); direct != token {
+			t.Fatalf("Credentials() = %q, ResolveRuntimeConfig() = %q", direct, token)
+		}
+		// What the settings page lists as set from elsewhere is the same, until the plugin has its own.
+		if listed, _ := ConfigFallback(ctx, store, p, r)["bot_token"].(string); listed != token && token != "plugin-token" {
+			t.Fatalf("ConfigFallback() = %q, ResolveRuntimeConfig() = %q", listed, token)
+		}
+		return token
+	}
+	const withToken = "telegram:\n  bot_token: \" file-token \"\n  base_url: http://127.0.0.1:9\n"
+
+	t.Setenv(envBotToken, "env-token")
+	t.Setenv(envBotTokenLegacy, "bare-env-token")
+	if got := envReader(t, withToken).GetString("telegram.bot_token"); got != "env-token" {
+		t.Fatalf("the reader gives %q: it no longer puts the variable first, and this test shows nothing", got)
+	}
+	if got := resolve(envReader(t, withToken)); got != "file-token" {
+		t.Fatalf("config and variable both set: token = %q, want the config's", got)
+	}
+	if got := resolve(envReader(t, "telegram:\n  base_url: http://127.0.0.1:9\n")); got != "env-token" {
+		t.Fatalf("no token in the config: token = %q, want MISTER_MORPH_TELEGRAM_BOT_TOKEN's", got)
+	}
+	if got := resolve(envReader(t, "")); got != "env-token" {
+		t.Fatalf("no config: token = %q, want MISTER_MORPH_TELEGRAM_BOT_TOKEN's", got)
+	}
+	t.Setenv(envBotToken, "file-token")
+	if got := resolve(envReader(t, withToken)); got != "file-token" {
+		t.Fatalf("config and variable agree: token = %q", got)
+	}
+	t.Setenv(envBotToken, "")
+	if got := resolve(envReader(t, withToken)); got != "file-token" {
+		t.Fatalf("config alone: token = %q", got)
+	}
+	if got := resolve(envReader(t, "")); got != "bare-env-token" {
+		t.Fatalf("TELEGRAM_BOT_TOKEN alone: token = %q", got)
+	}
+
+	// A saved plugin setting comes before all of them.
+	t.Setenv(envBotToken, "env-token")
+	if err := store.SetConfig(ctx, PluginName, plugins.ConfigUpdate{Secrets: map[string]string{"bot_token": "plugin-token"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolve(envReader(t, withToken)); got != "plugin-token" {
+		t.Fatalf("plugin setting saved: token = %q", got)
+	}
+}
+
+// stateDirReader is a viper reader that also names the state folder.
+type stateDirReader struct {
+	*viper.Viper
+	stateDir string
+}
+
+func (r stateDirReader) GetString(key string) string {
+	if key == "file_state_dir" {
+		return r.stateDir
+	}
+	return r.Viper.GetString(key)
+}
+
+func layeredWith(v *viper.Viper, stateDir string) Reader { return stateDirReader{v, stateDir} }
+
 type readerFunc func(string) string
 
 func (f readerFunc) GetString(key string) string { return f(key) }

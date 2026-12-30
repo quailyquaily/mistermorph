@@ -4,7 +4,8 @@
 //
 // For each setting the order is: the plugin's saved value, then the telegram.* key (which the
 // config reader may itself fill from MISTER_MORPH_TELEGRAM_*), then, for the bot token,
-// MISTER_MORPH_TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_TOKEN.
+// MISTER_MORPH_TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_TOKEN. The bot token written in the config
+// comes before the variables though the config reader puts its variables first: see configToken.
 package telegramlegacy
 
 import (
@@ -162,7 +163,7 @@ func legacyValues(saved map[string]any, r Reader, fromEnv string) map[string]any
 	has := func(key string) bool { _, ok := saved[key]; return ok }
 
 	if !has(keyBotToken) {
-		token := readString(r, "telegram.bot_token")
+		token := configToken(r)
 		for _, next := range []string{os.Getenv(envBotToken), fromEnv, os.Getenv(envBotTokenLegacy)} {
 			if token == "" {
 				token = strings.TrimSpace(next)
@@ -197,6 +198,32 @@ func legacyValues(saved map[string]any, r Reader, fromEnv string) map[string]any
 		}
 	}
 	return out
+}
+
+// configToken is the bot token of the telegram.bot_token key. A reader that reads the
+// environment by itself (viper with AutomaticEnv) answers GetString with
+// MISTER_MORPH_TELEGRAM_BOT_TOKEN when that is set, whatever the config says: the token the
+// config holds is then read from the config's own telegram section, which no variable stands for.
+func configToken(r Reader) string {
+	const key = "telegram.bot_token"
+	token := readString(r, key)
+	env := strings.TrimSpace(os.Getenv(envBotToken))
+	if env == "" || token != env {
+		return token
+	}
+	layered, ok := r.(interface {
+		InConfig(string) bool
+		Get(string) any
+	})
+	if !ok || !layered.InConfig(key) {
+		// The variable alone gave it: it takes its place among the variables.
+		return ""
+	}
+	section, _ := layered.Get("telegram").(map[string]any)
+	if written, found := section["bot_token"]; found {
+		return strings.TrimSpace(fmt.Sprint(valueOr(written, "")))
+	}
+	return token
 }
 
 func readString(r Reader, key string) string {
