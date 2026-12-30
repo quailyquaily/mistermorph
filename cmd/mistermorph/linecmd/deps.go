@@ -1,13 +1,6 @@
 package linecmd
 
-import (
-	awarenessruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
-	lineruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/line"
-)
+import "github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 
-// Dependencies defines runtime wiring hooks for line mode.
-type Dependencies struct {
-	awarenessruntime.Dependencies
-	HandleModelCommand lineruntime.HandleModelCommandFunc
-	HandleSkillCommand lineruntime.HandleSkillCommandFunc
-}
+// Dependencies are those of `morph plugins channel`.
+type Dependencies = pluginscmd.ChannelDependencies

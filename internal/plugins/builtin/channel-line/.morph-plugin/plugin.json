@@ -1,0 +1,81 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-line",
+  "id": "com.mistermorph.channel-line",
+  "title": "LINE",
+  "description": "LINE Messaging API bot for direct messages, groups and rooms, over a signed webhook.",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "channel": {
+    "id": "line",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["line:", "line_user:"],
+    "max_text_length": 4500,
+    "max_file_bytes": 20971520,
+    "group_trigger_default": "strict",
+    "capabilities": ["group", "typing", "approvals", "questions", "webhook"]
+  },
+  "config": [
+    {
+      "key": "channel_access_token",
+      "label": "Channel Access Token",
+      "type": "secret",
+      "required": true,
+      "env": "LINE_CHANNEL_ACCESS_TOKEN",
+      "placeholder": "Channel access token (long-lived)",
+      "description": "Long-lived channel access token of the Messaging API channel (LINE Developers Console > Messaging API)."
+    },
+    {
+      "key": "channel_secret",
+      "label": "Channel Secret",
+      "type": "secret",
+      "required": true,
+      "env": "LINE_CHANNEL_SECRET",
+      "placeholder": "32 hexadecimal characters",
+      "description": "Channel secret (LINE Developers Console > Basic settings). Every webhook request is checked against it. Set the channel's webhook URL to https://<your host>/webhooks/channel/line."
+    },
+    {
+      "key": "group_trigger_mode",
+      "label": "Group Trigger Mode",
+      "type": "select",
+      "default": "strict",
+      "description": "Strict answers mentions and commands only. Smart and Talkative read every message of a group or room.",
+      "options": [
+        { "value": "strict", "label": "Strict (mentions and commands only)" },
+        { "value": "smart", "label": "Smart (LLM addressing)" },
+        { "value": "talkative", "label": "Talkative (LLM addressing + interjections)" }
+      ]
+    },
+    {
+      "key": "allowed_group_ids",
+      "label": "Allowed Group IDs",
+      "type": "string",
+      "placeholder": "C0123456789abcdef..., R0123456789abcdef...",
+      "description": "LINE group and room IDs, separated by commas or new lines. Leave empty to allow every group and room the bot is in."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner User IDs",
+      "type": "string",
+      "placeholder": "U0123456789abcdef...",
+      "description": "LINE user IDs (U...) of the people who own this agent, separated by commas or new lines. Their direct messages are the owner's, and heartbeat notifications go to them."
+    },
+    {
+      "key": "base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "default": "https://api.line.me",
+      "placeholder": "https://api.line.me",
+      "description": "The LINE Messaging API endpoint."
+    },
+    {
+      "key": "data_base_url",
+      "label": "Content API Base URL",
+      "type": "string",
+      "default": "https://api-data.line.me",
+      "placeholder": "https://api-data.line.me",
+      "description": "The endpoint images and audio are downloaded from."
+    }
+  ]
+}

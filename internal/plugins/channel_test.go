@@ -234,6 +234,7 @@ func TestBuiltinChannelPlugins(t *testing.T) {
 	}{
 		{name: "channel-bluesky", channelID: "bluesky", protocols: []string{"bluesky", "bluesky_user"}},
 		{name: "channel-discord", channelID: "discord", protocols: []string{"discord", "discord_user"}},
+		{name: "channel-line", channelID: "line", protocols: []string{"line", "line_user"}},
 		{name: "channel-telegram", channelID: "telegram", protocols: []string{"tg"}},
 		{name: "channel-whatsapp", channelID: "whatsapp", protocols: []string{"whatsapp", "whatsapp_user"}},
 		{name: "channel-slack", channelID: "slack", protocols: []string{"slack"}},
@@ -300,7 +301,7 @@ func TestTelegramChannelBelongsToTheBuiltinPlugin(t *testing.T) {
 	if !ValidChannelID("telegram") {
 		t.Fatal(`ValidChannelID("telegram") = false: the built-in plugin could not serve it`)
 	}
-	for _, id := range []string{"line", "lark", "console"} {
+	for _, id := range []string{"lark", "mixin", "console"} {
 		if ValidChannelID(id) {
 			t.Fatalf("ValidChannelID(%q) = true, want it reserved", id)
 		}

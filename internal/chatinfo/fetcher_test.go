@@ -224,6 +224,34 @@ func TestFetcherRefreshLineGroupSummary(t *testing.T) {
 	}
 }
 
+// The built-in LINE plugin's own token and address, saved after the fetcher was made, come before
+// the legacy ones it was made with.
+func TestFetcherRefreshLineGroupSummaryUsesThePluginsOwnToken(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	var gotAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		_ = json.NewEncoder(w).Encode(map[string]any{"groupId": "Cabcdef", "groupName": "Plugin Group"})
+	}))
+	defer server.Close()
+
+	stateDir := t.TempDir()
+	fetcher := NewFetcher(FetcherOptions{LineChannelToken: "legacy-token", LineBaseURL: "http://127.0.0.1:1/unused", LineStateDir: stateDir})
+	if err := plugins.NewStore(stateDir).SetConfig(context.Background(), "channel-line", plugins.ConfigUpdate{
+		Values:  map[string]any{"base_url": server.URL},
+		Secrets: map[string]string{"channel_access_token": "token-from-plugin"},
+	}); err != nil {
+		t.Fatalf("SetConfig() error = %v", err)
+	}
+	info, err := fetcher.RefreshChatInfo(context.Background(), "line:Cabcdef")
+	if err != nil {
+		t.Fatalf("RefreshChatInfo() error = %v", err)
+	}
+	if gotAuth != "Bearer token-from-plugin" || info.Name != "Plugin Group" {
+		t.Fatalf("auth=%q info=%#v", gotAuth, info)
+	}
+}
+
 func TestFetcherRefreshLarkChat(t *testing.T) {
 	var tokenRequests int
 	var gotAuth string

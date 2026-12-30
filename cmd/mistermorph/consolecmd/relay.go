@@ -13,6 +13,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configrevision"
 	"github.com/quailyquaily/mistermorph/internal/configsettings"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
@@ -60,6 +61,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 		LegacyConfigKeys: func(p *plugins.Plugin) []string {
 			if slacklegacy.IsBuiltin(p) {
 				return slacklegacy.FallbackKeys(s.currentRuntimeConfigReader(), plugins.NewStore(s.cfg.stateDir), p)
+			}
+			if linelegacy.IsBuiltin(p) {
+				return linelegacy.FallbackKeys(s.currentRuntimeConfigReader(), plugins.NewStore(s.cfg.stateDir), p)
 			}
 			return whatsapplegacy.FallbackKeys(s.currentRuntimeConfigReader(), p)
 		},

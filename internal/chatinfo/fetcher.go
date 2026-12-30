@@ -13,6 +13,7 @@ import (
 
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 	"github.com/quailyquaily/mistermorph/internal/larkapi"
+	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/quailyquaily/mistermorph/internal/telegramapi"
@@ -32,11 +33,14 @@ type FetcherOptions struct {
 	TelegramBaseURL  string
 	// SlackBotToken and SlackBaseURL are what a Slack chat is looked up with. When SlackStateDir is
 	// set, the built-in Slack plugin's own token and address in that state folder come first.
-	SlackBotToken    string
-	SlackBaseURL     string
-	SlackStateDir    string
+	SlackBotToken string
+	SlackBaseURL  string
+	SlackStateDir string
+	// LineChannelToken and LineBaseURL are what a LINE group is looked up with. When LineStateDir
+	// is set, the built-in LINE plugin's own token and address in that state folder come first.
 	LineChannelToken string
 	LineBaseURL      string
+	LineStateDir     string
 	LarkAppID        string
 	LarkAppSecret    string
 	LarkBaseURL      string
@@ -57,14 +61,21 @@ func FetcherOptionsFromReader(reader FetcherOptionsReader) FetcherOptions {
 	if full, ok := reader.(slacklegacy.TokenReader); ok {
 		slackBotToken = slacklegacy.BotToken(full)
 	}
+	// The legacy LINE token: line.channel_access_token as the config has it, then the variable.
+	lineToken := strings.TrimSpace(reader.GetString("line.channel_access_token"))
+	if full, ok := reader.(linelegacy.TokenReader); ok {
+		lineToken = linelegacy.AccessToken(full)
+	}
+	stateDir := pathutil.ResolveStateDir(reader.GetString("file_state_dir"))
 	return FetcherOptions{
 		TelegramBotToken: telegramToken,
 		TelegramBaseURL:  telegramBaseURL,
 		SlackBotToken:    slackBotToken,
 		SlackBaseURL:     strings.TrimSpace(reader.GetString("slack.base_url")),
-		SlackStateDir:    pathutil.ResolveStateDir(reader.GetString("file_state_dir")),
-		LineChannelToken: strings.TrimSpace(reader.GetString("line.channel_access_token")),
+		SlackStateDir:    stateDir,
+		LineChannelToken: lineToken,
 		LineBaseURL:      strings.TrimSpace(reader.GetString("line.base_url")),
+		LineStateDir:     stateDir,
 		LarkAppID:        strings.TrimSpace(reader.GetString("lark.app_id")),
 		LarkAppSecret:    strings.TrimSpace(reader.GetString("lark.app_secret")),
 		LarkBaseURL:      strings.TrimSpace(reader.GetString("lark.base_url")),
@@ -80,6 +91,7 @@ type Fetcher struct {
 	slackStateDir    string
 	lineChannelToken string
 	lineBaseURL      string
+	lineStateDir     string
 	larkBaseURL      string
 	larkTokenClient  *larkapi.TenantTokenClient
 }
@@ -99,6 +111,7 @@ func NewFetcher(opts FetcherOptions) *Fetcher {
 		slackStateDir:    strings.TrimSpace(opts.SlackStateDir),
 		lineChannelToken: strings.TrimSpace(opts.LineChannelToken),
 		lineBaseURL:      baseURLOrDefault(opts.LineBaseURL, defaultLineBaseURL),
+		lineStateDir:     strings.TrimSpace(opts.LineStateDir),
 		larkBaseURL:      larkBaseURL,
 		larkTokenClient:  larkapi.NewTenantTokenClient(client, larkBaseURL, opts.LarkAppID, opts.LarkAppSecret),
 	}
@@ -261,7 +274,21 @@ func (f *Fetcher) fetchSlack(ctx context.Context, chatID string) (Info, error) {
 }
 
 func (f *Fetcher) fetchLine(ctx context.Context, chatID string) (Info, error) {
-	if f == nil || f.lineChannelToken == "" {
+	if f == nil {
+		return Info{}, fmt.Errorf("line channel access token is required")
+	}
+	token, baseURL := f.lineChannelToken, f.lineBaseURL
+	if f.lineStateDir != "" {
+		// The LINE plugin's settings may have been saved since this fetcher was made.
+		ownToken, ownBaseURL := linelegacy.OwnSendCredentials(f.lineStateDir)
+		if ownToken != "" {
+			token = ownToken
+		}
+		if ownBaseURL != "" {
+			baseURL = baseURLOrDefault(ownBaseURL, defaultLineBaseURL)
+		}
+	}
+	if token == "" {
 		return Info{}, fmt.Errorf("line channel access token is required")
 	}
 	lineID, _, err := refid.ParseLineChatIDHint(chatID)
@@ -278,8 +305,8 @@ func (f *Fetcher) fetchLine(ctx context.Context, chatID string) (Info, error) {
 		GroupID   string `json:"groupId"`
 		GroupName string `json:"groupName"`
 	}
-	reqURL := joinURL(f.lineBaseURL, "/v2/bot/group/"+url.PathEscape(lineID)+"/summary")
-	if err := f.doJSON(ctx, http.MethodGet, reqURL, "Bearer "+f.lineChannelToken, nil, &resp); err != nil {
+	reqURL := joinURL(baseURL, "/v2/bot/group/"+url.PathEscape(lineID)+"/summary")
+	if err := f.doJSON(ctx, http.MethodGet, reqURL, "Bearer "+token, nil, &resp); err != nil {
 		return Info{}, err
 	}
 	return Info{

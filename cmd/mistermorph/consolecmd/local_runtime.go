@@ -1679,6 +1679,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			telegramPlugin, _, _, telegramMissing, _, _ := resolveManagedPluginChannel(reader, telegramlegacy.ChannelID)
 			whatsappPlugin, _, _, whatsappMissing, _, _ := resolveManagedPluginChannel(reader, "whatsapp")
 			slackPlugin, _, _, slackMissing, _, _ := resolveManagedPluginChannel(reader, "slack")
+			linePlugin, _, _, lineMissing, _, _ := resolveManagedPluginChannel(reader, "line")
 			blueskyPlugin, _, _, blueskyMissing, _, _ := resolveManagedPluginChannel(reader, "bluesky")
 			return map[string]any{
 				"llm": overviewLLMForGeneration(generation),
@@ -1686,6 +1687,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"configured":          true,
 					"telegram_configured": telegramPlugin != nil && telegramMissing == "",
 					"slack_configured":    slackPlugin != nil && slackMissing == "",
+					"line_configured":     linePlugin != nil && lineMissing == "",
 					"lark_configured": strings.TrimSpace(reader.GetString("lark.app_id")) != "" &&
 						strings.TrimSpace(reader.GetString("lark.app_secret")) != "",
 					"mixin_configured":    strings.TrimSpace(reader.GetString("mixin.keystore_file")) != "",
@@ -1701,6 +1703,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"slack_running":       r.isManagedRuntimeRunning("plugin:slack"),
 					"slack_status":        r.accountDMStatusOf("slack"),
 					"slack_connected":     r.accountDMStatusOf("slack") == "online",
+					"line_running":        r.isManagedRuntimeRunning("plugin:line"),
+					"line_status":         r.accountDMStatusOf("line"),
+					"line_connected":      r.accountDMStatusOf("line") == "online",
 					"lark_running":        r.isManagedRuntimeRunning("lark"),
 					"mixin_running":       r.isManagedRuntimeRunning("mixin"),
 					"mixin_connected":     r.mixinConnected.Load(),

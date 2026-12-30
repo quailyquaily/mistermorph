@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
@@ -401,7 +402,7 @@ func TestNewManagedRuntimeTaskStoreAcceptsMixin(t *testing.T) {
 
 func TestManagedRuntimeKindsFromReaderRejectsUnsupportedValue(t *testing.T) {
 	v := viper.New()
-	v.Set("console.managed_runtimes", []string{"telegram", "line"})
+	v.Set("console.managed_runtimes", []string{"telegram", "signal"})
 
 	_, err := managedRuntimeKindsFromReader(v)
 	if err == nil || err.Error() == "" {
@@ -676,5 +677,70 @@ func TestManagedRuntimeWhatsAppIsThePluginWithLegacyKey(t *testing.T) {
 	}
 	if foundShadow.ConfigSecrets["api_token"].Configured || !slices.Contains(foundShadow.ConfigMissing, "api_token") {
 		t.Fatalf("shadow view received legacy token fallback: secrets=%+v missing=%v", foundShadow.ConfigSecrets, foundShadow.ConfigMissing)
+	}
+}
+
+// LINE is the built-in channel-line plugin: a config written for the Go runtime names it "line"
+// and keeps its credentials in line.channel_access_token and line.channel_secret, and both go on
+// working.
+func TestManagedRuntimeLineIsThePluginWithLegacyKeys(t *testing.T) {
+	kinds, err := normalizeManagedRuntimeKinds([]string{"line", "plugin:line", " LINE ", "lark"})
+	if err != nil || len(kinds) != 2 || kinds[0] != "plugin:line" || kinds[1] != "lark" {
+		t.Fatalf("normalizeManagedRuntimeKinds() = %v, %v; want [plugin:line lark]", kinds, err)
+	}
+
+	plugins.BuiltinsForTest(t)
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+	for _, name := range []string{"LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", linelegacy.AccessTokenEnv, linelegacy.SecretEnv} {
+		t.Setenv(name, "")
+	}
+	reader := viper.New()
+	reader.Set("file_state_dir", t.TempDir())
+
+	plugin, _, _, missing, hint, err := resolveManagedPluginChannel(reader, "line")
+	bothMissing := linelegacy.AccessTokenField + "," + linelegacy.SecretField
+	if err != nil || plugin != nil || missing != bothMissing || !strings.Contains(hint, linelegacy.AccessTokenField) {
+		t.Fatalf("without credentials: plugin=%v missing=%q hint=%q err=%v", plugin, missing, hint, err)
+	}
+	if field, _, isMissing := managedRuntimeMissingCredential("plugin:line", reader); !isMissing || field != bothMissing {
+		t.Fatalf("managedRuntimeMissingCredential without credentials = %q, %v", field, isMissing)
+	}
+
+	// A token alone is not enough: the webhook cannot be checked without the secret.
+	reader.Set("line.channel_access_token", "legacy-token-1234")
+	if plugin, _, _, missing, _, _ := resolveManagedPluginChannel(reader, "line"); plugin != nil || missing != linelegacy.SecretField {
+		t.Fatalf("with a token only: plugin=%v missing=%q", plugin, missing)
+	}
+
+	reader.Set("line.channel_secret", "legacy-secret-1234")
+	reader.Set("line.allowed_group_ids", []string{"Cg1", "Cg2"})
+	reader.Set("line.group_trigger_mode", "talkative")
+	plugin, values, secrets, missing, _, err := resolveManagedPluginChannel(reader, "line")
+	if err != nil || plugin == nil || !plugin.Builtin || missing != "" {
+		t.Fatalf("with line.* keys: plugin=%v missing=%q err=%v", plugin, missing, err)
+	}
+	if values[linelegacy.AccessTokenField] != "legacy-token-1234" || values[linelegacy.SecretField] != "legacy-secret-1234" {
+		t.Fatalf("legacy credentials not passed on: %v", values)
+	}
+	if !slices.Contains(secrets, "legacy-token-1234") || !slices.Contains(secrets, "legacy-secret-1234") {
+		t.Fatalf("legacy credentials are not redacted: %v", secrets)
+	}
+	if values["allowed_group_ids"] != "Cg1,Cg2" || values["group_trigger_mode"] != "talkative" {
+		t.Fatalf("legacy group settings not passed on: %v", values)
+	}
+	if values["base_url"] != linelegacy.DefaultBaseURL {
+		t.Fatalf("base_url default = %v", values["base_url"])
+	}
+	if _, _, isMissing := managedRuntimeMissingCredential("plugin:line", reader); isMissing {
+		t.Fatal("managedRuntimeMissingCredential reports a missing credential with the line.* keys set")
+	}
+
+	// The older environment variables stand in the same way.
+	reader.Set("line.channel_access_token", "")
+	reader.Set("line.channel_secret", "")
+	t.Setenv(linelegacy.AccessTokenEnv, "env-token")
+	t.Setenv(linelegacy.SecretEnv, "env-secret")
+	if _, values, _, missing, _, _ := resolveManagedPluginChannel(reader, "line"); missing != "" || values[linelegacy.AccessTokenField] != "env-token" || values[linelegacy.SecretField] != "env-secret" {
+		t.Fatalf("with the %s variables: values=%v missing=%q", "MISTER_MORPH_LINE_*", values, missing)
 	}
 }

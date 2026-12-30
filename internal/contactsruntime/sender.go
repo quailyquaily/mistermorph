@@ -42,11 +42,15 @@ type SenderOptions struct {
 	// SlackBotToken and SlackBaseURL are what a Slack message is sent with when no Slack channel
 	// runs in this process. SlackCredentials, when set, is asked first, at the first such send:
 	// the token and address it gives come before these, each when it is not empty.
-	SlackBotToken     string
-	SlackBaseURL      string
-	SlackCredentials  func() (botToken, baseURL string)
+	SlackBotToken    string
+	SlackBaseURL     string
+	SlackCredentials func() (botToken, baseURL string)
+	// LineChannelToken and LineBaseURL are what a LINE message is pushed with when no LINE channel
+	// runs in this process. LineCredentials, when set, is asked first, at the first such push:
+	// the token and address it gives come before these, each when it is not empty.
 	LineChannelToken  string
 	LineBaseURL       string
+	LineCredentials   func() (channelAccessToken, baseURL string)
 	LarkAppID         string
 	LarkAppSecret     string
 	LarkBaseURL       string
@@ -74,6 +78,8 @@ type RoutingSender struct {
 	telegramBotToken  string
 	lineBaseURL       string
 	lineToken         string
+	lineCredentials   func() (string, string)
+	lineOnce          sync.Once
 	lark              *larkapi.Client
 	mixinClient       mixinSenderClient
 	mixinBotID        string
@@ -161,6 +167,7 @@ func NewRoutingSender(ctx context.Context, opts SenderOptions) (*RoutingSender, 
 		telegramBotToken:  strings.TrimSpace(opts.TelegramBotToken),
 		lineBaseURL:       lineBaseURL,
 		lineToken:         strings.TrimSpace(opts.LineChannelToken),
+		lineCredentials:   opts.LineCredentials,
 		slackBotToken:     strings.TrimSpace(opts.SlackBotToken),
 		slackBaseURL:      slackBaseURL,
 		slackCredentials:  opts.SlackCredentials,
@@ -335,6 +342,12 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 		if resolveErr != nil {
 			return false, false, resolveErr
 		}
+		if livesend.Running(channel) {
+			// The LINE channel runs in this process: it sends, as it does its own replies.
+			return s.publishAccountDM(ctx, channel, LineLiveTarget(target), decision)
+		}
+		// No LINE channel runs here (a one-shot `morph run`, a Console without LINE switched on):
+		// the message is pushed with the channel access token directly.
 		return s.publishLine(ctx, target, decision)
 	case contacts.ChannelLark:
 		target, resolveErr := ResolveLarkTargetWithChatID(contact, decision.ChatID)
@@ -1273,7 +1286,7 @@ func (s *RoutingSender) sendLineTarget(ctx context.Context, target any, text str
 	if s.lineClient == nil {
 		return fmt.Errorf("line client is not configured")
 	}
-	token := strings.TrimSpace(s.lineToken)
+	token, baseURL := s.lineSendCredentials()
 	if token == "" {
 		return fmt.Errorf("line sender is not configured")
 	}
@@ -1297,7 +1310,7 @@ func (s *RoutingSender) sendLineTarget(ctx context.Context, target any, text str
 		return fmt.Errorf("marshal line payload: %w", err)
 	}
 
-	url := strings.TrimRight(strings.TrimSpace(s.lineBaseURL), "/") + "/v2/bot/message/push"
+	url := strings.TrimRight(baseURL, "/") + "/v2/bot/message/push"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
 		return err
@@ -1384,6 +1397,34 @@ func parseTelegramDeliveryTargetHint(chatIDHint string) (telegrambus.DeliveryTar
 		return telegrambus.DeliveryTarget{}, true, fmt.Errorf("invalid chat_id: %s", value)
 	}
 	return telegrambus.DeliveryTarget{ChatID: chatID, MessageThreadID: messageThreadID}, true, nil
+}
+
+// lineSendCredentials are the channel access token and API address of a push made without a
+// running LINE channel, with the plugin's own credentials before the configured ones.
+func (s *RoutingSender) lineSendCredentials() (token, baseURL string) {
+	s.lineOnce.Do(func() {
+		if s.lineCredentials == nil {
+			return
+		}
+		ownToken, ownBaseURL := s.lineCredentials()
+		if ownToken = strings.TrimSpace(ownToken); ownToken != "" {
+			s.lineToken = ownToken
+		}
+		if ownBaseURL = strings.TrimSpace(ownBaseURL); ownBaseURL != "" {
+			s.lineBaseURL = ownBaseURL
+		}
+	})
+	return strings.TrimSpace(s.lineToken), strings.TrimSpace(s.lineBaseURL)
+}
+
+// LineLiveTarget is target as the running LINE channel reads one: "line_user:<user id>" for a
+// person and "line:<group or room id>" for a chat.
+func LineLiveTarget(target linebus.DeliveryTarget) string {
+	chatID := strings.TrimSpace(target.ChatID)
+	if strings.HasPrefix(chatID, "U") {
+		return "line_user:" + chatID
+	}
+	return "line:" + chatID
 }
 
 func ResolveLineTarget(contact contacts.Contact) (linebus.DeliveryTarget, error) {

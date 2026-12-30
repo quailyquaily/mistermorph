@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configtools"
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/jobconfig"
+	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
@@ -301,9 +302,10 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 			TelegramBotToken: telegramToken,
 			TelegramBaseURL:  telegramBaseURL,
 			// The legacy token; the Slack plugin's own comes before it when the tool sends.
-			SlackBotToken:         slacklegacy.BotToken(reader),
-			SlackBaseURL:          strings.TrimSpace(reader.GetString("slack.base_url")),
-			LineChannelToken:      strings.TrimSpace(reader.GetString("line.channel_access_token")),
+			SlackBotToken: slacklegacy.BotToken(reader),
+			SlackBaseURL:  strings.TrimSpace(reader.GetString("slack.base_url")),
+			// The legacy token; the LINE plugin's own comes before it when the tool sends.
+			LineChannelToken:      linelegacy.AccessToken(reader),
 			LineBaseURL:           strings.TrimSpace(reader.GetString("line.base_url")),
 			LarkAppID:             strings.TrimSpace(reader.GetString("lark.app_id")),
 			LarkAppSecret:         strings.TrimSpace(reader.GetString("lark.app_secret")),

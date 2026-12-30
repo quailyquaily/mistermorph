@@ -24,6 +24,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
@@ -105,7 +106,7 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 			continue
 		}
 		switch kind {
-		case "discord", "x", telegramlegacy.ChannelID, blueskylegacy.ChannelID, "whatsapp", slacklegacy.ChannelID:
+		case "discord", "x", telegramlegacy.ChannelID, blueskylegacy.ChannelID, "whatsapp", slacklegacy.ChannelID, linelegacy.ChannelID:
 			// These were runtimes of their own once: the name of old starts the plugin.
 			kind = managedRuntimePluginPrefix + kind
 		case managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, "wecom":
@@ -535,13 +536,18 @@ func resolveManagedPluginChannel(reader *viper.Viper, channelID string) (*plugin
 		secrets, missing = whatsapplegacy.Apply(reader, p, values, secrets, missing)
 		// Slack's tokens and allowlists may still be where the Go runtime read them.
 		secrets, missing = slacklegacy.Apply(reader, store, p, values, secrets, missing)
+		// LINE's credentials and allowlist may still be where the Go runtime read them.
+		secrets, missing = linelegacy.Apply(reader, store, p, values, secrets, missing)
 		if len(missing) > 0 {
 			return nil, nil, nil, strings.Join(missing, ","), fmt.Sprintf("configure %s in Settings > Channels", strings.Join(missing, ", ")), nil
 		}
 		return p, values, secrets, "", "", nil
 	}
-	if channelID == slacklegacy.ChannelID {
+	if channelID == slacklegacy.ChannelID || channelID == linelegacy.ChannelID {
 		name := slacklegacy.PluginName
+		if channelID == linelegacy.ChannelID {
+			name = linelegacy.PluginName
+		}
 		p, err := store.LoadBuiltin(name)
 		if err != nil {
 			if strings.Contains(err.Error(), "is disabled") {
@@ -645,6 +651,15 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 	} else if slacklegacy.IsBuiltin(plugin) {
 		// The slack.* keys that configure the run and not the plugin are still read.
 		legacy := slacklegacy.RunSettingsFrom(reader)
+		if legacy.TaskTimeout > 0 {
+			runOpts.TaskTimeout = legacy.TaskTimeout
+		}
+		if legacy.MaxConcurrency > 0 {
+			runOpts.MaxConcurrency = legacy.MaxConcurrency
+		}
+	} else if linelegacy.IsBuiltin(plugin) {
+		// The line.* limits the Go runtime read still hold for the plugin.
+		legacy := linelegacy.RunSettingsFrom(reader)
 		if legacy.TaskTimeout > 0 {
 			runOpts.TaskTimeout = legacy.TaskTimeout
 		}

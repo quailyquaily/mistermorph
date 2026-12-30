@@ -30,13 +30,6 @@ const (
 	consoleGroupTriggerTalkative = "talkative"
 )
 
-type consoleLineSettingsPayload struct {
-	ChannelAccessToken string   `json:"channel_access_token"`
-	ChannelSecret      string   `json:"channel_secret"`
-	AllowedGroupIDs    []string `json:"allowed_group_ids"`
-	GroupTriggerMode   string   `json:"group_trigger_mode"`
-}
-
 type consoleLarkSettingsPayload struct {
 	AppID            string   `json:"app_id"`
 	AppSecret        string   `json:"app_secret"`
@@ -84,18 +77,10 @@ type consoleGuardSettingsPayload struct {
 
 type consoleSettingsPayload struct {
 	ManagedRuntimes []string                     `json:"managed_runtimes"`
-	Line            consoleLineSettingsPayload   `json:"line"`
 	Lark            consoleLarkSettingsPayload   `json:"lark"`
 	Mixin           consoleMixinSettingsPayload  `json:"mixin"`
 	WeChat          consoleWeChatSettingsPayload `json:"wechat"`
 	Guard           consoleGuardSettingsPayload  `json:"guard"`
-}
-
-type consoleLineSettingsUpdatePayload struct {
-	ChannelAccessToken *string   `json:"channel_access_token,omitempty"`
-	ChannelSecret      *string   `json:"channel_secret,omitempty"`
-	AllowedGroupIDs    *[]string `json:"allowed_group_ids,omitempty"`
-	GroupTriggerMode   *string   `json:"group_trigger_mode,omitempty"`
 }
 
 type consoleLarkSettingsUpdatePayload struct {
@@ -141,7 +126,6 @@ type consoleSettingsUpdatePayload struct {
 	ConfigChanges   map[string]json.RawMessage           `json:"config_changes,omitempty"`
 	Reset           []string                             `json:"reset,omitempty"`
 	ManagedRuntimes *[]string                            `json:"managed_runtimes,omitempty"`
-	Line            *consoleLineSettingsUpdatePayload    `json:"line,omitempty"`
 	Lark            *consoleLarkSettingsUpdatePayload    `json:"lark,omitempty"`
 	Mixin           *consoleMixinSettingsUpdatePayload   `json:"mixin,omitempty"`
 	Guard           *consoleGuardSettingsUpdatePayload   `json:"guard,omitempty"`
@@ -152,14 +136,12 @@ type consoleSettingsUpdatePayload struct {
 }
 
 type consoleSettingsEnvManagedPayload struct {
-	Line   map[string]agentsettings.EnvManagedField `json:"line,omitempty"`
 	Lark   map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
 	Mixin  map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
 	WeChat map[string]agentsettings.EnvManagedField `json:"wechat,omitempty"`
 }
 
 type consoleSettingsSecretFieldsPayload struct {
-	Line   map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
 	Lark   map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
 	WeChat map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
 }
@@ -174,12 +156,6 @@ func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdate
 		value **string
 	}
 	fields := make([]secretField, 0, 6)
-	if req.Line != nil {
-		fields = append(fields,
-			secretField{name: "line.channel_access_token", value: &req.Line.ChannelAccessToken},
-			secretField{name: "line.channel_secret", value: &req.Line.ChannelSecret},
-		)
-	}
 	if req.Lark != nil {
 		fields = append(fields, secretField{name: "lark.app_secret", value: &req.Lark.AppSecret})
 	}
@@ -260,7 +236,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 	configsettings.ApplyRuntimeOverrides(&configView, s.cfg.runtimeOverrides)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"managed_runtimes": settings.ManagedRuntimes,
-		"line":             settings.Line,
 		"lark":             settings.Lark,
 		"mixin":            settings.Mixin,
 		"wechat":           settings.WeChat,
@@ -380,7 +355,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	next := current
 	serialized := snapshot.Data
-	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.Guard != nil
+	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Lark != nil || req.Mixin != nil || req.Guard != nil
 	if hasLegacyUpdate {
 		next, err = normalizeConsoleSettingsUpdatePayload(current, req)
 		if err != nil {
@@ -530,7 +505,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":               true,
 		"managed_runtimes": next.ManagedRuntimes,
-		"line":             next.Line,
 		"lark":             next.Lark,
 		"mixin":            next.Mixin,
 		"wechat":           next.WeChat,
@@ -593,12 +567,6 @@ func writeConsoleSettings(configPath string, values consoleSettingsPayload) ([]b
 	consoleNode := configbootstrap.EnsureMappingValue(root, consoleSettingsKey)
 	setMappingOrderedStringList(consoleNode, "managed_runtimes", values.ManagedRuntimes)
 
-	lineNode := configbootstrap.EnsureMappingValue(root, "line")
-	configbootstrap.SetOrDeleteMappingScalar(lineNode, "channel_access_token", strings.TrimSpace(values.Line.ChannelAccessToken))
-	configbootstrap.SetOrDeleteMappingScalar(lineNode, "channel_secret", strings.TrimSpace(values.Line.ChannelSecret))
-	setMappingOrderedStringList(lineNode, "allowed_group_ids", normalizeConsoleStringList(values.Line.AllowedGroupIDs))
-	configbootstrap.SetOrDeleteMappingScalar(lineNode, "group_trigger_mode", strings.TrimSpace(values.Line.GroupTriggerMode))
-
 	larkNode := configbootstrap.EnsureMappingValue(root, "lark")
 	configbootstrap.SetOrDeleteMappingScalar(larkNode, "app_id", strings.TrimSpace(values.Lark.AppID))
 	configbootstrap.SetOrDeleteMappingScalar(larkNode, "app_secret", strings.TrimSpace(values.Lark.AppSecret))
@@ -644,12 +612,6 @@ func readConsoleSettingsFromReader(r interface {
 	managedKinds, _ := normalizeManagedRuntimeKinds(r.GetStringSlice("console.managed_runtimes"))
 	return consoleSettingsPayload{
 		ManagedRuntimes: managedKinds,
-		Line: consoleLineSettingsPayload{
-			ChannelAccessToken: strings.TrimSpace(r.GetString("line.channel_access_token")),
-			ChannelSecret:      strings.TrimSpace(r.GetString("line.channel_secret")),
-			AllowedGroupIDs:    normalizeConsoleStringList(r.GetStringSlice("line.allowed_group_ids")),
-			GroupTriggerMode:   normalizeConsoleGroupTriggerMode(strings.TrimSpace(r.GetString("line.group_trigger_mode"))),
-		},
 		Lark: consoleLarkSettingsPayload{
 			AppID:            strings.TrimSpace(r.GetString("lark.app_id")),
 			AppSecret:        strings.TrimSpace(r.GetString("lark.app_secret")),
@@ -691,12 +653,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 	}
 	return consoleSettingsPayload{
 		ManagedRuntimes: managedKinds,
-		Line: consoleLineSettingsPayload{
-			ChannelAccessToken: strings.TrimSpace(in.Line.ChannelAccessToken),
-			ChannelSecret:      strings.TrimSpace(in.Line.ChannelSecret),
-			AllowedGroupIDs:    normalizeConsoleStringList(in.Line.AllowedGroupIDs),
-			GroupTriggerMode:   normalizeConsoleGroupTriggerMode(strings.TrimSpace(in.Line.GroupTriggerMode)),
-		},
 		Lark: consoleLarkSettingsPayload{
 			AppID:            strings.TrimSpace(in.Lark.AppID),
 			AppSecret:        strings.TrimSpace(in.Lark.AppSecret),
@@ -742,20 +698,6 @@ func normalizeConsoleSettingsUpdatePayload(
 			return consoleSettingsPayload{}, err
 		}
 		next.ManagedRuntimes = managedKinds
-	}
-	if in.Line != nil {
-		if in.Line.ChannelAccessToken != nil {
-			next.Line.ChannelAccessToken = strings.TrimSpace(*in.Line.ChannelAccessToken)
-		}
-		if in.Line.ChannelSecret != nil {
-			next.Line.ChannelSecret = strings.TrimSpace(*in.Line.ChannelSecret)
-		}
-		if in.Line.AllowedGroupIDs != nil {
-			next.Line.AllowedGroupIDs = normalizeConsoleStringList(*in.Line.AllowedGroupIDs)
-		}
-		if in.Line.GroupTriggerMode != nil {
-			next.Line.GroupTriggerMode = normalizeConsoleGroupTriggerMode(*in.Line.GroupTriggerMode)
-		}
 	}
 	if in.Lark != nil {
 		if in.Lark.AppID != nil {
@@ -848,11 +790,6 @@ func buildConsoleSettingsResponseView(
 ) (consoleSettingsPayload, consoleSettingsEnvManagedPayload, consoleSettingsSecretFieldsPayload) {
 	envManaged := currentConsoleSettingsEnvManaged()
 	root, _ := configbootstrap.DocumentMapping(doc)
-	settings.Line, envManaged.Line = buildConsoleLineSettingsResponseView(
-		settings.Line,
-		configbootstrap.FindMappingValue(root, "line"),
-		envManaged.Line,
-	)
 	settings.Lark, envManaged.Lark = buildConsoleLarkSettingsResponseView(
 		settings.Lark,
 		configbootstrap.FindMappingValue(root, "lark"),
@@ -863,9 +800,6 @@ func buildConsoleSettingsResponseView(
 		configbootstrap.FindMappingValue(root, "mixin"),
 		envManaged.Mixin,
 	)
-	if len(envManaged.Line) == 0 {
-		envManaged.Line = nil
-	}
 	if len(envManaged.Lark) == 0 {
 		envManaged.Lark = nil
 	}
@@ -874,8 +808,6 @@ func buildConsoleSettingsResponseView(
 	}
 	envManaged.WeChat = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "wechat"), envManaged.WeChat, "bot_token")
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
-	settings.Line.ChannelAccessToken = ""
-	settings.Line.ChannelSecret = ""
 	settings.Lark.AppSecret = ""
 	settings.WeChat.BotToken = ""
 	return settings, envManaged, secretFields
@@ -883,11 +815,6 @@ func buildConsoleSettingsResponseView(
 
 func buildConsoleSettingsSecretFields(root *yaml.Node, envManaged consoleSettingsEnvManagedPayload) consoleSettingsSecretFieldsPayload {
 	return consoleSettingsSecretFieldsPayload{
-		Line: consoleSettingsSecretStatuses(
-			configbootstrap.FindMappingValue(root, "line"),
-			envManaged.Line,
-			"channel_access_token", "channel_secret",
-		),
 		Lark: consoleSettingsSecretStatuses(
 			configbootstrap.FindMappingValue(root, "lark"),
 			envManaged.Lark,
@@ -945,24 +872,6 @@ func consoleSettingsEnvManagedFields(node *yaml.Node, envManaged map[string]agen
 		return nil
 	}
 	return envManaged
-}
-
-func buildConsoleLineSettingsResponseView(
-	settings consoleLineSettingsPayload,
-	node *yaml.Node,
-	envManaged map[string]agentsettings.EnvManagedField,
-) (consoleLineSettingsPayload, map[string]agentsettings.EnvManagedField) {
-	envManaged = applyConsoleSettingsYAMLEnvManaged(node, envManaged, "channel_access_token", "channel_secret")
-	if _, ok := envManaged["channel_access_token"]; ok && consoleSettingsShouldHideSensitiveField(node, "channel_access_token") {
-		settings.ChannelAccessToken = ""
-	}
-	if _, ok := envManaged["channel_secret"]; ok && consoleSettingsShouldHideSensitiveField(node, "channel_secret") {
-		settings.ChannelSecret = ""
-	}
-	if len(envManaged) == 0 {
-		return settings, nil
-	}
-	return settings, envManaged
 }
 
 func buildConsoleLarkSettingsResponseView(
@@ -1073,15 +982,6 @@ func consoleSettingsShouldHideSensitiveField(node *yaml.Node, field string) bool
 
 func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 	var out consoleSettingsEnvManagedPayload
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN"); ok {
-		out.Line = map[string]agentsettings.EnvManagedField{"channel_access_token": field}
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_LINE_CHANNEL_SECRET"); ok {
-		if out.Line == nil {
-			out.Line = map[string]agentsettings.EnvManagedField{}
-		}
-		out.Line["channel_secret"] = field
-	}
 	if field, ok := agentsettings.ManagedEnvField(false, "MISTER_MORPH_LARK_APP_ID"); ok {
 		out.Lark = map[string]agentsettings.EnvManagedField{"app_id": field}
 	}

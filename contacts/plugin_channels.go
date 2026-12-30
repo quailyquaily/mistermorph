@@ -31,6 +31,7 @@ var (
 
 	defaultPluginChannels = map[string]*pluginChannelEntry{
 		"slack":    {channelID: "slack", protocols: []string{"slack"}},
+		"line":     {channelID: "line", protocols: []string{"line", "line_user"}},
 		"whatsapp": {channelID: "whatsapp", protocols: []string{"whatsapp", "whatsapp_user"}},
 		"discord":  {channelID: "discord", protocols: []string{"discord", "discord_user"}},
 		"x":        {channelID: "x", protocols: []string{"x", "x_user"}, directOnly: true},
@@ -39,6 +40,8 @@ var (
 	}
 	defaultPluginProtocols = map[string]string{
 		"slack":         "slack",
+		"line":          "line",
+		"line_user":     "line",
 		"whatsapp":      "whatsapp",
 		"whatsapp_user": "whatsapp",
 		"discord":       "discord",
