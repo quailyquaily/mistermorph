@@ -55,6 +55,9 @@ type session struct {
 	sleepClosing   bool
 	waking         bool
 	sleepBusyUntil time.Time
+	// onQuota is the most recent wrapped Quota callback for a warm Claude process so trailing
+	// rate_limit_event frames buffered between tasks are still emitted if the idle process closes.
+	onQuota func(coderusage.Quota)
 }
 
 func (s *session) setID(id string) {
@@ -204,6 +207,14 @@ func (m *Sessions) wrapCallbacks(req Request) Request {
 			orig(id)
 		}
 	}
+	if req.Quota != nil {
+		orig := req.Quota
+		req.Quota = func(quota coderusage.Quota) {
+			gid := m.enterCallback()
+			defer m.leaveCallback(gid)
+			orig(quota)
+		}
+	}
 	if req.Report != nil {
 		orig := req.Report
 		req.Report = func(run coderusage.Run, quota *coderusage.Quota) {
@@ -308,6 +319,10 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	// for the process, and the other scopes' sessions must not wait with it. The session is busy
 	// by then, so nothing else starts in it meanwhile.
 	var old *rpc
+	var oldQuota func(coderusage.Quota)
+	if s != nil && req.Backend == "claude" {
+		oldQuota = s.onQuota
+	}
 	if s != nil && !sameCWD(s.cwd, s.cwdInfo, req.CWD, cwdInfo) {
 		old = s.rpc
 		delete(m.items, k)
@@ -335,6 +350,10 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	s.useAgyACP = req.agyACP
 	s.command = req.Command
 	s.env = envKey
+	req = m.wrapCallbacksForSession(req, s)
+	if req.Backend == "claude" && req.Quota != nil {
+		s.onQuota = req.Quota
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 	s.finished = make(chan struct{})
@@ -343,9 +362,8 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	s.busy = true
 	m.ensureSweeperLocked()
 	m.mu.Unlock()
-	req = m.wrapCallbacksForSession(req, s)
 	if old != nil {
-		old.close()
+		closeRPCWithClaudeDrain(old, oldQuota)
 	}
 	started := m.now()
 	run := coderusage.Run{Backend: req.Backend}
@@ -436,7 +454,11 @@ func (m *Sessions) stop(scope string, all bool) {
 	// sessions without waiting on any busy session's finished channel: waiting would deadlock
 	// either on the caller's own turn or across two concurrent callbacks closing each other.
 	// Each busy turn's Run defer still reaps its server, and external callers still wait.
-	var idle []*rpc
+	type idleRPC struct {
+		rpc     *rpc
+		onQuota func(coderusage.Quota)
+	}
+	var idle []idleRPC
 	callerGID := currentGoroutineID()
 	reentrant := callerGID != 0 && m.callbackGIDs[callerGID] > 0
 	for s, sScope := range m.draining {
@@ -460,7 +482,7 @@ func (m *Sessions) stop(scope string, all bool) {
 					wait = append(wait, s.finished)
 				}
 			} else if s.rpc != nil {
-				idle = append(idle, s.rpc)
+				idle = append(idle, idleRPC{rpc: s.rpc, onQuota: s.onQuota})
 			}
 			delete(m.items, k)
 		}
@@ -470,12 +492,12 @@ func (m *Sessions) stop(scope string, all bool) {
 	}
 	m.mu.Unlock()
 	var closing sync.WaitGroup
-	for _, r := range idle {
+	for _, item := range idle {
 		closing.Add(1)
-		go func(r *rpc) {
+		go func(item idleRPC) {
 			defer closing.Done()
-			r.close()
-		}(r)
+			closeRPCWithClaudeDrain(item.rpc, item.onQuota)
+		}(item)
 	}
 	closing.Wait()
 	for _, done := range wait {

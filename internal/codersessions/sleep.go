@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
 )
 
@@ -265,8 +266,14 @@ type sweepCandidate struct {
 	k          key
 	s          *session
 	rpc        *rpc
+	onQuota    func(coderusage.Quota)
 	pid        int
 	lastUsedAt time.Time
+}
+
+type endedIdleRPC struct {
+	rpc     *rpc
+	onQuota func(coderusage.Quota)
 }
 
 // SweepIdle inspects idle sessions at now, cleans up already-ended idle RPC handles, and puts up
@@ -283,14 +290,14 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 		return 0
 	}
 	timeout := m.idleSleepTimeout
-	var ended []*rpc
+	var ended []endedIdleRPC
 	var candidates []sweepCandidate
 	for k, s := range m.items {
 		if s == nil || s.busy || s.rpc == nil {
 			continue
 		}
 		if s.rpc.ended() {
-			ended = append(ended, s.rpc)
+			ended = append(ended, endedIdleRPC{rpc: s.rpc, onQuota: s.onQuota})
 			s.rpc = nil
 			s.sleeping = s.sessionID() != ""
 			continue
@@ -308,6 +315,7 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 			k:          k,
 			s:          s,
 			rpc:        s.rpc,
+			onQuota:    s.onQuota,
 			pid:        s.rpc.pid(),
 			lastUsedAt: s.lastUsedAt,
 		})
@@ -315,8 +323,8 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 	procSnapFn := m.procSnapshot
 	m.mu.Unlock()
 
-	for _, r := range ended {
-		r.closeWithIdleGrace(idleSleepExitGrace, nil)
+	for _, item := range ended {
+		closeRPCWithClaudeDrainGrace(item.rpc, idleSleepExitGrace, nil, item.onQuota)
 	}
 	if len(candidates) == 0 {
 		return 0
@@ -362,10 +370,11 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 		}
 		if cand.rpc.ended() {
 			dead := cand.s.rpc
+			onQuota := cand.s.onQuota
 			cand.s.rpc = nil
 			cand.s.sleeping = cand.s.sessionID() != ""
 			m.mu.Unlock()
-			dead.closeWithIdleGrace(idleSleepExitGrace, nil)
+			closeRPCWithClaudeDrainGrace(dead, idleSleepExitGrace, nil, onQuota)
 			continue
 		}
 		if cand.s.lastUsedAt.IsZero() || now.Sub(cand.s.lastUsedAt) < m.idleSleepTimeout ||
@@ -376,6 +385,7 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 		}
 
 		toClose := cand.s.rpc
+		onQuota := cand.s.onQuota
 		cand.s.rpc = nil
 		cand.s.sleeping = true
 		cand.s.sleepClosing = true
@@ -389,7 +399,7 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 		cand.s.finished = done
 		m.mu.Unlock()
 
-		toClose.closeWithIdleGrace(idleSleepExitGrace, cancelGrace)
+		closeRPCWithClaudeDrainGrace(toClose, idleSleepExitGrace, cancelGrace, onQuota)
 
 		m.mu.Lock()
 		delete(m.draining, cand.s)

@@ -13,7 +13,7 @@ import (
 func CoderSessionRunner(sessions *codersessions.Sessions, scope string, canAsk bool, ask AskUserFunc) func(context.Context, agent.CoderRequest) (string, error) {
 	return func(ctx context.Context, request agent.CoderRequest) (string, error) {
 		req := codersessions.Request{Backend: request.Backend, Command: request.Command, Env: request.Env, CWD: request.CWD, Task: request.Task,
-			BypassApprovals: !canAsk || request.BypassApprovals, CanAsk: canAsk, PerCWD: true, Process: request.Process, Report: request.Report,
+			BypassApprovals: !canAsk || request.BypassApprovals, CanAsk: canAsk, PerCWD: true, Process: request.Process, Quota: request.Quota, Report: request.Report,
 			Progress: func(status string) {
 				if request.Progress != nil {
 					request.Progress(status, status+"\n", status)

@@ -190,6 +190,70 @@ func parseDirectCoderJobToolArgs(raw string) map[string]any {
 	return map[string]any{"input": raw}
 }
 
+type awarenessCoderUsageWriter struct {
+	path   string
+	logger *slog.Logger
+	mu     sync.Mutex
+	rec    *coderusage.Recorder
+	closed bool
+}
+
+func (w *awarenessCoderUsageWriter) saveQuota(ctx context.Context, quota coderusage.Quota) {
+	if w == nil || strings.TrimSpace(w.path) == "" || strings.TrimSpace(quota.Backend) == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		recordAwarenessCoderUsage(ctx, w.path, w.logger, coderusage.Run{}, &quota)
+		return
+	}
+	if w.rec == nil {
+		w.rec = coderusage.NewRecorder(w.path, w.logger)
+	}
+	if w.rec != nil {
+		w.rec.SaveQuota(ctx, quota)
+	}
+}
+
+func (w *awarenessCoderUsageWriter) recordTurn(ctx context.Context, run coderusage.Run, quota *coderusage.Quota) {
+	if w == nil || strings.TrimSpace(w.path) == "" || (run.Empty() && quota == nil) {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		recordAwarenessCoderUsage(ctx, w.path, w.logger, run, quota)
+		return
+	}
+	if w.rec == nil {
+		w.rec = coderusage.NewRecorder(w.path, w.logger)
+	}
+	if w.rec == nil {
+		return
+	}
+	if !run.Empty() {
+		w.rec.RecordRun(ctx, run)
+	}
+	if quota != nil {
+		w.rec.SaveQuota(ctx, *quota)
+	}
+}
+
+func (w *awarenessCoderUsageWriter) close() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.closed = true
+	rec := w.rec
+	w.rec = nil
+	w.mu.Unlock()
+	if rec != nil {
+		_ = rec.Close()
+	}
+}
+
 func recordAwarenessCoderUsage(ctx context.Context, usageDBPath string, logger *slog.Logger, run coderusage.Run, quota *coderusage.Quota) {
 	if strings.TrimSpace(usageDBPath) == "" || (run.Empty() && quota == nil) {
 		return
@@ -328,6 +392,12 @@ func runDirectCoderAwarenessTask(ctx context.Context, d Dependencies, opts aware
 	eventSink, _ := agent.EventSinkFromContext(runCtx)
 	directProgress, hasDirectProgress := progress.(directTextProgress)
 
+	usageWriter := &awarenessCoderUsageWriter{
+		path:   d.RuntimePaths.UsageDBPath,
+		logger: opts.Logger,
+	}
+	defer usageWriter.close()
+
 	var (
 		coderSessions  codersessions.Sessions
 		streamMu       sync.Mutex
@@ -351,6 +421,9 @@ func runDirectCoderAwarenessTask(ctx context.Context, d Dependencies, opts aware
 		CanAsk:          false,
 		Process: func(pid int) {
 			proctrack.AddRoot(runCtx, proctrack.Root{PID: pid, Kind: proctrack.KindCoder, Program: backend})
+		},
+		Quota: func(quota coderusage.Quota) {
+			usageWriter.saveQuota(runCtx, quota)
 		},
 		Report: func(run coderusage.Run, quota *coderusage.Quota) {
 			turnRan = true
@@ -493,7 +566,7 @@ func runDirectCoderAwarenessTask(ctx context.Context, d Dependencies, opts aware
 			}
 		}
 	}
-	recordAwarenessCoderUsage(runCtx, d.RuntimePaths.UsageDBPath, opts.Logger, usageRun, usageQuota)
+	usageWriter.recordTurn(runCtx, usageRun, usageQuota)
 
 	if err != nil {
 		return "", err

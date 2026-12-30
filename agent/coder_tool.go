@@ -49,6 +49,8 @@ type CoderRequest struct {
 	Progress func(summary, text, step string)
 	// Process reports the OS PID of the CLI used for this task.
 	Process func(pid int)
+	// Quota hears subscription quota updates immediately when emitted during or between turns.
+	Quota func(quota coderusage.Quota)
 	// Report hears, once the task has ended, what it used and the quota the CLI reported (Claude
 	// Code and Codex report one; nil otherwise). A run that failed for lack of a sign-in says so
 	// in Run.NotSignedIn.
@@ -196,6 +198,13 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 		RunFunc: func(runCtx context.Context) (*SubtaskResult, error) {
 			var run coderusage.Run
 			var quota *coderusage.Quota
+			req.Quota = func(q coderusage.Quota) {
+				if t.deps.Usage != nil {
+					if recorder := t.deps.Usage(); recorder != nil {
+						recorder.SaveQuota(runCtx, q)
+					}
+				}
+			}
 			req.Report = func(r coderusage.Run, q *coderusage.Quota) { run, quota = r, q }
 			req.Process = func(pid int) {
 				RecordWorkerProcess(runCtx, req.Backend, pid)

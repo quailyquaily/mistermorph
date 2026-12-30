@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
@@ -42,7 +43,7 @@ func coderSessionRunner(sessions *codersessions.Sessions) func(context.Context, 
 	return func(ctx context.Context, request CoderRequest) (string, error) {
 		return sessions.Run(ctx, "run", codersessions.Request{
 			Backend: request.Backend, Command: request.Command, Env: request.Env, CWD: request.CWD, Task: request.Task,
-			BypassApprovals: true, Process: request.Process, Report: request.Report,
+			BypassApprovals: true, Process: request.Process, Quota: request.Quota, Report: request.Report,
 			Progress: func(status string) { request.Progress(status, status+"\n", status) },
 			Note:     func(text string) { request.Progress("", text+"\n", "") },
 		})
@@ -404,5 +405,102 @@ func TestCoderCopilotRunReadsAndPersistsQuota(t *testing.T) {
 	}
 	if notSignedReads != 0 {
 		t.Fatalf("notSignedReads = %d, want 0", notSignedReads)
+	}
+}
+
+func TestCoderToolPersistsAndMergesMidTurnClaudeQuotaBeforeCompletion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake shell executable uses /bin/sh")
+	}
+	binDir := t.TempDir()
+	writeFakeCoderExecutable(t, binDir, "claude", `while IFS= read -r line; do
+  cat <<'JSON'
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000099"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.44,"resetsAt":4102444800,"status":"allowed"}}}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"working"}]},"parent_tool_use_id":null}
+JSON
+  sleep 60
+done
+`)
+	usagePath := filepath.Join(t.TempDir(), "usage.db")
+	store, err := llmstats.OpenUsageStore(context.Background(), usagePath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	pct := func(v float64) *float64 { return &v }
+	if err := coderusage.StoreQuota(context.Background(), store, coderusage.Quota{
+		Backend:    coderusage.BackendClaude,
+		Plan:       "max",
+		Status:     coderusage.StatusWarning,
+		ObservedAt: "2026-11-13T09:00:00Z",
+		Source:     coderusage.SourceRead,
+		Windows: []coderusage.Window{
+			{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pct(10), ResetsAt: "2099-12-31T00:00:00Z", Status: coderusage.StatusAllowed},
+			{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pct(20), ResetsAt: "2099-12-31T00:00:00Z", Status: coderusage.StatusAllowed},
+			{Kind: "seven_day_opus", WindowMinutes: 10080, UsedPercent: pct(85), ResetsAt: "2099-12-31T00:00:00Z", Status: coderusage.StatusWarning},
+			{Kind: "extra_usage", WindowMinutes: 43200, UsedPercent: pct(12), Status: coderusage.StatusAllowed},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := coderusage.NewRecorder(usagePath, nil)
+	defer func() { _ = recorder.Close() }()
+	var sessions codersessions.Sessions
+	defer sessions.Close()
+
+	tool := newCoderTool(coderToolDeps{
+		Runner:      &execDirectSubtaskRunner{},
+		RunSessions: coderSessionRunner(&sessions),
+		Env:         shellenv.CoderEnv{PathExtra: []string{binDir}},
+		Usage:       func() *coderusage.Recorder { return recorder },
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	cwd := t.TempDir()
+	go func() {
+		defer close(done)
+		_, _ = tool.Execute(ctx, map[string]any{"coder": "claude", "task": "long task", "cwd": cwd})
+	}()
+
+	// Poll usage.db while the turn is still running (before cancel / completion).
+	deadline := time.Now().Add(5 * time.Second)
+	var midTurn coderusage.Quota
+	for time.Now().Before(deadline) {
+		quotas, err := coderusage.LoadQuotas(context.Background(), store)
+		if err == nil && len(quotas) == 1 && len(quotas[0].Windows) == 4 && *quotas[0].Windows[0].UsedPercent == 44 {
+			midTurn = quotas[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if midTurn.Backend != coderusage.BackendClaude || midTurn.Plan != "max" || midTurn.Status != coderusage.StatusWarning {
+		t.Fatalf("mid-turn usage.db quota = %+v", midTurn)
+	}
+	select {
+	case <-done:
+		t.Fatal("turn finished before mid-turn assertion")
+	default:
+	}
+
+	// Cancel mid-turn and confirm merged quota remains intact in usage.db.
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for canceled coder tool call")
+	}
+	quotas, err := coderusage.LoadQuotas(context.Background(), store)
+	if err != nil || len(quotas) != 1 {
+		t.Fatalf("post-cancel LoadQuotas = %+v, %v", quotas, err)
+	}
+	after := quotas[0]
+	if after.Plan != "max" || after.Status != coderusage.StatusWarning || len(after.Windows) != 4 ||
+		*after.Windows[0].UsedPercent != 44 || after.Windows[2].Kind != "seven_day_opus" || after.Windows[3].Kind != "extra_usage" {
+		t.Fatalf("post-cancel quota = %+v", after)
 	}
 }

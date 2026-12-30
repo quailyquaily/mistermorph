@@ -400,6 +400,12 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 		}
 	}
 
+	usageWriter := &directCoderUsageWriter{
+		path:   generation.paths.UsageDBPath,
+		logger: generation.logger,
+	}
+	defer usageWriter.close()
+
 	sessReq := codersessions.Request{
 		Backend:         backend,
 		Command:         command,
@@ -414,6 +420,9 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 			proctrack.AddRoot(ctx, proctrack.Root{PID: pid, Kind: proctrack.KindCoder, Program: backend})
 		},
 		Session: persistSessionID,
+		Quota: func(quota coderusage.Quota) {
+			usageWriter.saveQuota(ctx, quota)
+		},
 		Report: func(run coderusage.Run, quota *coderusage.Quota) {
 			turnRan = true
 			usageRun = run
@@ -591,7 +600,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 			}
 		}
 	}
-	recordDirectCoderUsage(ctx, generation.paths.UsageDBPath, generation.logger, usageRun, usageQuota)
+	usageWriter.recordTurn(ctx, usageRun, usageQuota)
 
 	var turnUsage *plugins.Usage
 	if !usageRun.Empty() {
@@ -653,6 +662,70 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 		})
 	}
 	return final, agentCtx, nil
+}
+
+type directCoderUsageWriter struct {
+	path   string
+	logger *slog.Logger
+	mu     sync.Mutex
+	rec    *coderusage.Recorder
+	closed bool
+}
+
+func (w *directCoderUsageWriter) saveQuota(ctx context.Context, quota coderusage.Quota) {
+	if w == nil || strings.TrimSpace(w.path) == "" || strings.TrimSpace(quota.Backend) == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		recordDirectCoderUsage(ctx, w.path, w.logger, coderusage.Run{}, &quota)
+		return
+	}
+	if w.rec == nil {
+		w.rec = coderusage.NewRecorder(w.path, w.logger)
+	}
+	if w.rec != nil {
+		w.rec.SaveQuota(ctx, quota)
+	}
+}
+
+func (w *directCoderUsageWriter) recordTurn(ctx context.Context, run coderusage.Run, quota *coderusage.Quota) {
+	if w == nil || strings.TrimSpace(w.path) == "" || (run.Empty() && quota == nil) {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		recordDirectCoderUsage(ctx, w.path, w.logger, run, quota)
+		return
+	}
+	if w.rec == nil {
+		w.rec = coderusage.NewRecorder(w.path, w.logger)
+	}
+	if w.rec == nil {
+		return
+	}
+	if !run.Empty() {
+		w.rec.RecordRun(ctx, run)
+	}
+	if quota != nil {
+		w.rec.SaveQuota(ctx, *quota)
+	}
+}
+
+func (w *directCoderUsageWriter) close() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.closed = true
+	rec := w.rec
+	w.rec = nil
+	w.mu.Unlock()
+	if rec != nil {
+		_ = rec.Close()
+	}
 }
 
 func recordDirectCoderUsage(ctx context.Context, usageDBPath string, logger *slog.Logger, run coderusage.Run, quota *coderusage.Quota) {

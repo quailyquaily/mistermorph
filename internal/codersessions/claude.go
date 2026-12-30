@@ -228,10 +228,11 @@ type claudeTask struct {
 	subStreamedText     map[string]bool
 	subStreamedThinking map[string]bool
 
-	models  []coderusage.ModelUsage
-	turns   int
-	quota   *coderusage.Quota
-	failure error
+	models       []coderusage.ModelUsage
+	turns        int
+	quota        *coderusage.Quota
+	emittedQuota quotaDedupe
+	failure      error
 }
 
 func (t *claudeTask) answer() string {
@@ -683,7 +684,49 @@ func (t *claudeTask) setStep(step string) {
 func (t *claudeTask) rateLimit(p map[string]any) {
 	info, _ := p["rate_limit_info"].(map[string]any)
 	if quota, ok := coderusage.ParseClaudeRateLimit(info, time.Now()); ok {
-		t.quota = &quota
+		stored := cloneCoderQuota(quota)
+		t.quota = &stored
+		if t.req.Quota != nil && t.emittedQuota.shouldEmit(quota) {
+			t.req.Quota(cloneCoderQuota(quota))
+		}
+	}
+}
+
+func closeRPCWithClaudeDrain(r *rpc, onQuota func(coderusage.Quota)) {
+	closeRPCWithClaudeDrainGrace(r, 0, nil, onQuota)
+}
+
+func closeRPCWithClaudeDrainGrace(r *rpc, idleGrace time.Duration, cancelIdleGrace <-chan struct{}, onQuota func(coderusage.Quota)) {
+	if r == nil {
+		return
+	}
+	var dedupe quotaDedupe
+	drainClaudeRateLimits(r, onQuota, &dedupe)
+	r.closeWithIdleGrace(idleGrace, cancelIdleGrace)
+	drainClaudeRateLimits(r, onQuota, &dedupe)
+}
+
+func drainClaudeRateLimits(r *rpc, onQuota func(coderusage.Quota), dedupe *quotaDedupe) {
+	if r == nil || onQuota == nil {
+		return
+	}
+	for {
+		select {
+		case m, ok := <-r.messages:
+			if !ok || len(m.line) == 0 {
+				return
+			}
+			var p map[string]any
+			if json.Unmarshal(m.line, &p) != nil || claudeString(p, "type") != "rate_limit_event" {
+				continue
+			}
+			info, _ := p["rate_limit_info"].(map[string]any)
+			if quota, ok := coderusage.ParseClaudeRateLimit(info, time.Now()); ok && (dedupe == nil || dedupe.shouldEmit(quota)) {
+				onQuota(cloneCoderQuota(quota))
+			}
+		default:
+			return
+		}
 	}
 }
 

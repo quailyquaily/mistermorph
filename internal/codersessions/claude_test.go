@@ -288,6 +288,15 @@ func fakeClaude() {
 			os.Exit(7)
 		case "wait":
 			say("Working on it.")
+		case "quota-midturn-wait":
+			write(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "allowed", "rateLimitType": "five_hour", "unifiedWindows": map[string]any{
+				"five_hour": map[string]any{"utilization": 0.35, "resetsAt": 4102444800, "status": "allowed"}}}})
+			// Back-to-back identical Status + Windows should be deduplicated within the task.
+			write(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "allowed", "rateLimitType": "five_hour", "unifiedWindows": map[string]any{
+				"five_hour": map[string]any{"utilization": 0.35, "resetsAt": 4102444800, "status": "allowed"}}}})
+			write(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "allowed_warning", "rateLimitType": "five_hour", "unifiedWindows": map[string]any{
+				"five_hour": map[string]any{"utilization": 0.88, "resetsAt": 4102444800, "status": "allowed_warning"}}}})
+			say("Working on long task.")
 		case "silent":
 		case "die":
 			say("About to stop.")
@@ -766,4 +775,135 @@ func TestInstalledClaudeSession(t *testing.T) {
 	}
 	t.Logf("quota: %+v", quota)
 	sessions.Reset("run")
+}
+
+func TestClaudeMidTurnQuotaCallbackDedupeAndCancel(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+
+	req, _ := claudeRequest(t, "quota-midturn-wait")
+	emitted := make(chan coderusage.Quota, 8)
+	var reported *coderusage.Quota
+	req.Quota = func(q coderusage.Quota) {
+		// Verify callback runs inside enterCallback/leaveCallback (re-entrancy safe).
+		_ = sessions.ActiveCWDs()
+		emitted <- q
+	}
+	req.Report = func(_ coderusage.Run, q *coderusage.Quota) {
+		reported = q
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := sessions.Run(ctx, "run", req)
+		done <- err
+	}()
+
+	var got []coderusage.Quota
+	for len(got) < 2 {
+		select {
+		case q := <-emitted:
+			got = append(got, q)
+		case err := <-done:
+			t.Fatalf("Run finished early before mid-turn quota callbacks: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for mid-turn quota callbacks; got %d", len(got))
+		}
+	}
+
+	// Ensure the turn is still in-flight (before result) and the duplicate 35% frame was skipped.
+	select {
+	case extra := <-emitted:
+		t.Fatalf("unexpected duplicate/extra quota emission: %+v", extra)
+	case err := <-done:
+		t.Fatalf("Run finished unexpectedly while waiting: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if *got[0].Windows[0].UsedPercent != 35 || got[0].Status != coderusage.StatusAllowed || got[0].Source != coderusage.SourceRun {
+		t.Fatalf("first mid-turn quota = %+v", got[0])
+	}
+	if *got[1].Windows[0].UsedPercent != 88 || got[1].Status != coderusage.StatusWarning {
+		t.Fatalf("second mid-turn quota = %+v", got[1])
+	}
+
+	// Cancel turn before completion; mid-turn quota emissions and final Report quota both stand.
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected cancellation error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for canceled turn to exit")
+	}
+	if reported == nil || *reported.Windows[0].UsedPercent != 88 || reported.Status != coderusage.StatusWarning {
+		t.Fatalf("reported quota after cancel = %+v", reported)
+	}
+}
+
+func TestClaudeBetweenTaskQuotaCallback(t *testing.T) {
+	t.Run("next task drains and emits immediately before completion", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req, _ := claudeRequest(t, "late")
+		if out, err := sessions.Run(context.Background(), "run", req); err != nil || out != "on time" {
+			t.Fatalf("first turn: out=%q err=%v", out, err)
+		}
+		s := testSession(t, &sessions, "run", "claude")
+		deadline := time.Now().Add(5 * time.Second)
+		for len(s.rpc.messages) < 2 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		emitted := make(chan coderusage.Quota, 4)
+		req.Task = "wait"
+		req.Quota = func(q coderusage.Quota) { emitted <- q }
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := sessions.Run(ctx, "run", req)
+			done <- err
+		}()
+
+		select {
+		case q := <-emitted:
+			if q.Status != coderusage.StatusWarning || len(q.Windows) != 1 || *q.Windows[0].UsedPercent != 95 {
+				t.Fatalf("between-task quota = %+v", q)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for between-task quota emission")
+		}
+		cancel()
+		<-done
+	})
+
+	t.Run("warm process closing drains trailing between-task quota without next task", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		req, _ := claudeRequest(t, "late")
+		emitted := make(chan coderusage.Quota, 4)
+		req.Quota = func(q coderusage.Quota) { emitted <- q }
+		if out, err := sessions.Run(context.Background(), "run", req); err != nil || out != "on time" {
+			t.Fatalf("first turn: out=%q err=%v", out, err)
+		}
+		s := testSession(t, &sessions, "run", "claude")
+		deadline := time.Now().Add(5 * time.Second)
+		for len(s.rpc.messages) < 2 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		sessions.Close()
+		select {
+		case q := <-emitted:
+			if q.Status != coderusage.StatusWarning || len(q.Windows) != 1 || *q.Windows[0].UsedPercent != 95 {
+				t.Fatalf("drained quota on close = %+v", q)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("expected trailing between-task quota to be emitted when warm process closed")
+		}
+	})
 }
