@@ -69,7 +69,7 @@ Generic constructor: `BuildConversationKey(channel, id)`.
 
 Channel-specific formats and constructors:
 - Console: `console:<topic_id>`
-- Telegram chat / forum topic: `tg:<chat_id>` or `tg:<chat_id>_<thread_id>` (`BuildTelegramChatConversationKey`, `BuildTelegramTopicConversationKey`, `ParseTelegramConversationKey`; note `tg:@<username>` is not valid for delivery)
+- Telegram chat / forum topic: `tg:<chat_id>` or `tg:<chat_id>_<thread_id>` (`BuildTelegramChatConversationKey`, `BuildTelegramTopicConversationKey`, `ParseTelegramConversationKey`, which also reads the Telegram channel's `tg:<chat_id>/<thread_id>`; note `tg:@<username>` is not valid for delivery)
 - Slack channel: `slack:<team_id>:<channel_id>` (`BuildSlackChannelConversationKey` avoids cross-team collisions)
 - LINE chat: `line:<chat_id>`
 - Lark chat: `lark:<chat_id>`

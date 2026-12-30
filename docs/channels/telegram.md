@@ -41,7 +41,7 @@ TELEGRAM_BOT_TOKEN="123456:ABC-..." morph telegram
 morph plugins channel telegram
 ```
 
-`morph telegram` is a short form of `morph plugins channel telegram` that keeps the flags of earlier versions: `--telegram-bot-token`, `--telegram-allowed-chat-id`, `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`, `--inspect-prompt`, and `--inspect-request`.
+`morph telegram` runs the built-in `channel-telegram` plugin—always the one the program carries, never a folder of that name in the current directory—as `morph plugins channel telegram` does, and keeps the flags of earlier versions: `--telegram-bot-token`, `--telegram-allowed-chat-id`, `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`, `--inspect-prompt`, and `--inspect-request`.
 
 With the plugin's own command, pass overrides and runtime flags directly:
 
@@ -75,9 +75,15 @@ If private messages work while group mentions produce no logs at all, the group 
 - **Tools**: tasks in Telegram can call `message_react` (an emoji reaction, from the set Telegram accepts from bots), `send_file`, `send_photo`, `send_voice`, and `ask_user`.
 - **Approvals and questions**: a tool call that needs confirmation is posted with inline **Approve** and **Deny** buttons, and an `ask_user` question with one button per choice. A button of a question that is already answered replies "This question is closed."
 
+- **Updates that cannot be handled**: an update the runtime could not take (a full conversation queue, a send that failed) is kept in the plugin's storage and tried again—after 1 s, 2 s, 4 s, up to once a minute—across restarts too. Later messages of the same chat wait behind it; other chats go on. The place in the bot's update queue moves past an update only once it is handled or kept this way. The plugin keeps up to 200 updates; with more, it stops moving its place and Telegram holds the rest. A kept update that still fails after 24 hours (as long as Telegram itself keeps an update) is dropped and logged.
+
 ## Contacts
 
-Telegram chats are stored as `tg:<chat_id>`, and public usernames can be addressed as `tg:@<username>`. `contacts_send` and heartbeat notifications reach `tg:<chat_id>`, `tg:<chat_id>/<thread_id>` (a forum topic), or `tg:@<username>`. While the channel runs, they are sent through it; otherwise they go straight to the Bot API with the same token.
+Telegram chats are stored as `tg:<chat_id>`, and public usernames can be addressed as `tg:@<username>`. `contacts_send` and heartbeat notifications reach `tg:<chat_id>`, `tg:<chat_id>/<thread_id>` (a forum topic; `tg:<chat_id>_<thread_id>` is read the same), or `tg:@<username>`. While the channel runs, they are sent through it; otherwise they go straight to the Bot API with the same token.
+
+A person who writes to the bot becomes the contact `tg:<user_id>`, with their username (so `tg:@<username>` finds them), their private chat, and the groups they wrote in.
+
+`contacts_send` can send a file from the workspace or from `file_cache_dir`. The channel plugin itself reads files under `file_cache_dir` only; a workspace file is handed to it as a copy under `<file_cache_dir>/telegram/outbound/`, removed once the send is over.
 
 ## Settings from before the plugin
 
@@ -85,7 +91,7 @@ A setting that is not saved in the plugin is read from the keys the Go runtime u
 
 | Plugin setting | Read from |
 | --- | --- |
-| `bot_token` | `telegram.bot_token`, then `MISTER_MORPH_TELEGRAM_BOT_TOKEN`, then `TELEGRAM_BOT_TOKEN` |
+| `bot_token` | `telegram.bot_token` as the config holds it, then `MISTER_MORPH_TELEGRAM_BOT_TOKEN`, then `TELEGRAM_BOT_TOKEN` |
 | `allowed_chat_ids` | `telegram.allowed_chat_ids` |
 | `group_trigger_mode` | `telegram.group_trigger_mode` (when set) |
 | `poll_timeout_seconds` | `telegram.poll_timeout` (when set) |
