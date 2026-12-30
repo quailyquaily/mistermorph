@@ -20,10 +20,11 @@ var (
 )
 
 type includeCandidate struct {
-	rel  string
-	src  string
-	dst  string
-	info os.FileInfo
+	rel           string
+	src           string
+	dst           string
+	info          os.FileInfo
+	symlinkTarget string
 }
 
 type stagedDirMode struct {
@@ -168,6 +169,27 @@ func materializeWorktreeInclude(ctx context.Context, repoRoot, worktreeDir, work
 			continue
 		}
 
+		var expanded []includeCandidate
+		for _, cand := range valid {
+			// Never overwrite an existing file, symlink, or directory; when both source and destination
+			// are real directories, fill in missing descendants without clobbering existing entries.
+			if dstInfo, lerr := os.Lstat(cand.dst); lerr == nil {
+				if cand.info.IsDir() && dstInfo.IsDir() && dstInfo.Mode()&os.ModeSymlink == 0 {
+					subCands, subWarnings := collectMissingIncludeDescendants(worktreeDir, cand)
+					warnings = append(warnings, subWarnings...)
+					expanded = append(expanded, subCands...)
+				}
+				continue
+			} else if !os.IsNotExist(lerr) {
+				warnings = append(warnings, fmt.Sprintf(".worktreeinclude: stat destination %s failed: %v", filepath.ToSlash(cand.rel), lerr))
+				continue
+			}
+			expanded = append(expanded, cand)
+		}
+		if len(expanded) == 0 {
+			continue
+		}
+
 		var (
 			pending         []measuredIncludeCandidate
 			patChargedBytes int64
@@ -175,8 +197,7 @@ func materializeWorktreeInclude(ctx context.Context, repoRoot, worktreeDir, work
 			measureErr      error
 			walkLimit       = budget.entryWalkLimit()
 		)
-		for _, cand := range valid {
-			// Skip silently if an earlier parent directory pattern already materialized dst.
+		for _, cand := range expanded {
 			if _, lerr := os.Lstat(cand.dst); lerr == nil {
 				continue
 			} else if !os.IsNotExist(lerr) {
@@ -239,7 +260,7 @@ func materializeWorktreeInclude(ctx context.Context, repoRoot, worktreeDir, work
 			if _, lerr := os.Lstat(mc.cand.dst); lerr == nil {
 				continue
 			}
-			if mc.tryCOW {
+			if mc.tryCOW && mc.cand.symlinkTarget == "" {
 				st, cowErr := stageEntry(worktreeDir, mc.cand, true, cloneCOW)
 				if cowErr == nil {
 					st.chargedBytes = 0
@@ -550,6 +571,86 @@ func removeCreatedParents(created []string) {
 	}
 }
 
+func collectMissingIncludeDescendants(worktreeDir string, root includeCandidate) ([]includeCandidate, []string) {
+	treeSrcRoot := filepath.Clean(root.src)
+	treeSrcReal := treeSrcRoot
+	if resolved, err := filepath.EvalSymlinks(treeSrcRoot); err == nil {
+		treeSrcReal = filepath.Clean(resolved)
+	}
+	treeDstRoot := filepath.Clean(root.dst)
+
+	var (
+		out      []includeCandidate
+		warnings []string
+	)
+	var walk func(curSrc, curDst, curRel string)
+	walk = func(curSrc, curDst, curRel string) {
+		entries, err := os.ReadDir(curSrc)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf(".worktreeinclude: read %s failed: %v", filepath.ToSlash(curRel), err))
+			return
+		}
+		for _, de := range entries {
+			name := de.Name()
+			childSrc := filepath.Join(curSrc, name)
+			childDst := filepath.Join(curDst, name)
+			childRel := filepath.Join(curRel, name)
+			if !pathutil.IsWithinDir(worktreeDir, childDst) {
+				continue
+			}
+			srcInfo, err := os.Lstat(childSrc)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf(".worktreeinclude: stat %s failed: %v", filepath.ToSlash(childRel), err))
+				continue
+			}
+			dstInfo, dstErr := os.Lstat(childDst)
+			if dstErr == nil {
+				if srcInfo.IsDir() && dstInfo.IsDir() && dstInfo.Mode()&os.ModeSymlink == 0 {
+					walk(childSrc, childDst, childRel)
+				}
+				continue
+			}
+			if !os.IsNotExist(dstErr) {
+				warnings = append(warnings, fmt.Sprintf(".worktreeinclude: stat destination %s failed: %v", filepath.ToSlash(childRel), dstErr))
+				continue
+			}
+			mode := srcInfo.Mode()
+			switch {
+			case mode&os.ModeSymlink != 0:
+				target, ok, warn := checkInternalSymlink(treeSrcRoot, treeSrcReal, childSrc, childRel)
+				if !ok {
+					if warn != "" {
+						warnings = append(warnings, warn)
+					}
+					continue
+				}
+				resolvedDstLex := filepath.Clean(filepath.Join(curDst, target))
+				if resolvedDstLex != treeDstRoot && !pathutil.IsWithinDir(treeDstRoot, resolvedDstLex) {
+					continue
+				}
+				out = append(out, includeCandidate{
+					rel:           childRel,
+					src:           childSrc,
+					dst:           childDst,
+					info:          srcInfo,
+					symlinkTarget: target,
+				})
+			case srcInfo.IsDir(), mode.IsRegular():
+				out = append(out, includeCandidate{
+					rel:  childRel,
+					src:  childSrc,
+					dst:  childDst,
+					info: srcInfo,
+				})
+			default:
+				warnings = append(warnings, fmt.Sprintf(".worktreeinclude: skipped special file %s", filepath.ToSlash(childRel)))
+			}
+		}
+	}
+	walk(root.src, root.dst, root.rel)
+	return out, warnings
+}
+
 func stageEntry(worktreeDir string, cand includeCandidate, useCOW bool, cloneCOW func(src, dst string, mode os.FileMode) error) (stagedIncludeEntry, error) {
 	if useCOW && cloneCOW == nil {
 		cloneCOW = cloneRegularFileCOW
@@ -558,6 +659,37 @@ func stageEntry(worktreeDir string, cand includeCandidate, useCOW bool, cloneCOW
 	createdParents, err := mkdirParentsTracked(worktreeDir, parentDir)
 	if err != nil {
 		return stagedIncludeEntry{}, err
+	}
+
+	if cand.symlinkTarget != "" {
+		stageDir, err := os.MkdirTemp(parentDir, ".cow-stage-*")
+		if err != nil {
+			removeCreatedParents(createdParents)
+			return stagedIncludeEntry{}, err
+		}
+		cleanup := func(aborted bool) {
+			makeTreeWritable(stageDir)
+			_ = os.RemoveAll(stageDir)
+			if aborted {
+				removeCreatedParents(createdParents)
+			}
+		}
+		stageLink := filepath.Join(stageDir, "link")
+		if err := os.Symlink(cand.symlinkTarget, stageLink); err != nil {
+			cleanup(true)
+			return stagedIncludeEntry{}, err
+		}
+		return stagedIncludeEntry{
+			cand:           cand,
+			createdParents: createdParents,
+			commitFn: func() error {
+				if _, err := os.Lstat(cand.dst); err == nil {
+					return nil
+				}
+				return os.Rename(stageLink, cand.dst)
+			},
+			cleanupFn: cleanup,
+		}, nil
 	}
 
 	if cand.info.Mode().IsRegular() {
@@ -589,6 +721,9 @@ func stageEntry(worktreeDir string, cand includeCandidate, useCOW bool, cloneCOW
 			cand:           cand,
 			createdParents: createdParents,
 			commitFn: func() error {
+				if _, err := os.Lstat(cand.dst); err == nil {
+					return nil
+				}
 				return os.Rename(stageFile, cand.dst)
 			},
 			cleanupFn: cleanup,
@@ -701,6 +836,9 @@ func stageEntry(worktreeDir string, cand includeCandidate, useCOW bool, cloneCOW
 		warnings:       warnings,
 		createdParents: createdParents,
 		commitFn: func() error {
+			if _, err := os.Lstat(cand.dst); err == nil {
+				return nil
+			}
 			if err := os.Rename(stageDir, cand.dst); err != nil {
 				return err
 			}

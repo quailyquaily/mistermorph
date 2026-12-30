@@ -335,3 +335,118 @@ func TestManagedWorktreesActiveCheckCoversIncognitoAndPaginatedTasks(t *testing.
 	}
 	h.client.ok("DELETE", "/workspace/worktrees/"+wtPaged.ID, nil, nil)
 }
+
+func TestManagedWorktreesUntrustedCreateInheritAndTrustHTTP(t *testing.T) {
+	h := newSoloHarness(t)
+	repo := initConsoleTestGitRepo(t, "")
+
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".env\n.env.local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".worktreeinclude"), []byte(".env\n.env.local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"add", ".gitignore", ".worktreeinclude"},
+		{"commit", "-qm", "add worktreeinclude"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("REPO_ENV=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".env.local"), []byte("REPO_LOCAL=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unknown ID returns 404 NotFound.
+	if status := h.client.request("POST", "/workspace/worktrees/does-not-exist/trust", nil, nil); status != 404 {
+		t.Fatalf("POST /workspace/worktrees/does-not-exist/trust = %d, want 404", status)
+	}
+
+	// Create untrusted worktree via HTTP: skips .worktreeinclude and emits warning.
+	var created daemonruntime.ManagedWorktree
+	if status := h.client.request("POST", "/workspace/worktrees", map[string]any{
+		"workspace_dir":    repo,
+		"title":            "Untrusted HTTP",
+		"untrusted":        true,
+		"untrusted_source": "github:pr/101",
+	}, &created); status != 201 {
+		t.Fatalf("POST /workspace/worktrees (untrusted) = %d, want 201", status)
+	}
+	if !created.Untrusted || created.UntrustedSource != "github:pr/101" {
+		t.Fatalf("created = %+v, want Untrusted=true UntrustedSource=github:pr/101", created)
+	}
+	if !strings.Contains(strings.Join(created.Warnings, "\n"), "untrusted") {
+		t.Fatalf("expected untrusted warning on create, got %v", created.Warnings)
+	}
+	if _, err := os.Lstat(filepath.Join(created.WorktreeDir, ".env")); !os.IsNotExist(err) {
+		t.Fatalf("expected .env skipped while untrusted, got err=%v", err)
+	}
+
+	// Child worktree created from untrusted branch inherits untrusted state over HTTP.
+	var inherited daemonruntime.ManagedWorktree
+	if status := h.client.request("POST", "/workspace/worktrees", map[string]any{
+		"workspace_dir": repo,
+		"base_ref":      created.Branch,
+		"title":         "Inherited HTTP",
+	}, &inherited); status != 201 {
+		t.Fatalf("POST /workspace/worktrees (inherited) = %d, want 201", status)
+	}
+	if !inherited.Untrusted || inherited.UntrustedSource != "github:pr/101" {
+		t.Fatalf("inherited = %+v, want Untrusted=true UntrustedSource=github:pr/101", inherited)
+	}
+
+	// GET /workspace/worktrees exposes untrusted fields and warning on both ManagedWorktree and Inspection.
+	var listResp struct {
+		Worktrees []daemonruntime.ManagedWorktree `json:"worktrees"`
+	}
+	h.client.ok("GET", "/workspace/worktrees", nil, &listResp)
+	var listed *daemonruntime.ManagedWorktree
+	for i := range listResp.Worktrees {
+		if listResp.Worktrees[i].ID == created.ID {
+			listed = &listResp.Worktrees[i]
+			break
+		}
+	}
+	if listed == nil || !listed.Untrusted || listed.UntrustedSource != "github:pr/101" || listed.Inspection == nil {
+		t.Fatalf("listed entry = %+v", listed)
+	}
+	if !listed.Inspection.Untrusted || listed.Inspection.UntrustedSource != "github:pr/101" {
+		t.Fatalf("listed inspection = %+v", listed.Inspection)
+	}
+	if !strings.Contains(strings.Join(listed.Inspection.Warnings, "\n"), "untrusted") {
+		t.Fatalf("expected untrusted warning on listed inspection, got %v", listed.Inspection.Warnings)
+	}
+
+	// Pre-create .env in the worktree to confirm POST .../trust never overwrites existing files.
+	if err := os.WriteFile(filepath.Join(created.WorktreeDir, ".env"), []byte("KEEP_MINE=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var trusted daemonruntime.ManagedWorktree
+	if status := h.client.request("POST", "/workspace/worktrees/"+created.ID+"/trust", nil, &trusted); status != 200 {
+		t.Fatalf("POST /workspace/worktrees/%s/trust = %d, want 200", created.ID, status)
+	}
+	if trusted.Untrusted || trusted.UntrustedSource != "" {
+		t.Fatalf("trusted = %+v, want Untrusted=false UntrustedSource=\"\"", trusted)
+	}
+	if data, err := os.ReadFile(filepath.Join(created.WorktreeDir, ".env")); err != nil || string(data) != "KEEP_MINE=1\n" {
+		t.Fatalf(".env after trust = %q, %v; want preserved existing file", string(data), err)
+	}
+	if data, err := os.ReadFile(filepath.Join(created.WorktreeDir, ".env.local")); err != nil || string(data) != "REPO_LOCAL=1\n" {
+		t.Fatalf(".env.local after trust = %q, %v; want materialized missing file", string(data), err)
+	}
+
+	// Repeated POST .../trust is idempotent (200).
+	var trustedAgain daemonruntime.ManagedWorktree
+	if status := h.client.request("POST", "/workspace/worktrees/"+created.ID+"/trust", nil, &trustedAgain); status != 200 {
+		t.Fatalf("repeat POST /workspace/worktrees/%s/trust = %d, want 200", created.ID, status)
+	}
+	if trustedAgain.Untrusted || trustedAgain.UntrustedSource != "" {
+		t.Fatalf("trustedAgain = %+v", trustedAgain)
+	}
+}

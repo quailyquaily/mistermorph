@@ -135,9 +135,11 @@ type WorkspaceKnownChangeFunc func(ctx context.Context, dir string) (KnownWorksp
 
 // CreateWorktreeRequest is the JSON body of POST /workspace/worktrees.
 type CreateWorktreeRequest struct {
-	WorkspaceDir string `json:"workspace_dir"`
-	Title        string `json:"title,omitempty"`
-	BaseRef      string `json:"base_ref,omitempty"`
+	WorkspaceDir    string `json:"workspace_dir"`
+	Title           string `json:"title,omitempty"`
+	BaseRef         string `json:"base_ref,omitempty"`
+	Untrusted       bool   `json:"untrusted,omitempty"`
+	UntrustedSource string `json:"untrusted_source,omitempty"`
 }
 
 // WorktreeInspection mirrors workspace.WorktreeInspection for /workspace/worktrees responses.
@@ -151,6 +153,8 @@ type WorktreeInspection struct {
 	BaseRef         string   `json:"base_ref"`
 	BaseSHA         string   `json:"base_sha"`
 	OriginScope     string   `json:"origin_scope,omitempty"`
+	Untrusted       bool     `json:"untrusted,omitempty"`
+	UntrustedSource string   `json:"untrusted_source,omitempty"`
 	DirtyFiles      []string `json:"dirty_files"`
 	DirtyCount      int      `json:"dirty_count"`
 	UnpushedCount   int      `json:"unpushed_count"`
@@ -164,25 +168,28 @@ type WorktreeInspection struct {
 
 // ManagedWorktree describes a managed git worktree over the runtime HTTP API.
 type ManagedWorktree struct {
-	ID           string              `json:"id"`
-	RepoRoot     string              `json:"repo_root"`
-	WorktreeDir  string              `json:"worktree_dir"`
-	WorkspaceDir string              `json:"workspace_dir"`
-	RelSubdir    string              `json:"rel_subdir,omitempty"`
-	Branch       string              `json:"branch"`
-	BaseRef      string              `json:"base_ref"`
-	BaseSHA      string              `json:"base_sha"`
-	OriginScope  string              `json:"origin_scope,omitempty"`
-	CreatedAt    string              `json:"created_at"`
-	LastUsedAt   string              `json:"last_used_at"`
-	Blockers     []string            `json:"blockers,omitempty"`
-	Warnings     []string            `json:"warnings,omitempty"`
-	Inspection   *WorktreeInspection `json:"inspection,omitempty"`
+	ID              string              `json:"id"`
+	RepoRoot        string              `json:"repo_root"`
+	WorktreeDir     string              `json:"worktree_dir"`
+	WorkspaceDir    string              `json:"workspace_dir"`
+	RelSubdir       string              `json:"rel_subdir,omitempty"`
+	Branch          string              `json:"branch"`
+	BaseRef         string              `json:"base_ref"`
+	BaseSHA         string              `json:"base_sha"`
+	OriginScope     string              `json:"origin_scope,omitempty"`
+	Untrusted       bool                `json:"untrusted,omitempty"`
+	UntrustedSource string              `json:"untrusted_source,omitempty"`
+	CreatedAt       string              `json:"created_at"`
+	LastUsedAt      string              `json:"last_used_at"`
+	Blockers        []string            `json:"blockers,omitempty"`
+	Warnings        []string            `json:"warnings,omitempty"`
+	Inspection      *WorktreeInspection `json:"inspection,omitempty"`
 }
 
 type WorktreesListFunc func(ctx context.Context) ([]ManagedWorktree, error)
 type WorktreesCreateFunc func(ctx context.Context, req CreateWorktreeRequest) (ManagedWorktree, error)
 type WorktreesRemoveFunc func(ctx context.Context, id string, force bool) error
+type WorktreesTrustFunc func(ctx context.Context, id string) (ManagedWorktree, error)
 
 type uploadedFile struct {
 	Name      string `json:"name"`
@@ -324,6 +331,7 @@ type WorkspaceRoutes struct {
 	WorktreesList   WorktreesListFunc
 	WorktreesCreate WorktreesCreateFunc
 	WorktreesRemove WorktreesRemoveFunc
+	WorktreesTrust  WorktreesTrustFunc
 }
 
 var (
@@ -350,6 +358,26 @@ func badRequestMessage(err error) (string, bool) {
 	var reqErr badRequestError
 	if errors.As(err, &reqErr) {
 		return strings.TrimSpace(reqErr.msg), true
+	}
+	return "", false
+}
+
+type notFoundError struct {
+	msg string
+}
+
+func (e notFoundError) Error() string {
+	return strings.TrimSpace(e.msg)
+}
+
+func NotFound(msg string) error {
+	return notFoundError{msg: msg}
+}
+
+func notFoundMessage(err error) (string, bool) {
+	var nfErr notFoundError
+	if errors.As(err, &nfErr) {
+		return strings.TrimSpace(nfErr.msg), true
 	}
 	return "", false
 }

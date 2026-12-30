@@ -1662,6 +1662,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			WorktreesList:   r.listManagedWorktrees,
 			WorktreesCreate: r.createManagedWorktree,
 			WorktreesRemove: r.removeManagedWorktree,
+			WorktreesTrust:  r.trustManagedWorktree,
 		},
 		HealthEnabled:       true,
 		RuntimePaths:        paths,

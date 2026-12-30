@@ -37,20 +37,42 @@ func TestWorkspaceWorktreesRoutes(t *testing.T) {
 				}, nil
 			},
 			WorktreesCreate: func(_ context.Context, req CreateWorktreeRequest) (ManagedWorktree, error) {
-				calls = append(calls, fmt.Sprintf("create:%s:%s:%s", req.WorkspaceDir, req.Title, req.BaseRef))
+				calls = append(calls, fmt.Sprintf("create:%s:%s:%s:untrusted=%v:%s", req.WorkspaceDir, req.Title, req.BaseRef, req.Untrusted, req.UntrustedSource))
 				if req.WorkspaceDir == "/bad" {
 					return ManagedWorktree{}, BadRequest("workspace dir does not exist: /bad")
 				}
 				return ManagedWorktree{
-					ID:           "repo-99887766",
-					RepoRoot:     req.WorkspaceDir,
-					WorktreeDir:  "/state/worktrees/repo-99887766",
-					WorkspaceDir: "/state/worktrees/repo-99887766",
-					Branch:       "morph/test-99887766",
-					BaseRef:      "HEAD",
-					BaseSHA:      "cafebabe",
-					OriginScope:  "runtime:http",
+					ID:              "repo-99887766",
+					RepoRoot:        req.WorkspaceDir,
+					WorktreeDir:     "/state/worktrees/repo-99887766",
+					WorkspaceDir:    "/state/worktrees/repo-99887766",
+					Branch:          "morph/test-99887766",
+					BaseRef:         "HEAD",
+					BaseSHA:         "cafebabe",
+					OriginScope:     "runtime:http",
+					Untrusted:       req.Untrusted,
+					UntrustedSource: req.UntrustedSource,
 				}, nil
+			},
+			WorktreesTrust: func(_ context.Context, id string) (ManagedWorktree, error) {
+				calls = append(calls, "trust:"+id)
+				switch id {
+				case "missing":
+					return ManagedWorktree{}, NotFound("worktree \"missing\" is not a managed worktree")
+				case "broken":
+					return ManagedWorktree{}, errors.New("storage offline")
+				default:
+					return ManagedWorktree{
+						ID:           id,
+						RepoRoot:     "/repo",
+						WorktreeDir:  "/state/worktrees/" + id,
+						WorkspaceDir: "/state/worktrees/" + id,
+						Branch:       "morph/" + id,
+						BaseRef:      "HEAD",
+						BaseSHA:      "deadbeef",
+						OriginScope:  "runtime:http",
+					}, nil
+				}
 			},
 			WorktreesRemove: func(_ context.Context, id string, force bool) error {
 				calls = append(calls, fmt.Sprintf("remove:%s:force=%v", id, force))
@@ -94,7 +116,17 @@ func TestWorkspaceWorktreesRoutes(t *testing.T) {
 			token:  "token",
 			status: http.StatusCreated,
 			want:   `"id":"repo-99887766"`,
-			call:   "create:/repo:Feature:main",
+			call:   "create:/repo:Feature:main:untrusted=false:",
+		},
+		{
+			name:   "create untrusted worktree",
+			method: "POST",
+			target: "/workspace/worktrees",
+			body:   `{"workspace_dir":"/repo","untrusted":true,"untrusted_source":" pr:42 "}`,
+			token:  "token",
+			status: http.StatusCreated,
+			want:   `"untrusted":true,"untrusted_source":"pr:42"`,
+			call:   "create:/repo:::untrusted=true:pr:42",
 		},
 		{
 			name:   "create bad dir 400",
@@ -104,7 +136,7 @@ func TestWorkspaceWorktreesRoutes(t *testing.T) {
 			token:  "token",
 			status: http.StatusBadRequest,
 			want:   "does not exist",
-			call:   "create:/bad::",
+			call:   "create:/bad:::untrusted=false:",
 		},
 		{
 			name:   "create missing workspace_dir 400",
@@ -216,6 +248,62 @@ func TestWorkspaceWorktreesRoutes(t *testing.T) {
 			bare:   true,
 			method: "DELETE",
 			target: "/workspace/worktrees/repo-1a2b3c4d",
+			token:  "token",
+			status: http.StatusServiceUnavailable,
+		},
+		{
+			name:   "trust worktree 200",
+			method: "POST",
+			target: "/workspace/worktrees/repo-1a2b3c4d/trust",
+			token:  "token",
+			status: http.StatusOK,
+			want:   `"id":"repo-1a2b3c4d"`,
+			call:   "trust:repo-1a2b3c4d",
+		},
+		{
+			name:   "trust unknown worktree 404",
+			method: "POST",
+			target: "/workspace/worktrees/missing/trust",
+			token:  "token",
+			status: http.StatusNotFound,
+			want:   "not a managed worktree",
+			call:   "trust:missing",
+		},
+		{
+			name:   "trust internal failure 503",
+			method: "POST",
+			target: "/workspace/worktrees/broken/trust",
+			token:  "token",
+			status: http.StatusServiceUnavailable,
+			want:   "storage offline",
+			call:   "trust:broken",
+		},
+		{
+			name:   "trust nested slash id 400",
+			method: "POST",
+			target: "/workspace/worktrees/nested/id/trust",
+			token:  "token",
+			status: http.StatusBadRequest,
+			want:   "worktree id is required",
+		},
+		{
+			name:   "trust method not allowed 405",
+			method: "GET",
+			target: "/workspace/worktrees/repo-1a2b3c4d/trust",
+			token:  "token",
+			status: http.StatusMethodNotAllowed,
+		},
+		{
+			name:   "trust unauthorized 401",
+			method: "POST",
+			target: "/workspace/worktrees/repo-1a2b3c4d/trust",
+			status: http.StatusUnauthorized,
+		},
+		{
+			name:   "nil trust 503",
+			bare:   true,
+			method: "POST",
+			target: "/workspace/worktrees/repo-1a2b3c4d/trust",
 			token:  "token",
 			status: http.StatusServiceUnavailable,
 		},

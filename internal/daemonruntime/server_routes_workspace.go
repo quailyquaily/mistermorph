@@ -212,6 +212,10 @@ func (routes *routeRegistration) registerWorkspaceRoutes() {
 			http.Error(w, strings.TrimSpace(err.Error()), http.StatusConflict)
 			return
 		}
+		if msg, ok := notFoundMessage(err); ok {
+			http.Error(w, msg, http.StatusNotFound)
+			return
+		}
 		if msg, ok := badRequestMessage(err); ok {
 			http.Error(w, msg, http.StatusBadRequest)
 			return
@@ -254,6 +258,7 @@ func (routes *routeRegistration) registerWorkspaceRoutes() {
 			req.WorkspaceDir = strings.TrimSpace(req.WorkspaceDir)
 			req.Title = strings.TrimSpace(req.Title)
 			req.BaseRef = strings.TrimSpace(req.BaseRef)
+			req.UntrustedSource = strings.TrimSpace(req.UntrustedSource)
 			if req.WorkspaceDir == "" {
 				http.Error(w, "workspace_dir is required", http.StatusBadRequest)
 				return
@@ -278,6 +283,32 @@ func (routes *routeRegistration) registerWorkspaceRoutes() {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		tail := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/workspace/worktrees/"))
+		if id, isTrust := strings.CutSuffix(tail, "/trust"); isTrust {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST")
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if opts.WorktreesTrust == nil {
+				http.Error(w, "managed worktrees are unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			id = strings.TrimSpace(id)
+			if id == "" || strings.Contains(id, "/") {
+				http.Error(w, "worktree id is required", http.StatusBadRequest)
+				return
+			}
+			updated, err := opts.WorktreesTrust(r.Context(), id)
+			if err != nil {
+				handleWorktreeRouteError(w, err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(updated)
+			return
+		}
+
 		if r.Method != http.MethodDelete {
 			w.Header().Set("Allow", "DELETE")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -287,7 +318,7 @@ func (routes *routeRegistration) registerWorkspaceRoutes() {
 			http.Error(w, "managed worktrees are unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/workspace/worktrees/"))
+		id := tail
 		if id == "" || strings.Contains(id, "/") {
 			http.Error(w, "worktree id is required", http.StatusBadRequest)
 			return

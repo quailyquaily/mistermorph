@@ -1,7 +1,6 @@
 package consolecmd
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/gitexec"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
@@ -272,23 +272,20 @@ func provisionOrchestrationGitWorktree(ctx context.Context, baseDir, stateDir, t
 	if strings.TrimSpace(stateDir) == "" {
 		return "", nil, fmt.Errorf("file_state_dir is not configured")
 	}
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
+	if _, err := exec.LookPath("git"); err != nil {
 		return "", nil, fmt.Errorf("git is not installed: %w", err)
 	}
 	gitCtx, cancel := context.WithTimeout(ctx, orchestrationGitTimeout)
 	defer cancel()
 
-	gitEnv := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	topCmd := exec.CommandContext(gitCtx, gitPath, "-C", baseDir, "rev-parse", "--show-toplevel")
-	topCmd.Env = gitEnv
-	var topOut, topErr bytes.Buffer
-	topCmd.Stdout = &topOut
-	topCmd.Stderr = &topErr
-	if err := topCmd.Run(); err != nil {
+	topRes, err := gitexec.Run(gitCtx, gitexec.Options{
+		Args:     []string{"-C", baseDir, "rev-parse", "--show-toplevel"},
+		Priority: gitexec.PriorityHigh,
+	})
+	if err != nil {
 		return "", nil, daemonruntime.BadRequest(fmt.Sprintf("workspace %q is not a git repository", baseDir))
 	}
-	repoRoot := strings.TrimSpace(topOut.String())
+	repoRoot := strings.TrimSpace(topRes.Stdout)
 	if repoRoot == "" {
 		return "", nil, daemonruntime.BadRequest(fmt.Sprintf("workspace %q is not a git repository", baseDir))
 	}
@@ -299,12 +296,12 @@ func provisionOrchestrationGitWorktree(ctx context.Context, baseDir, stateDir, t
 	}
 	worktreeDir := filepath.Join(worktreesRoot, topicID)
 
-	addCmd := exec.CommandContext(gitCtx, gitPath, "-C", repoRoot, "worktree", "add", "--detach", worktreeDir, "HEAD")
-	addCmd.Env = gitEnv
-	var addStderr bytes.Buffer
-	addCmd.Stderr = &addStderr
-	if err := addCmd.Run(); err != nil {
-		reason := strings.TrimSpace(addStderr.String())
+	addRes, err := gitexec.Run(gitCtx, gitexec.Options{
+		Args:     []string{"-C", repoRoot, "worktree", "add", "--detach", worktreeDir, "HEAD"},
+		Priority: gitexec.PriorityHigh,
+	})
+	if err != nil {
+		reason := strings.TrimSpace(addRes.Stderr)
 		if reason == "" {
 			reason = err.Error()
 		}
@@ -318,9 +315,10 @@ func provisionOrchestrationGitWorktree(ctx context.Context, baseDir, stateDir, t
 	cleanup := func() {
 		rmCtx, rmCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer rmCancel()
-		rmCmd := exec.CommandContext(rmCtx, gitPath, "-C", repoRoot, "worktree", "remove", "--force", worktreeDir)
-		rmCmd.Env = gitEnv
-		_ = rmCmd.Run()
+		_, _ = gitexec.Run(rmCtx, gitexec.Options{
+			Args:     []string{"-C", repoRoot, "worktree", "remove", "--force", worktreeDir},
+			Priority: gitexec.PriorityHigh,
+		})
 		_ = os.RemoveAll(worktreeDir)
 	}
 	return resolvedWorktreeDir, cleanup, nil

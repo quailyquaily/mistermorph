@@ -35,10 +35,11 @@ func TestInsight_UpdateOverwritesConcurrentIndexChange(t *testing.T) {
 	// A git whose fetch takes a while: it says when it started and waits to be released.
 	bin, gate := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\n"+
-		"if [ \"$1\" = fetch ]; then\n"+
-		"  : > \""+gate+"/started\"\n"+
-		"  while [ ! -e \""+gate+"/release\" ]; do sleep 0.02; done\n"+
-		"fi\n"+
+		"case \" $* \" in\n"+
+		"  *\" fetch \"*)\n"+
+		"    : > \""+gate+"/started\"\n"+
+		"    while [ ! -e \""+gate+"/release\" ]; do sleep 0.02; done ;;\n"+
+		"esac\n"+
 		"exit 0\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 

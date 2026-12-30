@@ -368,3 +368,56 @@ func TestOpenLeavesCronYAMLOfTheRetiredImportAlone(t *testing.T) {
 		t.Fatalf("cron.yaml.imported made: %v", err)
 	}
 }
+
+func TestManagedWorktreesUntrustedMigration(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "agent.db")
+
+	all := Migrations()
+	if len(all) < 2 {
+		t.Fatalf("unexpected migration count: %d", len(all))
+	}
+	raw, err := sqlitedb.OpenWithOptions(ctx, dbPath, all[:len(all)-1], sqlitedb.Options{Durable: true})
+	if err != nil {
+		t.Fatalf("open legacy schema: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, `INSERT INTO managed_worktrees (
+		id, repo_root, worktree_dir, branch, base_ref, base_sha, origin_scope, rel_subdir, created_at, last_used_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"repo-legacy01", "/repo", "/state/worktrees/repo-legacy01", "morph/legacy-01", "HEAD", "deadbeef", "console:_solo", "", "2026-12-30T00:00:00Z", "2026-12-30T00:00:00Z",
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert legacy managed_worktrees row: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("reopen migrated agent.db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	var (
+		untrusted       int
+		untrustedSource string
+	)
+	if err := db.QueryRowContext(ctx, `SELECT untrusted, untrusted_source FROM managed_worktrees WHERE id = ?`, "repo-legacy01").
+		Scan(&untrusted, &untrustedSource); err != nil {
+		t.Fatalf("query migrated row: %v", err)
+	}
+	if untrusted != 0 || untrustedSource != "" {
+		t.Fatalf("legacy row untrusted=%d untrusted_source=%q, want 0 and empty", untrusted, untrustedSource)
+	}
+
+	// CHECK(untrusted IN (0, 1)) rejects invalid integer values.
+	if _, err := db.ExecContext(ctx, `INSERT INTO managed_worktrees (
+		id, repo_root, worktree_dir, branch, base_ref, base_sha, origin_scope, rel_subdir, untrusted, untrusted_source, created_at, last_used_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"repo-bad", "/repo", "/state/worktrees/repo-bad", "morph/bad", "HEAD", "deadbeef", "", "", 2, "src", "2026-12-30T00:00:00Z", "2026-12-30T00:00:00Z",
+	); err == nil {
+		t.Fatal("expected CHECK constraint error for untrusted=2")
+	}
+}
