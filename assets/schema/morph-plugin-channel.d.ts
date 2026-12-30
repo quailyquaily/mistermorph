@@ -225,6 +225,13 @@ export interface SendFileRequest {
    * ("photo", capability `photos`) or as a voice message ("voice", capability `voice`).
    */
   as?: "file" | "photo" | "voice";
+  /**
+   * With "photo": the picture's width and height in pixels, when the file is a PNG, JPEG or GIF
+   * the runtime could read them from. A service that wants a picture's size with the message
+   * (Mixin) takes them from here; the module cannot read the file itself.
+   */
+  width?: number;
+  height?: number;
 }
 
 export interface TypingRequest {

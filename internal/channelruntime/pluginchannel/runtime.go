@@ -1372,14 +1372,18 @@ func executePluginTask(
 	if spec.MaxFileBytes > 0 && strings.TrimSpace(j.FileCacheDir) != "" {
 		sendAs := func(as string) dmtools.SendFunc {
 			return func(sCtx context.Context, filePath, fileName, caption string) error {
-				return host.CallHook(sCtx, "sendFile", SendFileRequest{
+				req := SendFileRequest{
 					ChatID:  j.ChatID,
 					Path:    filePath,
 					Name:    fileName,
 					Size:    fileSize(filePath),
 					Caption: caption,
 					As:      as,
-				}, nil)
+				}
+				if as == SendAsPhoto {
+					req.Width, req.Height = imageSize(filePath)
+				}
+				return host.CallHook(sCtx, "sendFile", req, nil)
 			}
 		}
 		if canSendFile {

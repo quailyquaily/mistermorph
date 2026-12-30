@@ -237,6 +237,7 @@ func TestBuiltinChannelPlugins(t *testing.T) {
 		{name: "channel-telegram", channelID: "telegram", protocols: []string{"tg"}},
 		{name: "channel-whatsapp", channelID: "whatsapp", protocols: []string{"whatsapp", "whatsapp_user"}},
 		{name: "channel-slack", channelID: "slack", protocols: []string{"slack"}},
+		{name: "channel-mixin", channelID: "mixin", protocols: []string{"mixin"}},
 		{name: "channel-x", channelID: "x", protocols: []string{"x", "x_user"}},
 	} {
 		rec, ok := byName[tc.name]

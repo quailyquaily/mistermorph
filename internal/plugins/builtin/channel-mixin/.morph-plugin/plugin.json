@@ -1,0 +1,78 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-mixin",
+  "id": "com.mistermorph.channel-mixin",
+  "title": "Mixin",
+  "description": "Mixin Messenger bot over the Blaze WebSocket for direct messages and group conversations, with end-to-end encrypted messages.",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "channel": {
+    "id": "mixin",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["mixin:"],
+    "max_text_length": 4000,
+    "max_file_bytes": 20971520,
+    "group_trigger_default": "strict",
+    "capabilities": [
+      "group",
+      "files",
+      "photos",
+      "voice",
+      "approvals"
+    ]
+  },
+  "config": [
+    {
+      "key": "keystore_json",
+      "label": "Bot Keystore (JSON)",
+      "type": "secret",
+      "required": true,
+      "env": "MIXIN_KEYSTORE_JSON",
+      "placeholder": "{\"app_id\":\"...\",\"session_id\":\"...\",\"session_private_key\":\"...\"}",
+      "description": "The bot's keystore from the Mixin Developers Dashboard, pasted as JSON: app_id (or client_id), session_id and session_private_key (or private_key)."
+    },
+    {
+      "key": "group_trigger_mode",
+      "label": "Group Trigger Mode",
+      "type": "select",
+      "default": "strict",
+      "description": "Strict answers mentions (@ the bot's Mixin ID) and replies to the bot only. Smart and Talkative read every group message the bot receives.",
+      "options": [
+        { "value": "strict", "label": "Strict (mentions and replies only)" },
+        { "value": "smart", "label": "Smart (LLM addressing)" },
+        { "value": "talkative", "label": "Talkative (LLM addressing + interjections)" }
+      ]
+    },
+    {
+      "key": "allowed_conversation_ids",
+      "label": "Allowed Conversation IDs",
+      "type": "string",
+      "placeholder": "0f1e2d3c-4b5a-6978-8695-a4b3c2d1e0f9",
+      "description": "Conversation UUIDs, separated by commas or new lines. Leave empty to allow every conversation the bot is in. /id in a conversation shows its ID."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner User IDs",
+      "type": "string",
+      "placeholder": "7000123456",
+      "description": "Mixin user UUIDs or Mixin IDs (the number on a profile) of the people who own this agent, separated by commas or new lines. Their direct messages are the owner's, and heartbeat notifications go to them."
+    },
+    {
+      "key": "api_base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "default": "https://api.mixin.one",
+      "placeholder": "https://api.mixin.one",
+      "description": "Address of the Mixin API."
+    },
+    {
+      "key": "blaze_url",
+      "label": "Blaze URL",
+      "type": "string",
+      "default": "wss://blaze.mixin.one/",
+      "placeholder": "wss://blaze.mixin.one/",
+      "description": "Address of the Blaze WebSocket messages arrive on."
+    }
+  ]
+}
