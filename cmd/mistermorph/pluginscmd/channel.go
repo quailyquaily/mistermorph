@@ -182,6 +182,7 @@ func RunChannel(ctx context.Context, d ChannelDependencies, o ChannelRunOptions)
 		ServerListen:                  strings.TrimSpace(o.ServerListen),
 		ServerAuthToken:               baseCfg.ServerAuthToken,
 		ServerMaxQueue:                baseCfg.ServerMaxQueue,
+		ServerRelay:                   baseCfg.ServerRelay,
 		BusMaxInFlight:                baseCfg.BusMaxInFlight,
 		AgentLimits:                   baseCfg.AgentLimits,
 		EngineToolsConfig:             baseCfg.EngineToolsConfig,
@@ -199,6 +200,9 @@ func RunChannel(ctx context.Context, d ChannelDependencies, o ChannelRunOptions)
 
 	awarenessEnabled := (hbCfg.Enabled && hbCfg.Interval > 0) || cronCfg.Enabled
 	if !awarenessEnabled {
+		if o.Builtin == slacklegacy.PluginName && runOpts.ServerListen == "" && !runOpts.ServerRelay.Enabled {
+			runOpts.ServerListen = "127.0.0.1:8788"
+		}
 		return pluginchannel.Run(ctx, deps, runOpts)
 	}
 

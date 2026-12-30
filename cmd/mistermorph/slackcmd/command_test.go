@@ -1,16 +1,28 @@
 package slackcmd
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
+	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
+	"github.com/quailyquaily/mistermorph/llm"
+	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -147,5 +159,126 @@ func TestCommandRunsTheBuiltinPluginOnly(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "CLAIMANT") {
 		t.Fatalf("a claimant ran: %v", err)
+	}
+}
+
+type stubSlackCmdLLM struct{}
+
+func (stubSlackCmdLLM) Chat(context.Context, llm.Request) (llm.Result, error) {
+	return llm.Result{Text: `{"type":"final","output":"ok"}`}, nil
+}
+
+// Standalone `morph slack` with only server.relay.enabled set (and no listen address) starts its
+// runtime server and serves /runtime over the outbound relay tunnel.
+func TestMorphSlackServesOverRelayWithoutListenAddress(t *testing.T) {
+	resetViper(t)
+	plugins.BuiltinsForTest(t)
+	stateDir := t.TempDir()
+	t.Setenv(plugins.EnvStateDir, stateDir)
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "MISTER_MORPH_SLACK_BOT_TOKEN", "MISTER_MORPH_SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
+
+	relay, err := relaytunnel.NewServer(relaytunnel.ServerOptions{Token: "relay-secret"})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() { _ = relay.Close() })
+	relayHTTP := httptest.NewServer(relay.Handler())
+	t.Cleanup(relayHTTP.Close)
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	var slackSrv *httptest.Server
+	slackSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth.test":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "user_id": "UBOT", "bot_id": "BBOT", "team_id": "T1", "user": "morphbot"})
+		case "/api/apps.connections.open":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "url": "ws" + strings.TrimPrefix(slackSrv.URL, "http") + "/socket"})
+		case "/socket":
+			conn, upErr := upgrader.Upgrade(w, r, nil)
+			if upErr != nil {
+				return
+			}
+			defer conn.Close()
+			_ = conn.WriteJSON(map[string]any{"type": "hello"})
+			for {
+				if _, _, rErr := conn.ReadMessage(); rErr != nil {
+					return
+				}
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(slackSrv.Close)
+
+	viper.Set("file_state_dir", stateDir)
+	viper.Set("file_cache_dir", t.TempDir())
+	viper.Set("contacts.agent_link.enabled", false)
+	viper.Set("slack.base_url", slackSrv.URL+"/api")
+	viper.Set("slack.bot_token", "xoxb-test")
+	viper.Set("slack.app_token", "xapp-test")
+	viper.Set("slack.serve_listen", "")
+	viper.Set("server.auth_token", "runtime-token")
+	viper.Set("server.relay.enabled", true)
+	viper.Set("server.relay.url", relayHTTP.URL)
+	viper.Set("server.relay.token", "relay-secret")
+	viper.Set("server.relay.endpoint_id", "slack-cli-daemon")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cmd := NewCommand(Dependencies{Dependencies: depsutil.CommonDependencies{
+		Logger:     func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+		LogOptions: func() agent.LogOptions { return agent.LogOptions{} },
+		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+			return llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-test"}}, nil
+		},
+		CreateLLMClient:   func(llmutil.ResolvedRoute) (llm.Client, error) { return stubSlackCmdLLM{}, nil },
+		Registry:          func() *tools.Registry { return tools.NewRegistry() },
+		AwarenessRegistry: func() *tools.Registry { return tools.NewRegistry() },
+		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+			return agent.DefaultPromptSpec(), nil, nil
+		},
+	}})
+	cmd.SetArgs(nil)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.ExecuteContext(ctx)
+	}()
+
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		select {
+		case runErr := <-done:
+			t.Fatalf("morph slack exited before relay connected: %v", runErr)
+		default:
+		}
+		req, _ := http.NewRequest(http.MethodGet, relayHTTP.URL+"/e/slack-cli-daemon/runtime/health", nil)
+		req.Header.Set("Authorization", "Bearer runtime-token")
+		resp, doErr := http.DefaultClient.Do(req)
+		status := 0
+		if doErr == nil {
+			status = resp.StatusCode
+			_ = resp.Body.Close()
+		}
+		if status == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("morph slack runtime not reachable over relay without listen address: status=%d err=%v", status, doErr)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	cancel()
+	if runErr := <-done; runErr != nil && !strings.Contains(runErr.Error(), "context canceled") {
+		t.Fatalf("morph slack exited with %v", runErr)
 	}
 }

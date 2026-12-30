@@ -1116,8 +1116,16 @@ func (s *RoutingSender) sendSlackTarget(ctx context.Context, target any, text st
 	if err != nil {
 		return err
 	}
-	// chat.postMessage takes a user ID for the direct message with that user.
-	return poster.PostMessage(ctx, resolvedTarget.ChannelID, text, strings.TrimSpace(opts.ThreadTS))
+	if err := poster.VerifyTeam(ctx, resolvedTarget.TeamID); err != nil {
+		return err
+	}
+	channelID := resolvedTarget.ChannelID
+	if isSlackUserID(channelID) {
+		if channelID, err = poster.OpenDirectMessage(ctx, channelID); err != nil {
+			return err
+		}
+	}
+	return poster.PostMessage(ctx, channelID, text, strings.TrimSpace(opts.ThreadTS))
 }
 
 // slackClient is the Web API client of the sends made without a running Slack channel, with the

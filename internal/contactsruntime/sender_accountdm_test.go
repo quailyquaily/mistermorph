@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -82,6 +83,8 @@ func TestSendToSlackPrefersLiveSendAndFallsBackToHTTP(t *testing.T) {
 	var authHeaders []string
 	platform.reply = func(path string) (int, string) {
 		switch path {
+		case "/auth.test":
+			return 200, `{"ok":true,"team_id":"T1"}`
 		case "/conversations.open":
 			return 200, `{"ok":true,"channel":{"id":"D77"}}`
 		case "/files.getUploadURLExternal":
@@ -164,25 +167,51 @@ func TestSendToSlackPrefersLiveSendAndFallsBackToHTTP(t *testing.T) {
 	if accepted, _, err := sender.Send(context.Background(), userContact, offlineFile); err != nil || !accepted {
 		t.Fatalf("offline file Send() = %v, %v", accepted, err)
 	}
+	offlineDMText := textDecision
+	offlineDMText.IdempotencyKey = "manual:slack:4"
+	if accepted, _, err := sender.Send(context.Background(), userContact, offlineDMText); err != nil || !accepted {
+		t.Fatalf("offline DM text Send() = %v, %v", accepted, err)
+	}
 
-	wantPaths := "/chat.postMessage,/conversations.open,/files.getUploadURLExternal,/upload,/files.completeUploadExternal"
+	wantPaths := "/auth.test,/chat.postMessage,/conversations.open,/files.getUploadURLExternal,/upload,/files.completeUploadExternal,/chat.postMessage"
 	if got := joinStrings(platform.paths()); got != wantPaths {
 		t.Fatalf("offline HTTP paths = %q, want %q", got, wantPaths)
 	}
 	platform.mu.Lock()
-	postJSON := platform.requests[0].json
-	openJSON := platform.requests[1].json
-	completeJSON := platform.requests[4].json
+	postJSON := platform.requests[1].json
+	openJSON := platform.requests[2].json
+	completeJSON := platform.requests[5].json
+	dmPostJSON := platform.requests[6].json
 	platform.mu.Unlock()
 	if postJSON["channel"] != "C1" || postJSON["thread_ts"] != "1700000000.000500" {
 		t.Fatalf("chat.postMessage json = %v", postJSON)
 	}
-	if openJSON["users"] != "U77" || completeJSON["channel_id"] != "D77" {
-		t.Fatalf("open=%v complete=%v", openJSON, completeJSON)
+	if openJSON["users"] != "U77" || completeJSON["channel_id"] != "D77" || dmPostJSON["channel"] != "D77" {
+		t.Fatalf("open=%v complete=%v dmPost=%v", openJSON, completeJSON, dmPostJSON)
 	}
 	for _, h := range authHeaders {
 		if h != "" && h != "Bearer xoxb-plugin" {
 			t.Fatalf("Authorization = %q, want plugin token", h)
 		}
+	}
+
+	// 3. Cross-workspace DM, channel, and user targets are rejected before any open, post, or upload.
+	beforeCount := len(platform.paths())
+	for i, badTarget := range []string{"slack:T2:D77", "slack:T2:C1", "slack:T2:U77"} {
+		badText := textDecision
+		badText.ChatID = badTarget
+		badText.IdempotencyKey = fmt.Sprintf("manual:slack:bad:%d", i)
+		if _, _, err := sender.Send(context.Background(), userContact, badText); err == nil || !strings.Contains(err.Error(), "not in this bot's workspace") {
+			t.Fatalf("cross-workspace text Send(%s) = %v, want workspace mismatch error", badTarget, err)
+		}
+		badFile := fileDecision(userContact.ContactID, writeShareFile(t, "nope"), "nope")
+		badFile.ChatID = badTarget
+		badFile.IdempotencyKey = fmt.Sprintf("manual:slack:badfile:%d", i)
+		if _, _, err := sender.Send(context.Background(), userContact, badFile); err == nil || !strings.Contains(err.Error(), "not in this bot's workspace") {
+			t.Fatalf("cross-workspace file Send(%s) = %v, want workspace mismatch error", badTarget, err)
+		}
+	}
+	if got := len(platform.paths()); got != beforeCount {
+		t.Fatalf("cross-workspace sends made %d HTTP calls, want 0: %v", got-beforeCount, platform.paths()[beforeCount:])
 	}
 }

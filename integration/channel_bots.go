@@ -124,7 +124,8 @@ type SlackInboundEvent struct {
 	// DisplayName is the sender's name as Slack shows it.
 	DisplayName string
 	Text        string
-	// MentionUsers is always empty: the plugin does not list the users a message mentions.
+	// MentionUsers is unsupported and always nil/empty: inbound events from the JavaScript
+	// channel-slack plugin bridge do not expose a parsed mention user list.
 	MentionUsers []string
 }
 
@@ -388,6 +389,7 @@ func (r *slackBotRunner) runOptions(snap runtimeSnapshot, plugin *plugins.Plugin
 		ServerListen:                  legacy.ServerListen,
 		ServerAuthToken:               cfg.ServerAuthToken,
 		ServerMaxQueue:                cfg.ServerMaxQueue,
+		ServerRelay:                   cfg.ServerRelay,
 		BusMaxInFlight:                cfg.BusMaxInFlight,
 		AgentLimits:                   cfg.AgentLimits,
 		EngineToolsConfig:             engineTools,

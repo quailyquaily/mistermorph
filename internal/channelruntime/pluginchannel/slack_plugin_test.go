@@ -21,16 +21,22 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
+	"github.com/quailyquaily/mistermorph/internal/agentsettings"
+	"github.com/quailyquaily/mistermorph/internal/audience"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/runtimetest"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
+	"github.com/spf13/viper"
 )
 
 const (
@@ -832,16 +838,28 @@ func TestSlackPluginProactiveSends(t *testing.T) {
 	if opens := m.callsOf("conversations.open"); len(opens) != 1 || opens[0].Args["users"] != "U7" {
 		t.Fatalf("conversations.open calls = %+v", opens)
 	}
-	// The same user ID in another workspace is another person: nothing is sent.
+	// The same user, DM, or channel ID in another workspace is another target: nothing is opened or sent.
 	before := len(m.callsOf("chat.postMessage"))
-	if err := livesend.Send(ctx, "slack", "slack:T2:U7", "not for you"); err == nil || !strings.Contains(err.Error(), "not in this bot's workspace") {
-		t.Fatalf("send to another workspace's user = %v", err)
+	beforeOpens := len(m.callsOf("conversations.open"))
+	for _, crossTarget := range []string{
+		"slack:T2:U7",
+		"slack:T2:D7",
+		"slack:T2:C1",
+		"slack:T2:G1",
+		"slack:T2:C1/1700000001.000100",
+	} {
+		if err := livesend.Send(ctx, "slack", crossTarget, "not for you"); err == nil || !strings.Contains(err.Error(), "not in this bot's workspace") {
+			t.Fatalf("send to another workspace target %s = %v", crossTarget, err)
+		}
 	}
 	if err := livesend.Send(ctx, "slack", "slack:T1:C1/not-a-thread", "x"); err == nil {
 		t.Fatal("a malformed thread was accepted")
 	}
 	if after := len(m.callsOf("chat.postMessage")); after != before {
 		t.Fatalf("%d messages were posted by refused sends", after-before)
+	}
+	if afterOpens := len(m.callsOf("conversations.open")); afterOpens != beforeOpens {
+		t.Fatalf("%d DMs were opened by refused sends", afterOpens-beforeOpens)
 	}
 
 	// A file from outside the file cache (a workspace file contacts_send may send) is copied
@@ -850,6 +868,14 @@ func TestSlackPluginProactiveSends(t *testing.T) {
 	notes := filepath.Join(workspace, "notes.md")
 	if err := os.WriteFile(notes, []byte("workspace notes"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	for _, crossFileTarget := range []string{"slack:T2:D7", "slack:T2:C1", "slack:T2:U7"} {
+		if err := livesend.SendFile(ctx, "slack", crossFileTarget, notes, "notes.md", "nope"); err == nil || !strings.Contains(err.Error(), "not in this bot's workspace") {
+			t.Fatalf("SendFile to another workspace target %s = %v", crossFileTarget, err)
+		}
+	}
+	if len(m.callsOf("files.getUploadURLExternal")) != 0 {
+		t.Fatalf("upload URL requested for cross-workspace file target: %+v", m.callsOf("files.getUploadURLExternal"))
 	}
 	if err := livesend.SendFile(ctx, "slack", "slack:T1:C1/1700000001.000100", notes, "notes.md", "the **notes**"); err != nil {
 		t.Fatalf("send a workspace file: %v", err)
@@ -1274,4 +1300,277 @@ func TestSlackPluginStreamingVoiceMediaAndSentThreadReply(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// Before run() has signed in, outbound sends call auth.test once to verify target workspace.
+func TestSlackPluginColdSendVerifiesWorkspaceViaAuthTest(t *testing.T) {
+	m := newSlackMock(t)
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-slack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin, err := plugins.Load(pluginRoot, plugins.LoadOptions{Name: "channel-slack", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	host, err := startJSHost(ctx, jsHostOptions{
+		Plugin:       plugin,
+		Config:       map[string]any{"bot_token": slackTestBotToken, "app_token": slackTestAppToken, "base_url": m.apiURL()},
+		FileCacheDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+
+	if err := host.CallHook(ctx, "sendProactive", ProactiveSendRequest{Target: "slack:T2:D7", Text: "wrong team"}, nil); err == nil || !strings.Contains(err.Error(), "not in this bot's workspace") {
+		t.Fatalf("cold sendProactive(slack:T2:D7) = %v, want workspace error", err)
+	}
+	if len(m.callsOf("auth.test")) != 1 || len(m.callsOf("chat.postMessage")) != 0 {
+		t.Fatalf("calls after rejected cold send = auth.test:%d postMessage:%d", len(m.callsOf("auth.test")), len(m.callsOf("chat.postMessage")))
+	}
+}
+
+// Existing Go-runtime slack:<team>:<user> contacts (including Owner=true without owner_user_ids in
+// plugin config) resolve as the same contact and owner audience on inbound plugin messages.
+func TestSlackPluginPreservesLegacyContactAndOwnerAudience(t *testing.T) {
+	m := newSlackMock(t)
+	stateDir, cacheDir := t.TempDir(), t.TempDir()
+	paths := runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir})
+
+	cStore := contacts.NewStoreInStateDir(paths.StateDir, paths.ContactsDir)
+	if err := cStore.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cSvc := contacts.NewService(cStore)
+	if _, err := cSvc.UpsertContact(context.Background(), contacts.Contact{
+		ContactID:        "slack:T1:U1",
+		Kind:             contacts.KindHuman,
+		Channel:          contacts.ChannelSlack,
+		ContactNickname:  "Legacy Owner",
+		SlackTeamID:      "T1",
+		SlackUserID:      "U1",
+		SlackDMChannelID: "D1",
+	}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := cStore.SetOwner(context.Background(), "slack:T1:U1", true); err != nil || !ok {
+		t.Fatalf("SetOwner = %v, %v", ok, err)
+	}
+
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-slack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin, err := plugins.Load(pluginRoot, plugins.LoadOptions{Name: "channel-slack", DataDir: filepath.Join(stateDir, "data"), StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var audMu sync.Mutex
+	seenAud := map[string]audience.Audience{}
+	taskStore := daemonruntime.NewMemoryStore(20)
+	fakeLLM := &slackTestLLM{}
+	deps := Dependencies{CommonDependencies: depsutil.CommonDependencies{
+		Logger:          func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+		CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return fakeLLM, nil },
+		Registry:        func() *tools.Registry { return tools.NewRegistry() },
+		PromptSpec: func(ctx context.Context, _ *slog.Logger, _ agent.LogOptions, task string, _ llm.Client, _ string, _ []string) (agent.PromptSpec, []string, error) {
+			audMu.Lock()
+			seenAud[task] = audience.FromContext(ctx)
+			audMu.Unlock()
+			return agent.DefaultPromptSpec(), nil, nil
+		},
+		RuntimePaths: paths,
+	}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, deps, RunOptions{
+			Plugin:       plugin,
+			Config:       map[string]any{"bot_token": slackTestBotToken, "app_token": slackTestAppToken, "base_url": m.apiURL()},
+			FileCacheDir: cacheDir,
+			TaskStore:    taskStore,
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && m.connectionCount() < 1 {
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	m.message("T1", "D1", "U1", "1700000200.000100", "hello from legacy owner", nil)
+	m.message("T1", "C1", "U2", "1700000201.000100", "<@UBOT> hello from new user", nil)
+
+	for time.Now().Before(deadline) {
+		if len(m.posted("D1", "slack reply")) >= 1 && len(m.posted("C1", "slack reply")) >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	tasks := taskStore.List(daemonruntime.TaskListOptions{Limit: 10})
+	var ownerAud string
+	for _, task := range tasks {
+		if task.Conversation != nil && task.Conversation.ConversationID == "slack:T1:D1" {
+			ownerAud = task.Conversation.Audience
+		}
+	}
+	if ownerAud != "owner" {
+		t.Fatalf("DM task audience for pre-existing owner contact = %q, want %q", ownerAud, "owner")
+	}
+	audMu.Lock()
+	var dmAud, groupAud audience.Audience
+	for promptTask, aud := range seenAud {
+		if strings.Contains(promptTask, "hello from legacy owner") {
+			dmAud = aud
+		}
+		if strings.Contains(promptTask, "hello from new user") {
+			groupAud = aud
+		}
+	}
+	audMu.Unlock()
+	if dmAud.Kind != audience.KindOwner {
+		t.Fatalf("DM context audience = %+v, want owner", dmAud)
+	}
+	if groupAud.Speaker != "slack:T1:U2" || groupAud.SpeakerIsOwner {
+		t.Fatalf("group context audience = %+v, want Speaker=slack:T1:U2 SpeakerIsOwner=false", groupAud)
+	}
+	observedU2, ok, err := cStore.GetContact(context.Background(), "slack:T1:U2")
+	if err != nil || !ok || observedU2.SlackTeamID != "T1" || observedU2.SlackUserID != "U2" {
+		t.Fatalf("observed new contact = %+v, ok=%v, err=%v", observedU2, ok, err)
+	}
+	keptU1, ok, err := cStore.GetContact(context.Background(), "slack:T1:U1")
+	if err != nil || !ok || !keptU1.Owner || keptU1.SlackDMChannelID != "D1" {
+		t.Fatalf("preserved owner contact = %+v, ok=%v, err=%v", keptU1, ok, err)
+	}
+}
+
+// A standalone Slack plugin run with only server.relay.enabled set (and no listen address) starts
+// its /runtime server and serves over the outbound relay tunnel.
+func TestSlackPluginServesOverRelayWithoutListenAddress(t *testing.T) {
+	relay, err := relaytunnel.NewServer(relaytunnel.ServerOptions{Token: "relay-secret"})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() { _ = relay.Close() })
+	relayHTTP := httptest.NewServer(relay.Handler())
+	t.Cleanup(relayHTTP.Close)
+
+	m := newSlackMock(t)
+	stateDir, cacheDir := t.TempDir(), t.TempDir()
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-slack"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin, err := plugins.Load(pluginRoot, plugins.LoadOptions{Name: "channel-slack", DataDir: filepath.Join(stateDir, "data"), StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := viper.New()
+	reader.Set("contacts.agent_link.enabled", false)
+	deps := Dependencies{CommonDependencies: depsutil.CommonDependencies{
+		Logger:              func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+		ResolveLLMRoute:     func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+		CreateLLMClient:     func(llmutil.ResolvedRoute) (llm.Client, error) { return &slackTestLLM{}, nil },
+		Registry:            func() *tools.Registry { return tools.NewRegistry() },
+		AgentSettingsReader: agentsettings.NewReaderSnapshot(reader),
+		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+			return agent.DefaultPromptSpec(), nil, nil
+		},
+		RuntimePaths: runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir}),
+	}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, deps, RunOptions{
+			Plugin:          plugin,
+			Config:          map[string]any{"bot_token": slackTestBotToken, "app_token": slackTestAppToken, "base_url": m.apiURL()},
+			FileCacheDir:    cacheDir,
+			TaskStore:       daemonruntime.NewMemoryStore(10),
+			ServerListen:    "",
+			ServerAuthToken: "runtime-token",
+			ServerRelay: daemonruntime.RelayOptions{
+				Enabled:    true,
+				URL:        relayHTTP.URL,
+				Token:      "relay-secret",
+				EndpointID: "slack-daemon",
+			},
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		req, _ := http.NewRequest(http.MethodGet, relayHTTP.URL+"/e/slack-daemon/runtime/health", nil)
+		req.Header.Set("Authorization", "Bearer runtime-token")
+		resp, err := http.DefaultClient.Do(req)
+		status := 0
+		if err == nil {
+			status = resp.StatusCode
+			_ = resp.Body.Close()
+		}
+		if status == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("runtime not reachable over relay without listen address: status=%d err=%v", status, err)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+// Six consecutive delivery failures across a Socket Mode disconnect/reconnect cap exponential
+// backoff and deliver queued chat messages in strict FIFO order.
+func TestSlackPluginSixDeliveryFailuresAndReconnectCapBackoffInOrder(t *testing.T) {
+	h := startSlack(t, map[string]any{"delivery_retry_ms": 5, "delivery_retry_max_ms": 40})
+	m := h.mock
+	h.failRoutes.Store(6)
+
+	first := m.message("T1", "D1", "U1", "1700000300.000100", "first after six failures", nil)
+	second := m.message("T1", "D1", "U1", "1700000300.000200", "second behind first", nil)
+	h.wait("both envelopes to be acknowledged", func() bool { return m.acked(first) && m.acked(second) })
+
+	// Trigger a Socket Mode disconnect mid-retry and wait for reconnect before final delivery completes.
+	h.wait("at least two failed delivery attempts", func() bool { return h.routeErrors.Load() >= 2 })
+	disc := m.envelope("disconnect", map[string]any{"reason": "refresh_requested"})
+	h.wait("disconnect ack and second socket connection", func() bool { return m.acked(disc) && m.connectionCount() >= 2 })
+
+	third := m.message("T1", "D1", "U1", "1700000300.000300", "third after reconnect", nil)
+	h.wait("third envelope acknowledged and all three answered", func() bool {
+		return m.acked(third) && len(m.posted("D1", "slack reply")) == 3
+	})
+
+	if got := h.routeErrors.Load(); got != 6 {
+		t.Fatalf("delivery failures = %d, want 6", got)
+	}
+	i1 := h.llm.firstIndex("first after six failures")
+	i2 := h.llm.firstIndex("second behind first")
+	i3 := h.llm.firstIndex("third after reconnect")
+	if i1 < 0 || i2 < 0 || i3 < 0 || !(i1 < i2 && i2 < i3) {
+		t.Fatalf("execution order indices = (%d, %d, %d), want strictly increasing", i1, i2, i3)
+	}
+	logs := h.logs.String()
+	for _, want := range []string{
+		"(attempt 1), retrying in 5ms",
+		"(attempt 2), retrying in 10ms",
+		"(attempt 3), retrying in 20ms",
+		"(attempt 4), retrying in 40ms",
+		"(attempt 5), retrying in 40ms",
+		"(attempt 6), retrying in 40ms",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs missing capped backoff %q:\n%s", want, logs)
+		}
+	}
 }

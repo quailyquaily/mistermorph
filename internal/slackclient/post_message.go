@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,6 +19,10 @@ type Client struct {
 	http     *http.Client
 	baseURL  string
 	botToken string
+
+	mu         sync.Mutex
+	teamID     string
+	dmChannels map[string]string
 }
 
 type MessageRef struct {
@@ -128,6 +133,73 @@ func (c *Client) postMessage(ctx context.Context, channelID, text, threadTS stri
 	return ref, nil
 }
 
+// TeamID returns the workspace ID (T...) of the bot token via auth.test, caching the result.
+func (c *Client) TeamID(ctx context.Context) (string, error) {
+	if c == nil || c.http == nil {
+		return "", fmt.Errorf("slack client is not initialized")
+	}
+	if c.botToken == "" {
+		return "", fmt.Errorf("slack token is required")
+	}
+	c.mu.Lock()
+	cached := c.teamID
+	c.mu.Unlock()
+	if cached != "" {
+		return cached, nil
+	}
+
+	body, status, err := c.postJSONWithRetry(ctx, "/auth.test", map[string]string{})
+	if err != nil {
+		return "", err
+	}
+	if status < 200 || status >= 300 {
+		return "", fmt.Errorf("slack auth.test http %d", status)
+	}
+	var out struct {
+		OK     bool   `json:"ok"`
+		Error  string `json:"error,omitempty"`
+		TeamID string `json:"team_id,omitempty"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return "", err
+	}
+	if !out.OK {
+		code := strings.TrimSpace(out.Error)
+		if code == "" {
+			code = "unknown_error"
+		}
+		return "", fmt.Errorf("slack auth.test failed: %s", code)
+	}
+	teamID := strings.TrimSpace(out.TeamID)
+	if teamID == "" {
+		return "", fmt.Errorf("slack auth.test returned empty team_id")
+	}
+	c.mu.Lock()
+	if c.teamID == "" {
+		c.teamID = teamID
+	} else {
+		teamID = c.teamID
+	}
+	c.mu.Unlock()
+	return teamID, nil
+}
+
+// VerifyTeam checks that a non-empty target workspace matches the bot token's own workspace.
+func (c *Client) VerifyTeam(ctx context.Context, teamID string) error {
+	teamID = strings.TrimSpace(teamID)
+	if teamID == "" {
+		return nil
+	}
+	botTeam, err := c.TeamID(ctx)
+	if err != nil {
+		return err
+	}
+	if teamID != botTeam {
+		return fmt.Errorf("slack target workspace %s is not in this bot's workspace (%s)", teamID, botTeam)
+	}
+	return nil
+}
+
 // OpenDirectMessage opens the direct message with userID (conversations.open) and returns its
 // channel ID. Opening one that is open already gives the same channel.
 func (c *Client) OpenDirectMessage(ctx context.Context, userID string) (string, error) {
@@ -141,6 +213,13 @@ func (c *Client) OpenDirectMessage(ctx context.Context, userID string) (string, 
 	if userID == "" {
 		return "", fmt.Errorf("user_id is required")
 	}
+	c.mu.Lock()
+	if cached := c.dmChannels[userID]; cached != "" {
+		c.mu.Unlock()
+		return cached, nil
+	}
+	c.mu.Unlock()
+
 	body, status, err := c.postJSONWithRetry(ctx, "/conversations.open", map[string]string{"users": userID})
 	if err != nil {
 		return "", err
@@ -169,6 +248,12 @@ func (c *Client) OpenDirectMessage(ctx context.Context, userID string) (string, 
 	if channelID == "" {
 		return "", fmt.Errorf("slack conversations.open returned no channel")
 	}
+	c.mu.Lock()
+	if c.dmChannels == nil {
+		c.dmChannels = map[string]string{}
+	}
+	c.dmChannels[userID] = channelID
+	c.mu.Unlock()
 	return channelID, nil
 }
 

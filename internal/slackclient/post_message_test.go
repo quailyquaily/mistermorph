@@ -86,3 +86,43 @@ func TestPostMessageWithBlocksSendsBlocksPayload(t *testing.T) {
 		t.Fatalf("PostMessageWithBlocks() error = %v", err)
 	}
 }
+
+func TestVerifyTeamCachesAuthTestAndRejectsOtherWorkspaces(t *testing.T) {
+	authCalls := 0
+	openCalls := 0
+	server := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth.test":
+			authCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "team_id": "T1"})
+		case "/conversations.open":
+			openCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "channel": map[string]any{"id": "D77"}})
+		default:
+			t.Fatalf("unexpected path %q", r.URL.Path)
+		}
+	}))
+
+	client := New(server.Client, server.URL, "xoxb-test")
+	if err := client.VerifyTeam(context.Background(), "T1"); err != nil {
+		t.Fatalf("VerifyTeam(T1) error = %v", err)
+	}
+	if err := client.VerifyTeam(context.Background(), "T1"); err != nil {
+		t.Fatalf("VerifyTeam(T1 second) error = %v", err)
+	}
+	if err := client.VerifyTeam(context.Background(), "T2"); err == nil || !strings.Contains(err.Error(), "not in this bot's workspace (T1)") {
+		t.Fatalf("VerifyTeam(T2) = %v, want cross-workspace error", err)
+	}
+	if authCalls != 1 {
+		t.Fatalf("auth.test calls = %d, want 1", authCalls)
+	}
+	for range 2 {
+		ch, err := client.OpenDirectMessage(context.Background(), "U77")
+		if err != nil || ch != "D77" {
+			t.Fatalf("OpenDirectMessage = %q, %v", ch, err)
+		}
+	}
+	if openCalls != 1 {
+		t.Fatalf("conversations.open calls = %d, want 1", openCalls)
+	}
+}

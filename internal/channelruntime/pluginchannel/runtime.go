@@ -635,7 +635,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			senderKind = contacts.KindAgent
 		}
 		ev.SenderUsername = contacts.NormalizePluginChannelUsername(ev.SenderUsername)
-		sender := contacts.InboundSender{Channel: channelID, UserID: ev.SenderID, Username: ev.SenderUsername}
+		sender := buildInboundSender(channelID, ev)
 		_, _ = contactsService.ObservePluginChannelSender(deliverCtx, sender, senderKind, firstNonEmpty(ev.SenderName, ev.SenderUsername, ev.SenderID), sentAt)
 
 		text := strings.TrimSpace(ev.Text)
@@ -1049,14 +1049,20 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		return fmt.Errorf("%s must export a run(host) or an onWebhook(host, req) function", spec.Entry)
 	}
 
-	// Optional daemon /runtime server.
+	// Optional daemon /runtime server (on a listen address, over an outbound relay tunnel, or both).
 	var daemonServer *http.Server
+	var cancelDaemon context.CancelFunc
 	var stopAgentLink func()
-	if strings.TrimSpace(opts.ServerListen) != "" {
-		daemonCtx, cancelDaemon := context.WithCancel(context.WithoutCancel(ctx))
-		defer cancelDaemon()
+	serverListen := strings.TrimSpace(opts.ServerListen)
+	if serverListen != "" || opts.ServerRelay.Enabled {
+		if strings.TrimSpace(opts.ServerAuthToken) == "" {
+			logger.Warn("plugin_channel_daemon_server_auth_empty", "hint", "set server.auth_token so console can read /runtime/tasks")
+		}
+		var daemonCtx context.Context
+		daemonCtx, cancelDaemon = context.WithCancel(context.WithoutCancel(ctx))
 		daemonServer, err = daemonruntime.StartServer(daemonCtx, logger, daemonruntime.ServerOptions{
-			Listen: opts.ServerListen,
+			Listen: serverListen,
+			Relay:  opts.ServerRelay,
 			Routes: daemonruntime.RoutesOptions{
 				Mode:          channelID,
 				RuntimePaths:  d.RuntimePaths,
@@ -1081,6 +1087,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 							"account": st.Account,
 							"detail":  st.Detail,
 						},
+						"poke_enabled":     opts.Poke != nil,
+						"cron_run_enabled": opts.CronRun != nil,
 					}
 					for k, v := range st.Extra {
 						ov[k] = v
@@ -1096,9 +1104,13 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			},
 		})
 		if err != nil {
-			logger.Warn("plugin_channel_daemon_server_error", "addr", opts.ServerListen, "error", err.Error())
+			cancelDaemon()
+			cancelDaemon = nil
+			daemonServer = nil
+			logger.Warn("plugin_channel_daemon_server_error", "addr", serverListen, "error", err.Error())
 		} else {
 			stopAgentLink = agentlinkruntime.StartForChannel(daemonCtx, d.CommonDependencies, agentlinkruntime.Options{
+				JobTriggers:       opts.JobTriggers,
 				TaskTimeout:       taskTimeout,
 				MaxConcurrency:    maxConcurrency,
 				AgentLimits:       opts.AgentLimits,
@@ -1115,6 +1127,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		}
 		if daemonServer != nil {
 			_ = daemonServer.Shutdown(context.Background())
+		}
+		if cancelDaemon != nil {
+			cancelDaemon()
 		}
 	}()
 
@@ -1969,6 +1984,30 @@ func markPluginTaskFailed(store daemonruntime.TaskView, taskID, errText string, 
 		info.Error = strings.TrimSpace(errText)
 		info.FinishedAt = &now
 	})
+}
+
+// buildInboundSender converts a plugin channel's inbound event into the sender identity used by
+// contacts.SenderContactIDs, LookupSender, and ObservePluginChannelSender. Slack contacts are
+// keyed by separate TeamID and bare UserID ("slack:<team>:<user>").
+func buildInboundSender(channelID string, ev InboundEvent) contacts.InboundSender {
+	sender := contacts.InboundSender{
+		Channel:  channelID,
+		UserID:   strings.TrimSpace(ev.SenderID),
+		Username: ev.SenderUsername,
+	}
+	if strings.EqualFold(strings.TrimSpace(channelID), contacts.ChannelSlack) {
+		if teamID, userID, ok := strings.Cut(sender.UserID, ":"); ok &&
+			strings.TrimSpace(teamID) != "" && strings.TrimSpace(userID) != "" {
+			sender.TeamID = strings.TrimSpace(teamID)
+			sender.UserID = strings.TrimSpace(userID)
+		} else if guildID := strings.TrimSpace(ev.GuildID); guildID != "" && sender.UserID != "" {
+			sender.TeamID = guildID
+		} else if chatTeam, _, ok := strings.Cut(strings.TrimSpace(ev.ChatID), ":"); ok &&
+			strings.TrimSpace(chatTeam) != "" && sender.UserID != "" {
+			sender.TeamID = strings.TrimSpace(chatTeam)
+		}
+	}
+	return sender
 }
 
 func firstNonEmpty(vals ...string) string {

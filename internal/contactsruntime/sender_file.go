@@ -92,6 +92,9 @@ func (s *RoutingSender) sendSlackFile(ctx context.Context, target slackbus.Deliv
 	if err != nil {
 		return false, false, err
 	}
+	if err := poster.VerifyTeam(ctx, resolved.TeamID); err != nil {
+		return false, false, err
+	}
 	channelID := resolved.ChannelID
 	if isSlackUserID(channelID) {
 		// A file is shared in a channel: the direct message is opened for its ID.

@@ -62,6 +62,30 @@ function retryBaseMs(host) {
   return ms > 0 ? ms : 1000;
 }
 
+function retryMaxMs(host) {
+  const ms = Number(host.config.delivery_retry_max_ms);
+  return ms > 0 ? Math.min(ms, RETRY_MAX_MS) : RETRY_MAX_MS;
+}
+
+function setSelf(auth) {
+  const nextTeam = String((auth && auth.team_id) || "");
+  if (nextTeam && self.teamId && self.teamId !== nextTeam) {
+    dmChannels.clear();
+  }
+  self.userId = String((auth && auth.user_id) || "");
+  self.botId = String((auth && auth.bot_id) || "");
+  self.teamId = nextTeam;
+  self.user = String((auth && (auth.user || auth.user_id)) || "");
+}
+
+async function ensureWorkspace(host) {
+  if (self.teamId) return self.teamId;
+  const auth = await slackApi(host, "auth.test", {});
+  setSelf(auth);
+  if (!self.teamId) throw new Error("slack auth.test returned no team_id");
+  return self.teamId;
+}
+
 // Calls a Web API method. `form` sends the arguments as a form (files.getUploadURLExternal reads
 // no JSON); `token` is the app token for apps.connections.open and the bot token otherwise.
 async function slackApi(host, method, args, opts = {}) {
@@ -144,10 +168,9 @@ function parseTarget(host, raw) {
       throw new Error(`slack workspace ${team} is not in allowed_team_ids`);
     }
   }
-  // A person of another workspace is not this workspace's person of the same ID: a direct message
-  // is never opened for one here.
-  if (team && self.teamId && team !== self.teamId && isUserId(id)) {
-    throw new Error(`slack user ${team}:${id} is not in this bot's workspace (${self.teamId})`);
+  // A chat or person of another workspace is not this workspace's chat or person of the same ID.
+  if (team && self.teamId && team !== self.teamId) {
+    throw new Error(`slack target ${team}:${id} is not in this bot's workspace (${self.teamId})`);
   }
   return { team, id, thread };
 }
@@ -155,16 +178,23 @@ function parseTarget(host, raw) {
 // The channel to post in: the target's own, or the direct message channel of a user.
 async function resolveChannel(host, target) {
   if (!isUserId(target.id)) return target.id;
-  if (dmChannels.has(target.id)) return dmChannels.get(target.id);
+  const key = `${self.teamId}:${target.id}`;
+  if (dmChannels.has(key)) return dmChannels.get(key);
   const opened = await slackApi(host, "conversations.open", { users: target.id });
   const channel = opened.channel && opened.channel.id ? String(opened.channel.id) : "";
   if (!channel) throw new Error(`slack conversations.open returned no channel for ${target.id}`);
-  dmChannels.set(target.id, channel);
+  dmChannels.set(key, channel);
   return channel;
 }
 
 async function destination(host, raw) {
   const target = parseTarget(host, raw);
+  if (target.team || isUserId(target.id)) {
+    const botTeam = await ensureWorkspace(host);
+    if (target.team && target.team !== botTeam) {
+      throw new Error(`slack target ${target.team}:${target.id} is not in this bot's workspace (${botTeam})`);
+    }
+  }
   return { channel: await resolveChannel(host, target), thread: target.thread };
 }
 
@@ -430,6 +460,7 @@ function teamAndChannelAllowed(host, team, channel) {
 // with a wait that grows to half a minute, for as long as the plugin runs.
 async function deliverUntilTaken(host, event) {
   let wait = retryBaseMs(host);
+  const maxWait = retryMaxMs(host);
   for (let attempt = 1; ; attempt++) {
     try {
       await host.deliver(event);
@@ -440,7 +471,7 @@ async function deliverUntilTaken(host, event) {
         err && err.message ? err.message : err
       );
       await host.sleep(wait);
-      wait = Math.min(wait * 2, RETRY_MAX_MS);
+      wait = Math.min(wait * 2, maxWait);
     }
   }
 }
@@ -555,7 +586,8 @@ async function handleInteractive(host, payload) {
       const approvalId = colon > 0 ? rest.slice(colon + 1).trim() : "";
       if (!approvalId || (decision !== "a" && decision !== "d")) continue;
       const askedIn = approvalChats.get(approvalId) || pressedIn;
-      if (parseTarget(host, askedIn).id !== channel) return;
+      const askedTarget = parseTarget(host, askedIn);
+      if ((askedTarget.team && askedTarget.team !== team) || askedTarget.id !== channel) return;
       await host.deliverApproval({ approvalId, userId: `${team}:${user}`, chatId: askedIn, approved: decision === "a" });
       return;
     }
@@ -567,7 +599,8 @@ async function handleInteractive(host, payload) {
       if (!questionId || !Number.isInteger(optionIndex) || optionIndex < 0) continue;
       const asked = questions.get(questionId);
       const askedIn = asked ? asked.chatId : pressedIn;
-      if (parseTarget(host, askedIn).id !== channel) return;
+      const askedTarget = parseTarget(host, askedIn);
+      if ((askedTarget.team && askedTarget.team !== team) || askedTarget.id !== channel) return;
       const result = await host.deliverQuestion({ questionId, optionIndex, userId: `${team}:${user}`, chatId: askedIn });
       if (!result || !result.answered) console.info(`slack question ${questionId} is closed`);
       return;
@@ -646,10 +679,7 @@ export default {
       }
       throw err;
     }
-    self.userId = String(auth.user_id || "");
-    self.botId = String(auth.bot_id || "");
-    self.teamId = String(auth.team_id || "");
-    self.user = String(auth.user || self.userId);
+    setSelf(auth);
     const url = String(opened.url || "");
     if (!/^wss?:\/\//.test(url)) throw new Error("slack apps.connections.open returned no socket URL");
 
