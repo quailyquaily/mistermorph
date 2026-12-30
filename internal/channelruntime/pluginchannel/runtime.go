@@ -175,7 +175,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		fileCacheDir = d.RuntimePaths.CacheDir
 	}
 
-	unregisterContacts := contacts.RegisterPluginChannel(channelID, spec.ContactProtocols)
+	unregisterContacts := contacts.RegisterPluginChannelWith(channelID, spec.ContactProtocols, contacts.PluginChannelOptions{
+		DirectOnly: !spec.HasCapability(plugins.ChannelCapGroup),
+	})
 	defer unregisterContacts()
 
 	daemonStore := opts.TaskStore
@@ -1364,6 +1366,10 @@ func executePluginTask(
 		ContextCheckpointStore: checkpoint.Store,
 		HistoryBoundaries:      checkpoint.HistoryBoundaries,
 		CurrentMessageBoundary: checkpoint.CurrentMessageBoundary,
+		// A group chat and a public thread get contacts_send only from $contacts_send, as on every
+		// other channel: tool search does not offer it to anyone who writes in the group or
+		// mentions the account.
+		ContactsSendOptIn: chatKind == "group",
 	}
 
 	var res taskruntime.RunResult

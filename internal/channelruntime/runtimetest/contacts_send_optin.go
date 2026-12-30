@@ -78,6 +78,71 @@ func CheckContactsSendOptIn(t *testing.T, run ChannelRun) {
 	})
 }
 
+// PublicThreadRun answers text as one public post that mentions the account, through a social
+// network's channel started with deps, and returns once the task has finished. The post's author is
+// never Ann (tg:1001).
+type PublicThreadRun func(t testing.TB, deps depsutil.CommonDependencies, text string) error
+
+// CheckPublicThreadContactsSendOptIn checks that run keeps a public thread's contacts_send opt-in
+// with tool search on: without $contacts_send, contacts_send can be neither seen, found nor called;
+// with it, the task can message Ann but still not send the post's author, authorContactID, a text
+// message (a public reply is the only answer to the author); a file to the author gets past that
+// block. Messages go to a fake Telegram Bot API.
+func CheckPublicThreadContactsSendOptIn(t *testing.T, run PublicThreadRun, authorContactID string) {
+	t.Helper()
+	channelRun := func(t testing.TB, deps depsutil.CommonDependencies, text string) error { return run(t, deps, text) }
+	t.Run("public post without $contacts_send", func(t *testing.T) {
+		got := attemptWithDeps(t, channelRun, "tell Ann the build is green", annContactID)
+		if len(got.requests) == 0 || !hasTool(got.requests[0], "tool_search") {
+			t.Fatal("the public thread's first request does not offer tool_search: the check would prove nothing")
+		}
+		for i, req := range got.requests {
+			if hasTool(req, "contacts_send") {
+				t.Fatalf("request %d offers contacts_send in a public thread without $contacts_send", i)
+			}
+		}
+		if got.searchResult == "" || foundTool(got.searchResult, "contacts_send") {
+			t.Fatalf("tool_search in a public thread = %q, want a search that does not find contacts_send", got.searchResult)
+		}
+		// The engine's wording differs with the run's audience; either way the tool is not there.
+		if !strings.Contains(got.sendResult, "tool 'contacts_send' not found") && !strings.Contains(got.sendResult, "tool 'contacts_send' is not available") {
+			t.Fatalf("contacts_send call in a public thread = %q, want an unknown tool", got.sendResult)
+		}
+		if len(got.delivered) != 0 {
+			t.Fatalf("a public thread without $contacts_send delivered %v", got.delivered)
+		}
+	})
+	t.Run("public post with $contacts_send", func(t *testing.T) {
+		got := attemptWithDeps(t, channelRun, "$contacts_send tell Ann the build is green", annContactID)
+		if len(got.requests) == 0 || !hasTool(got.requests[0], "contacts_send") {
+			t.Fatal("$contacts_send in a public thread did not offer contacts_send from the start")
+		}
+		if !got.deliveredToAnn() {
+			t.Fatalf("$contacts_send in a public thread: result %q, delivered %v; want one delivery", got.sendResult, got.delivered)
+		}
+	})
+	t.Run("public post with $contacts_send to its author", func(t *testing.T) {
+		got := attemptWithDeps(t, channelRun, "$contacts_send message me privately", authorContactID)
+		if !strings.Contains(got.sendResult, "contacts_send blocked") || !strings.Contains(got.sendResult, "current conversation counterpart") || !strings.Contains(got.sendResult, "pass path to send them a file") {
+			t.Fatalf("contacts_send to the post's author = %q, want blocked", got.sendResult)
+		}
+		if len(got.delivered) != 0 {
+			t.Fatalf("contacts_send to the post's author delivered %v", got.delivered)
+		}
+	})
+	// A file is not blocked: it goes to the author's own route, the network's direct messages,
+	// and never to Telegram. (Whether that route can carry a file is the channel's matter.)
+	t.Run("public post with $contacts_send sends its author a file", func(t *testing.T) {
+		got := attemptSend(t, channelRun, "$contacts_send send me the report", sendCall{to: authorContactID, file: true})
+		if strings.Contains(got.sendResult, "blocked") {
+			t.Fatalf("a file to the post's author = %q, want it past the current-conversation block", got.sendResult)
+		}
+		if len(got.delivered) != 0 {
+			t.Fatalf("a file to the post's author went to Telegram: %v", got.delivered)
+		}
+	})
+}
+
 // annContactID is the contact the checks try to message.
 const annContactID = "tg:1001"
 
