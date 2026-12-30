@@ -59,6 +59,13 @@ type TokenReader interface {
 	GetString(key string) string
 }
 
+// ConfigReader is the part of the config the plugin's settings are read from: the credentials,
+// and lark.allowed_chat_ids, lark.group_trigger_mode and lark.base_url.
+type ConfigReader interface {
+	TokenReader
+	GetStringSlice(key string) []string
+}
+
 // configValue is lark.<key> as the config itself has it (its file, or a value set on it), and
 // not as an environment variable stands in for it: the "lark" map is read whole, which the
 // automatic environment does not reach into.
@@ -106,7 +113,7 @@ func IsBuiltin(p *plugins.Plugin) bool {
 
 // legacyValues are the plugin settings the legacy keys give, by the plugin's key, and which of
 // them are secrets.
-func legacyValues(r Reader) (values map[string]string, secrets map[string]bool) {
+func legacyValues(r ConfigReader) (values map[string]string, secrets map[string]bool) {
 	values = map[string]string{}
 	secrets = map[string]bool{AppSecretField: true}
 	put := func(key, value string) {
@@ -134,13 +141,13 @@ func legacyValues(r Reader) (values map[string]string, secrets map[string]bool) 
 	return values, secrets
 }
 
-// Apply gives the built-in Lark plugin the legacy settings for each setting it has none of its
-// own for. values, secrets and missing are what plugins.Store.ResolveRuntimeConfig returned for p;
-// it returns the secrets to redact and the required settings still missing. Any other plugin is
-// left as it is.
-func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]any, secrets, missing []string) ([]string, []string) {
-	if !IsBuiltin(p) || values == nil {
-		return secrets, missing
+// fallbackValues are the settings a run of the built-in Lark plugin p takes from the legacy keys:
+// those the plugin has no value of its own for, by the plugin's key, and which of them are
+// secrets. It is what a run is given (Apply) and what a settings page shows (ConfigFallback), so
+// the two cannot differ. Nil for any other plugin.
+func fallbackValues(r ConfigReader, store *plugins.Store, p *plugins.Plugin) (values map[string]string, secrets map[string]bool) {
+	if !IsBuiltin(p) {
+		return nil, nil
 	}
 	own := store.OwnConfigKeys(p)
 	legacy, isSecret := legacyValues(r)
@@ -151,10 +158,28 @@ func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]
 	if (own[AppSecretField] || legacy[AppSecretField] == "") && !explicitLegacyGroupMode(r, legacy["group_trigger_mode"]) {
 		delete(legacy, "group_trigger_mode")
 	}
-	for key, value := range legacy {
+	for key := range legacy {
 		if own[key] {
-			continue
+			delete(legacy, key)
 		}
+	}
+	return legacy, isSecret
+}
+
+// Apply gives the built-in Lark plugin the legacy settings for each setting it has none of its
+// own for. values, secrets and missing are what plugins.Store.ResolveRuntimeConfig returned for p;
+// it returns the secrets to redact and the required settings still missing. Any other plugin is
+// left as it is.
+func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]any, secrets, missing []string) ([]string, []string) {
+	if !IsBuiltin(p) || values == nil {
+		return secrets, missing
+	}
+	var reader ConfigReader
+	if r != nil {
+		reader = r
+	}
+	legacy, isSecret := fallbackValues(reader, store, p)
+	for key, value := range legacy {
 		values[key] = value
 		if isSecret[key] {
 			secrets = append(secrets, value)
@@ -170,7 +195,7 @@ func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]
 	return secrets, still
 }
 
-func explicitLegacyGroupMode(r Reader, mode string) bool {
+func explicitLegacyGroupMode(r ConfigReader, mode string) bool {
 	if r == nil || mode == "" {
 		return false
 	}
@@ -183,19 +208,36 @@ func explicitLegacyGroupMode(r Reader, mode string) bool {
 	return mode != configdefaults.DefaultGroupTriggerMode
 }
 
-// FallbackKeys are the plugin's settings a legacy key or variable stands in for, for a page that
-// lists which settings are set (plugins.HTTPHandlerOptions.ConfigFallback).
-func FallbackKeys(r TokenReader, store *plugins.Store, p *plugins.Plugin) []string {
-	if !IsBuiltin(p) {
+// ConfigFallback is the settings of the built-in Lark plugin p that its owner has not saved and
+// the legacy lark.* keys in r (or the MISTER_MORPH_LARK_* variables) give, with the values a run
+// uses: what a settings page shows, and lets its reader change, though the plugin's own
+// configuration does not hold it (plugins.HTTPHandlerOptions.ConfigFallback). The app secret is
+// among them; the page lists a secret as set and never shows it. Nil for any other plugin.
+func ConfigFallback(store *plugins.Store, p *plugins.Plugin, r ConfigReader) map[string]any {
+	legacy, _ := fallbackValues(r, store, p)
+	if len(legacy) == 0 {
 		return nil
 	}
-	own := store.OwnConfigKeys(p)
-	var keys []string
-	if AppID(r) != "" && !own[AppIDField] {
-		keys = append(keys, AppIDField)
+	out := make(map[string]any, len(legacy))
+	for key, value := range legacy {
+		out[key] = value
 	}
-	if AppSecret(r) != "" && !own[AppSecretField] {
-		keys = append(keys, AppSecretField)
+	return out
+}
+
+// FallbackKeys are the plugin's settings a legacy key or variable stands in for, in the order the
+// plugin declares them, for a page that lists which settings are set
+// (plugins.HTTPHandlerOptions.LegacyConfigKeys): every setting ConfigFallback gives a value for.
+func FallbackKeys(r ConfigReader, store *plugins.Store, p *plugins.Plugin) []string {
+	legacy, _ := fallbackValues(r, store, p)
+	if len(legacy) == 0 {
+		return nil
+	}
+	var keys []string
+	for _, field := range p.Config {
+		if _, ok := legacy[field.Key]; ok {
+			keys = append(keys, field.Key)
+		}
 	}
 	return keys
 }
