@@ -13,6 +13,19 @@ static void stop(int sig) {
     stopping = 1;
 }
 
+int topic_change_route(morph_runtime *rt, const char *method, char *resource, const char *body, char **out) {
+    if (strncmp(resource, "topics/", 7)) return 405;
+    char *id = resource + 7, *action = strchr(id, '/');
+    if (!action && eq(method, "DELETE")) return morph_change_topic(rt, id, NULL, out);
+    if (!action || !eq(method, "PUT") || !eq(action, "/title")) return 405;
+    *action = 0;
+    yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+    const char *title = json_string(yyjson_doc_get_root(doc), "title");
+    int status = title ? morph_change_topic(rt, id, title, out) : 400;
+    yyjson_doc_free(doc);
+    return status;
+}
+
 int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body, char **out) {
     char *query = strchr(resource, '?');
     if (query) *query++ = 0;
@@ -32,6 +45,7 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
     char *action = id ? strchr(id, '/') : NULL;
     if (action) *action++ = 0;
     bool topics = eq(resource, "topics");
+    if (topics && action && eq(action, "title")) return 405;
     if (!post && !id && (topics || eq(resource, "tasks"))) {
         size_t limit = topics ? 100 : 20;
         const char *filter = NULL, *cursor = NULL, *status = NULL;
@@ -131,8 +145,9 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
         return 400;
     *head = eq(method, "HEAD");
     bool post = eq(method, "POST");
-    if (!post && !*head && !eq(method, "GET")) return 405;
-    if (!post && (eq(path, "/health") || eq(path, "/runtime/health"))) {
+    bool change = eq(method, "PUT") || eq(method, "DELETE");
+    if (!change && !post && !*head && !eq(method, "GET")) return 405;
+    if (!change && !post && (eq(path, "/health") || eq(path, "/runtime/health"))) {
         *out = strdup("{\"status\":\"ok\",\"mode\":\"morph-c\",\"submit_enabled\":true}");
         return 200;
     }
@@ -146,7 +161,7 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
     }
     if (*resource == '/') resource++;
     if (!local && (strncmp(resource, "api/", 4) || !strncmp(resource, "api/pwa/", 8)))
-        return post ? 404 : console_asset(fd, o, resource, *head);
+        return post || change ? 404 : console_asset(fd, o, resource, *head);
     const char *bearer = NULL, *ws_key = NULL, *authority = NULL, *origin = NULL;
     bool ws = false, version13 = false;
     bool seen = false;
@@ -191,7 +206,7 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
     if (local && (!bearer || strcmp(bearer, token))) return 401;
     size_t have = used - (size_t)(body - buf);
     if (have > len) return 400;
-    if (ws && !local && !post && !*head && version13 && !len)
+    if (!change && ws && !local && !post && !*head && version13 && !len)
         return console_upgrade(fd, resource + 4, ws_key);
     char *data = malloc(len + 1);
     if (!data) return 503;
@@ -203,8 +218,9 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
     }
     data[have] = 0;
     int status = have == len && !memchr(data, 0, len)
-                     ? (local ? runtime_route(rt, post, path + 9, data, out)
-                              : console_api(rt, host, o, token, bearer, post, resource + 4, data, out))
+                     ? (local ? (change ? topic_change_route(rt, method, path + 9, data, out)
+                                        : runtime_route(rt, post, path + 9, data, out))
+                              : console_api(rt, host, o, token, bearer, method, resource + 4, data, out))
                      : 400;
     free(data);
     return status;
@@ -295,12 +311,16 @@ int serve(morph_runtime *rt, cli_options *o, const char *token) {
             close(fd);
             continue;
         }
-        const char *body = out ?: "{\"error\":\"request rejected\"}";
+        const char *body = status == 204 ? "" : out ?: "{\"error\":\"request rejected\"}";
         char *reply;
         int n = asprintf(&reply,
                          "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
                          "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
-                         status, status == 200 ? "OK" : "Error", strlen(body), head ? "" : body);
+                         status,
+                         status == 200   ? "OK"
+                         : status == 204 ? "No Content"
+                                         : "Error",
+                         strlen(body), head ? "" : body);
         if (n >= 0) {
             send_all(fd, reply, n);
             free(reply);

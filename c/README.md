@@ -48,8 +48,9 @@ build/ftlc/morph run --model "$MORPH_MODEL" --workspace ./workspace "读取 READ
 | 发送、换行 | Enter、Ctrl+J |
 | 移动光标、查看历史 | 左右方向键、上下方向键 |
 | 查看命令、补全命令 | `/help`、Tab |
-| 浏览最近话题、按 ID 打开 | `/topics`、`/topic ID` |
-| 查看模型、话题和上下文用量，开始新话题 | `/status`、`/new` |
+| 浏览最近话题、按 ID 打开 | `/topics`、`/topic switch ID`、`/topic ID` |
+| 查看模型、话题和上下文用量，开始新话题 | `/status`、`/new`、`/topic new` |
+| 查看近期对话，确认删除当前本地话题 | `/topic history`、`/topic delete` |
 | 清屏，保留当前对话 | `/clear` |
 | 清空草稿或停止任务 | Ctrl+C |
 | 退出 | `/exit`、空行按 Ctrl+D 或连按两次 Ctrl+C |
@@ -202,7 +203,8 @@ MISTERMORPH_RUNTIME_TOKEN="$MISTER_MORPH_SERVER_AUTH_TOKEN" build/ftlc/morph cha
 | `GET /health`、`HEAD /health` | 报告 `mode=morph-c` |
 | `POST /tasks` | 提交 `task` 文本，可传 `topic_id` 和正整数加 ms、s 或 m 的 `timeout`。省略话题 ID 会创建新话题，指定未加载的 ID 会尝试从存储恢复，找不到时新建。 |
 | `GET /tasks/{id}` | 运行时可读取 `preview`、`used_input_tokens`、`context_estimated` 和 `context_window_tokens`。成功输出在 `result.final.output`，等待审批时返回 `approval_request_id` |
-| `GET /tasks`、`GET /topics`、`GET /topics/{id}` | 优先读取内存记录。话题及按话题过滤的任务在第一页补充存储记录。内存列表支持 `limit` 和 `cursor`，任务可按 `topic_id`、`status` 过滤。 |
+| `GET /tasks`、`GET /topics`、`GET /topics/{id}` | 优先读取内存记录。话题和按话题过滤的已完成任务可跨重启分页。列表支持 `limit` 和 `cursor`，任务可按 `topic_id`、`status` 过滤。 |
+| `PUT /topics/{id}/title`、`DELETE /topics/{id}` | 本机 SQLite 模式支持改名和删除。删除使用日志标记，拒绝删除忙碌话题和保留话题。 |
 | `POST /tasks/{id}/replace` | 传入 `topic_id` 和修改后的 `task`，移除该条及后续记录并重新执行。不能撤销已执行的外部操作。 |
 | `POST /tasks/{id}/steer` | 用 `{"task":"补充指令"}` 追加到正在运行的任务。无法接收时返回 409。 |
 | `POST /tasks/{id}/stop`、`POST /topics/{id}/stop` | 取消一个任务或话题中尚未完成的任务 |

@@ -17,6 +17,7 @@ bool sql_exec(sqlite3 *, const char *);
 int64_t utc_now(char stamp[32]);
 bool record_id(char id[41], const char *);
 bool replay_event(yyjson_mut_doc *, J *, strmap *, V *);
+char *journal_topic(void *, const char *);
 bool journal_load(void *, const char *, char **);
 bool journal_event(void *, const char *, const char *);
 void record_usage(void *, const morph_request_info *);

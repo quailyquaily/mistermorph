@@ -10,7 +10,7 @@
 dialog{border:1px solid #cad1cb;border-radius:16px;max-width:min(420px,85vw);color:inherit;padding:20px}dialog::backdrop{background:#14292166}dialog h2{font-size:18px;margin:0}dialog img{display:block;margin:auto;width:220px;max-width:100%}dialog input{width:100%;font:13px monospace}dialog footer{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}#closePair{margin-left:auto}#rotate{color:#8b382b}#pairState{font-size:14px;overflow-wrap:anywhere}
 @media(max-width:700px){header{flex-wrap:wrap;gap:6px}header strong{width:100%}header button{font-size:14px}}
 #topics{max-width:min(520px,90vw);width:100%}#topicList{display:grid;gap:8px;max-height:60vh;overflow:auto;margin-top:16px}
-#topicList button{text-align:left;overflow-wrap:anywhere}#topicList button[aria-current=true]{background:#deede3;border-color:#94b19b}
+.topic-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center}#topicList button{text-align:left;overflow-wrap:anywhere}#topicList button[aria-current=true]{background:#deede3;border-color:#94b19b}
 #topicList small{display:block;color:#54715f}#composer{flex-wrap:wrap}#meter{flex-basis:100%;font-size:13px;color:#54715f;margin-bottom:4px}
 header{flex-wrap:wrap}#composer textarea{min-width:120px}
 #manage{width:680px;max-width:94vw;max-height:88dvh;overflow:auto}
@@ -80,19 +80,19 @@ const byId=id=>document.getElementById(id)
 const statusLine=byId('status'), login=byId('login'), composer=byId('composer'), stopButton=byId('stop')
 let token='', topic='', job='', steering=''
 let destination='default',editing=''
-async function api(path,body){
+async function api(path,body,method){
  if(destination!=='default'&&/^(tasks|topics|approvals)([/?]|$)/.test(path)){
   body={endpoint_ref:destination,path,body}
   path='proxy'
  }
- const r=await fetch(location.pathname.replace(/\/?$/,'/')+'api/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined,redirect:'error'})
+ const r=await fetch(location.pathname.replace(/\/?$/,'/')+'api/'+path,{method:method||(body?'POST':'GET'),headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined,redirect:'error'})
  if(!r.ok){
   if(r.status===409&&path.startsWith('settings/config'))throw Error('Cannot open configuration. Lite builds require --config.')
   if(r.status===409&&path==='workspace')throw Error('Wait for all tasks to finish before switching directories.')
-  if(r.status===409&&path.endsWith('/replace'))throw Error('Cannot edit a busy, archived or compacted conversation.')
+  if(r.status===409&&path.endsWith('/replace'))throw Error('Cannot edit a busy or compacted conversation.')
   throw Error(r.status===401?'Please sign in again.':'Request failed ('+r.status+')')
  }
- return r.json()
+ return r.status===204?null:r.json()
 }
 function message(label,text){
  const item=document.createElement('article'), name=document.createElement('small')
@@ -192,7 +192,7 @@ byId('browse').onclick=async()=>{
  const button=document.createElement('button'), caption=document.createElement('small')
  caption.textContent=row.id
  button.setAttribute('aria-current',String(row.id===topic))
- button.append(document.createTextNode(row.last_message||row.title),caption)
+ button.append(document.createTextNode(row.title_customized?row.title:row.last_message||row.title),caption)
  button.onclick=async()=>{
  try{
  const history=await api('tasks?limit=10&topic_id='+encodeURIComponent(row.id))
@@ -201,13 +201,38 @@ byId('browse').onclick=async()=>{
  topics.close()
  for(const t of history.items.reverse()){
  const user=message('You',t.task)
- if(t.status==='done'&&!t.archived)editButton(user,t.id,t.task)
+ if(t.status==='done'&&t.id)editButton(user,t.id,t.task)
  message('Morph',t.result?.final?.output||t.error||t.status)
  showContext(t)
  }
  }catch(e){topicList.textContent=e.message}
  }
- topicList.append(button)
+ const line=document.createElement('div')
+ line.className='topic-row'
+ line.append(button)
+ if(destination==='default'&&!/^(default$|_solo$|_awareness$|_agentlink_|_cron_)/.test(row.id)){
+  const rename=document.createElement('button'), remove=document.createElement('button')
+  const path='topics/'+encodeURIComponent(row.id)
+  rename.textContent='Rename'
+  rename.onclick=async()=>{
+   const title=prompt('Topic title',row.title)
+   if(!title?.trim())return
+   try{const updated=await api(path+'/title',{title},'PUT')
+    row.title=updated.title
+    button.firstChild.textContent=updated.title
+   }catch(e){alert(e.message)}
+  }
+  remove.textContent='Delete'
+  remove.onclick=async()=>{
+   if(!confirm('Delete this topic and its history?'))return
+   try{await api(path,null,'DELETE')
+    if(topic===row.id)resetTopic('')
+    line.remove()
+   }catch(e){alert(e.message)}
+  }
+  line.append(rename,remove)
+ }
+ topicList.append(line)
  }
  }catch(e){topicList.textContent=e.message}
 }

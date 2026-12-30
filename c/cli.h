@@ -70,8 +70,9 @@ int console_admin(morph_runtime *, const cli_options *, bool, char *, const char
 bool console_secret(char out[65]);
 bool send_all(int, const void *, size_t);
 int console_asset(int, const cli_options *, char *, bool);
-int console_api(morph_runtime *, endpoint *, const cli_options *, const char *, const char *, bool, char *,
-                const char *, char **);
+int console_api(morph_runtime *, endpoint *, const cli_options *, const char *, const char *, const char *,
+                char *, const char *, char **);
+int topic_change_route(morph_runtime *, const char *, char *, const char *, char **);
 int runtime_route(morph_runtime *, bool, char *, const char *, char **);
 yyjson_doc *endpoint_request(paired *, const char *, const char *);
 yyjson_doc *remote_api(paired *, const char *, const char *, const char *);

@@ -93,13 +93,20 @@ bool runtime_record(morph_runtime *rt, task *t, state status, const char *output
     return ok;
 }
 
-static J *topic_info(yyjson_mut_doc *d, topic *p) {
-    J *o = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_str(d, o, "id", p->chat.id);
-    yyjson_mut_obj_add_str(d, o, "title", p->chat.id);
-    context_json(d, o, p->usage);
-    timestamp(d, o, "created_at", p->created);
-    timestamp(d, o, "updated_at", p->updated);
+static J *topic_info(morph_runtime *rt, yyjson_mut_doc *d, const char *id, topic *p) {
+    char *raw = rt->store.topic ? rt->store.topic(rt->store.data, id) : NULL;
+    yyjson_doc *src = raw ? yyjson_read(raw, strlen(raw), 0) : NULL;
+    J *o = src ? yyjson_val_mut_copy(d, yyjson_doc_get_root(src)) : NULL;
+    yyjson_doc_free(src);
+    free(raw);
+    if (!o && p) {
+        o = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_strcpy(d, o, "id", id);
+        yyjson_mut_obj_add_strcpy(d, o, "title", id);
+        timestamp(d, o, "created_at", p->created);
+        timestamp(d, o, "updated_at", p->updated);
+    }
+    if (p && o) context_json(d, o, p->usage);
     return o;
 }
 
@@ -107,15 +114,94 @@ char *morph_topic_json(morph_runtime *rt, const char *id) {
     pthread_mutex_lock(&rt->lock);
     size_t *idx = map_slot(&rt->by_topic, id, "", false);
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    char *out = idx ? yyjson_mut_val_write(topic_info(d, rt->topics[*idx]), 0, NULL) : NULL;
+    J *o = topic_info(rt, d, id, idx ? rt->topics[*idx] : NULL);
+    char *out = o ? yyjson_mut_val_write(o, 0, NULL) : NULL;
     yyjson_mut_doc_free(d);
     pthread_mutex_unlock(&rt->lock);
     return out;
 }
 
+int morph_change_topic(morph_runtime *rt, const char *id, const char *title, char **out) {
+    *out = NULL;
+    if (!id || !*id || strlen(id) > 128 || eq(id, "default") || eq(id, "_solo") || eq(id, "_awareness") ||
+        !strncmp(id, "_cron_", 6) || !strncmp(id, "_agentlink_", 11))
+        return 400;
+    if (!rt->store.topic || !rt->store.event) return 503;
+    char normalized[72 * 4 + 1];
+    if (title) {
+        int n = 0, runes = 0;
+        bool space = false;
+        for (const unsigned char *s = (const unsigned char *)title; *s; s++) {
+            if (*s == ' ' || (*s >= 9 && *s <= 13)) {
+                space = n != 0;
+                continue;
+            }
+            if (*s < 32 || *s == 127) return 400;
+            if (space) {
+                if (n >= sizeof normalized - 1) return 400;
+                normalized[n++] = ' ';
+                runes++;
+                space = false;
+            }
+            if ((*s & 0xc0) != 0x80) runes++;
+            if (n >= sizeof normalized - 1 || runes > 72) return 400;
+            normalized[n++] = *s;
+        }
+        if (!n) return 400;
+        normalized[n] = 0;
+    }
+    pthread_mutex_lock(&rt->lock);
+    size_t *idx = map_slot(&rt->by_topic, id, "", false);
+    topic *p = idx ? rt->topics[*idx] : NULL;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *o = topic_info(rt, d, id, p);
+    int status = 404;
+    if (!o) goto done;
+    if (!title && p) {
+        status = 409;
+        if (p->head) goto done;
+        for (task *t = rt->first; t; t = t->next)
+            if (t->owner == p && t->readers) goto done;
+    }
+    time_t now = time(NULL);
+    yyjson_mut_obj_remove_key(o, "updated_at");
+    timestamp(d, o, "updated_at", now);
+    if (title) {
+        uint64_t rev = yyjson_mut_get_uint(get(o, "title_revision"));
+        yyjson_mut_obj_put(o, yyjson_mut_str(d, "title"), yyjson_mut_str(d, normalized));
+        yyjson_mut_obj_put(o, yyjson_mut_str(d, "title_customized"), yyjson_mut_true(d));
+        yyjson_mut_obj_put(o, yyjson_mut_str(d, "title_revision"), yyjson_mut_uint(d, rev + 1));
+    } else
+        timestamp(d, o, "deleted_at", now);
+    char *json = yyjson_mut_val_write(o, 0, NULL);
+    if (!json || !rt->store.event(rt->store.data, title ? "topic_title_updated" : "topic_deleted", json)) {
+        free(json);
+        status = 500;
+    } else if (title) {
+        *out = json;
+        status = 200;
+    } else {
+        free(json);
+        if (p) runtime_forget_topic(rt, p);
+        status = 204;
+    }
+done:
+    yyjson_mut_doc_free(d);
+    pthread_mutex_unlock(&rt->lock);
+    return status;
+}
+
+// A cursor names the last visible row, including rows from a prior process.
+static bool before_cursor(const char **cursor, const char *id) {
+    if (!*cursor || !**cursor) return false;
+    if (id && eq(id, *cursor)) *cursor = NULL;
+    return true;
+}
+
 // Stored history is a conversation snapshot. Never expose tool arguments,
 // private fields or an incomplete tool turn as an editable task.
-static void stored_turns(morph_runtime *rt, yyjson_mut_doc *d, J *items, const char *name, size_t limit) {
+static void stored_turns(morph_runtime *rt, yyjson_mut_doc *d, J *items, const char *name, size_t limit,
+                         const char *cursor) {
     char *json = NULL;
     if (!rt->store.load(rt->store.data, name, &json) || !json) {
         free(json);
@@ -125,14 +211,15 @@ static void stored_turns(morph_runtime *rt, yyjson_mut_doc *d, J *items, const c
     free(json);
     V *messages = yyjson_obj_get(yyjson_doc_get_root(doc), "messages");
     const char *answer = NULL;
-    for (size_t i = yyjson_arr_size(messages); i && count(items) < limit; i--) {
+    for (size_t i = yyjson_arr_size(messages); i && count(items) <= limit; i--) {
         V *m = yyjson_arr_get(messages, i - 1);
         const char *role = json_string(m, "role") ?: "", *text = json_string(m, "text");
         if (eq(role, "assistant") && !answer && !yyjson_obj_get(m, "calls")) answer = text;
         if (!eq(role, "user")) continue;
         const char *id = json_string(m, "task_id");
-        if (answer && text && (!id || !runtime_find_task(rt, id))) {
+        if (answer && text && (!id || !runtime_find_task(rt, id)) && !before_cursor(&cursor, id)) {
             J *row = yyjson_mut_arr_add_obj(d, items);
+            if (id) yyjson_mut_obj_add_strcpy(d, row, "id", id);
             yyjson_mut_obj_add_bool(d, row, "archived", true);
             yyjson_mut_obj_add_str(d, row, "status", "done");
             yyjson_mut_obj_add_strcpy(d, row, "topic_id", name);
@@ -145,7 +232,8 @@ static void stored_turns(morph_runtime *rt, yyjson_mut_doc *d, J *items, const c
     yyjson_doc_free(doc);
 }
 
-static void stored_topics(morph_runtime *rt, yyjson_mut_doc *d, J *items, strmap *seen, size_t limit) {
+static void stored_topics(morph_runtime *rt, yyjson_mut_doc *d, J *items, strmap *seen, size_t limit,
+                          const char *cursor) {
     char *json = rt->store.topics(rt->store.data);
     if (!json) return;
     yyjson_doc *doc = yyjson_read(json, strlen(json), 0);
@@ -153,12 +241,17 @@ static void stored_topics(morph_runtime *rt, yyjson_mut_doc *d, J *items, strmap
     V *ids = yyjson_doc_get_root(doc), *v;
     size_t i, n;
     yyjson_arr_foreach(ids, i, n, v) {
-        if (count(items) >= limit) break;
+        if (count(items) > limit) break;
         const char *id = yyjson_get_str(v);
-        if (!id || !*id || strlen(id) > 128 || map_slot(seen, id, "", false)) continue;
-        J *row = yyjson_mut_arr_add_obj(d, items);
-        yyjson_mut_obj_add_strcpy(d, row, "id", id);
-        yyjson_mut_obj_add_strcpy(d, row, "title", id);
+        if (!id || !*id || strlen(id) > 128 || map_slot(seen, id, "", false) || before_cursor(&cursor, id))
+            continue;
+        J *row = topic_info(rt, d, id, NULL);
+        if (!row) {
+            row = yyjson_mut_obj(d);
+            yyjson_mut_obj_add_strcpy(d, row, "id", id);
+            yyjson_mut_obj_add_strcpy(d, row, "title", id);
+        }
+        yyjson_mut_arr_append(items, row);
         yyjson_mut_obj_add_bool(d, row, "archived", true);
     }
     yyjson_doc_free(doc);
@@ -167,7 +260,6 @@ static void stored_topics(morph_runtime *rt, yyjson_mut_doc *d, J *items, strmap
 char *morph_page_json(morph_runtime *rt, bool topics, const char *topic_id, const char *status, size_t limit,
                       const char *cursor) {
     pthread_mutex_lock(&rt->lock);
-    bool first_page = !cursor || !*cursor;
     task *rows[TASK_CAP];
     size_t n = 0;
     for (task *t = rt->first; t; t = t->next) rows[n++] = t;
@@ -175,8 +267,6 @@ char *morph_page_json(morph_runtime *rt, bool topics, const char *topic_id, cons
     J *root = yyjson_mut_obj(d), *items = yyjson_mut_obj_add_arr(d, root, "items");
     yyjson_mut_obj_add_uint(d, root, "limit", limit);
     strmap seen = {0};
-    bool more = false;
-    const char *last = NULL;
     while (n) {
         task *t = rows[--n];
         const char *name = t->owner->chat.id;
@@ -185,28 +275,25 @@ char *morph_page_json(morph_runtime *rt, bool topics, const char *topic_id, cons
             if (!visited || (*visited)++) continue;
         } else if ((topic_id && !eq(topic_id, name)) || (status && !eq(status, states[t->status])))
             continue;
-        if (cursor && *cursor) {
-            if (eq(cursor, t->id)) cursor = NULL;
-            continue;
-        }
-        if (count(items) >= limit) {
-            more = true;
-            break;
-        }
-        J *item = topics ? topic_info(d, t->owner) : task_info(rt, d, t, false);
+        if (before_cursor(&cursor, topics ? name : t->id)) continue;
+        if (count(items) > limit) break;
+        J *item = topics ? topic_info(rt, d, name, t->owner) : task_info(rt, d, t, false);
         if (topics) {
             yyjson_mut_obj_add_strn(d, item, "last_message", t->text, brief_length(t->text));
         }
         yyjson_mut_arr_append(items, item);
-        last = t->id;
     }
-    if (first_page && count(items) < limit && rt->store.topics) {
+    if (count(items) <= limit && rt->store.topics) {
         if (topics)
-            stored_topics(rt, d, items, &seen, limit);
-        else if (topic_id && *topic_id && !status)
-            stored_turns(rt, d, items, topic_id, limit);
+            stored_topics(rt, d, items, &seen, limit, cursor);
+        else if (topic_id && *topic_id && (!status || eq(status, "done")))
+            stored_turns(rt, d, items, topic_id, limit, cursor);
     }
     free(seen.entries);
+    bool more = count(items) > limit;
+    if (more) yyjson_mut_arr_remove_last(items);
+    const char *last = str(yyjson_mut_arr_get_last(items), "id");
+    more = more && *last;
     yyjson_mut_obj_add_bool(d, root, "has_next", more);
     if (more) yyjson_mut_obj_add_str(d, root, "next_cursor", last);
     char *out = yyjson_mut_val_write(root, 0, NULL);

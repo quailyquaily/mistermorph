@@ -13,6 +13,8 @@ typedef struct {
     bool (*event)(void *data, const char *type, const char *task_json);
     // Optional JSON array of recent topic IDs, newest first. Caller frees the result.
     char *(*topics)(void *data);
+    // Optional topic metadata as JSON. A missing or deleted topic returns NULL.
+    char *(*topic)(void *data, const char *id);
 } morph_store;
 
 typedef struct morph_runtime morph_runtime;
@@ -31,6 +33,8 @@ bool morph_task_steer(morph_runtime *, const char *id, const char *text);
 bool morph_task_stop(morph_runtime *, const char *id);
 bool morph_topic_stop(morph_runtime *, const char *id);
 char *morph_settings_json(morph_runtime *, bool workspace);
+// NULL title deletes an idle topic. Returns an HTTP status and optional owned JSON.
+int morph_change_topic(morph_runtime *, const char *id, const char *title, char **out);
 char *morph_topic_json(morph_runtime *, const char *id);
 char *morph_page_json(morph_runtime *, bool topics, const char *topic_id, const char *status, size_t limit,
                       const char *cursor);

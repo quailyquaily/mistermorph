@@ -317,7 +317,10 @@ int console_tick(morph_runtime *rt) {
 }
 
 int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const char *token,
-                const char *bearer, bool post, char *resource, const char *body, char **out) {
+                const char *bearer, const char *method, char *resource, const char *body, char **out) {
+    bool post = eq(method, "POST");
+    bool change = eq(method, "PUT") || eq(method, "DELETE");
+    if (change && strncmp(resource, "topics/", 7)) return 405;
     long now = now_ms();
     bool required = o->password || o->password_hash;
     if (post && eq(resource, "auth/trust/challenge")) return challenge_issue(o, body, out);
@@ -356,6 +359,7 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
         current = available;
     }
     if (!current && !matches(bearer, token)) return 401;
+    if (change) return topic_change_route(rt, method, resource, body, out);
     if (login || (post && eq(resource, "auth/renew"))) {
         if (!current) return 401;
         current->expires = now + o->ttl;

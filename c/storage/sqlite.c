@@ -147,7 +147,11 @@ void morph_state_close(morph_state *s) {
 
 bool morph_state_bind(morph_state *s, morph_config *cfg, morph_store *store) {
     if (!s || !cfg || !store || !read_identity(s, cfg)) return false;
-    *store = (morph_store){.data = s, .load = journal_load, .event = journal_event, .topics = journal_topics};
+    *store = (morph_store){.data = s,
+                           .load = journal_load,
+                           .event = journal_event,
+                           .topics = journal_topics,
+                           .topic = journal_topic};
     cfg->report = record_usage;
     cfg->report_data = s;
     return true;
@@ -170,7 +174,9 @@ static char *journal_topics(void *data) {
         s->journal,
         "SELECT json_group_array(topic_id) FROM (SELECT topic_id FROM journal_events "
         "WHERE target='console' AND domain='task' AND audience IN ('','owner') AND topic_id<>'' "
-        "AND type IN ('task_upsert','task_update','task_replace','topic_deleted') GROUP BY topic_id "
+        "AND type IN "
+        "('task_upsert','task_update','task_replace','topic_upsert','topic_title_updated','topic_deleted') "
+        "GROUP BY topic_id "
         "HAVING max(CASE WHEN type<>'topic_deleted' THEN seq ELSE 0 END)>"
         "max(CASE WHEN type='topic_deleted' THEN seq ELSE 0 END) ORDER BY max(seq) DESC LIMIT 512)");
 }

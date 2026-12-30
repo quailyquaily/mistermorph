@@ -53,13 +53,13 @@ def listener(binary, *args):
     env = dict(os.environ, MISTER_MORPH_SERVER_AUTH_TOKEN="local-fixture", MISTER_MORPH_FILE_STATE_DIR=str(Path.cwd()))
     process = subprocess.Popen([binary, "console", "serve", "--console-listen", f"127.0.0.1:{port}", *args], env=env)
 
-    def request(path, data=None, status=200, auth=True):
+    def request(path, data=None, status=200, auth=True, method=None):
         conn = HTTPConnection("127.0.0.1", port, timeout=3)
         headers = {"Authorization": "Bearer local-fixture"} if auth else {}
         body = None if data is None else json.dumps(data)
-        conn.request("GET" if body is None else "POST", "/runtime/" + path, body, headers)
+        conn.request(method or ("GET" if body is None else "POST"), "/runtime/" + path, body, headers)
         response = conn.getresponse()
-        result = json.loads(response.read())
+        result = json.loads(response.read() or b"null")
         conn.close()
         assert response.status == status, (path, result, response.status)
         return result
@@ -359,6 +359,35 @@ def check(binary, mock):
             text=True, capture_output=True, timeout=8)
         assert remote.returncode == 0 and remote.stdout == "ok\nok\n", remote
         assert [m["content"] for m in mock.log[-1]["messages"][1:]] == ["first", "ok", "next"]
+    if os.getenv("WITH_SQLITE") != "0":
+        with listener(binary, "--config","config.json") as (api,wait):
+            first_page = api("tasks?topic_id=chat-test&limit=1")
+            assert first_page["has_next"] and first_page["items"][0]["task"]=="next",first_page
+            first_id = first_page["items"][0]["id"]
+            page = api("tasks?topic_id=chat-test&limit=1&cursor="+first_page["next_cursor"])
+            assert not page["has_next"] and page["items"][0]["task"]=="first",page
+            original = page["items"][0]["id"]
+            change = api("tasks/"+original+"/replace",{"topic_id":"chat-test","task":"revised"})
+            assert change["removed_task_ids"]==[first_id,original]
+            wait(change)
+            api("topics/chat-test/title",{"title":" "},status=400,method="PUT")
+            api("topics/chat-test/title",{"title":"wrong method"},status=405)
+            renamed=api("topics/chat-test/title",{"title":"  My   topic "},method="PUT")
+            assert renamed["title"]=="My topic" and renamed["title_revision"]==1
+        with listener(binary,"--config","config.json") as (api,wait):
+            assert [x["task"] for x in api("tasks?topic_id=chat-test")["items"]]==["revised"]
+            assert api("topics/chat-test")["title"]=="My topic"
+            assert any(x["title"]=="My topic" for x in api("topics")["items"])
+            live = api("tasks",{"topic_id":"chat-test","task":"latest"})
+            wait(live)
+            page = api("tasks?topic_id=chat-test&limit=1")
+            assert page["has_next"] and page["items"][0]["id"]==live["id"]
+            assert api("tasks?topic_id=chat-test&cursor="+page["next_cursor"])["items"][0]["id"]==change["id"]
+            api("topics/chat-test",method="DELETE",status=204)
+            api("topics/chat-test",status=404)
+        with listener(binary,"--config","config.json") as (api,_):
+            assert not api("tasks?topic_id=chat-test")["items"]
+            assert not any(t["id"]=="chat-test" for t in api("topics")["items"])
     Path("acp.json").write_text(json.dumps({"command": sys.executable, "args": [str(Path(__file__).resolve())]}))
     with listener(binary, "--acp", "acp.json", "--concurrency", "2") as (api, wait):
         first = api("tasks", {"task": "wait"})

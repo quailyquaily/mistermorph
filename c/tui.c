@@ -308,7 +308,8 @@ char *tui_input(chat_ui *ui, const char *topic) {
         return strdup("");
     }
     if (eq(e.text, "/help") || eq(e.text, "/")) {
-        puts("/topics   Browse and resume topics\n/topic ID Open a topic by ID\n/new      Start a new "
+        puts("/topics   Browse and resume topics\n/topic switch ID Open a topic by ID\n/topic history Show "
+             "recent messages\n/topic delete Delete this topic after confirmation\n/new      Start a new "
              "topic\n/status   Show model and "
              "topic and context usage\n/clear    Clear the screen\n/exit "
              "    Leave chat\nCtrl+J    Insert a newline\nEnter     Steer a running task\nCtrl+C    Clear "
@@ -432,7 +433,7 @@ char *tui_topics(chat_ui *ui, morph_runtime *rt, paired *session, const char *re
             printf("%c %zu  ", current && eq(current, name) ? '*' : ' ', i + 1);
             plain(name);
             fputs("  ", stdout);
-            plain(json_string(item, "last_message") ?: json_string(item, "title") ?: "");
+            plain(yyjson_is_true(yyjson_obj_get(item,"title_customized")) ? json_string(item,"title") ?: name : json_string(item,"last_message") ?: json_string(item,"title") ?: "");
             putchar('\n');
         }
         if (!yyjson_arr_size(items))

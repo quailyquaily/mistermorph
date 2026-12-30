@@ -43,6 +43,7 @@ struct morph_runtime {
     pthread_t workers[];
 };
 
+void runtime_forget_topic(morph_runtime *, topic *);
 bool runtime_record(morph_runtime *, task *, state, const char *);
 task *runtime_find_task(morph_runtime *, const char *id);
 #endif

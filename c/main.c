@@ -151,16 +151,48 @@ static int chat(morph_runtime *rt, cli_options *opts) {
             free(line);
             line = tui_input(&ui, topic);
             if (!line) break;
-            if (eq(line, "/topics") || !strncmp(line, "/topic ", 7)) {
-                char *next =
-                    tui_topics(&ui, rt, session, remote, topic, eq(line, "/topics") ? NULL : line + 7);
+            bool fresh = eq(line, "/new") || eq(line, "/topic new");
+            if (eq(line, "/topic delete") || !strncmp(line, "/topic delete ", 14)) {
+                if (!topic) {
+                    puts("Send a message first to create a topic.");
+                    continue;
+                }
+                if (remote) {
+                    puts("Delete topics on the endpoint.");
+                    continue;
+                }
+                if (strncmp(line, "/topic delete confirm ", 22) || !eq(line + 22, topic)) {
+                    printf("To delete this topic, enter /topic delete confirm %.*s\n",
+                           (int)strcspn(topic, "\r\n\033"), topic);
+                    continue;
+                }
+                char *reply = NULL;
+                int status = morph_change_topic(rt, topic, NULL, &reply);
+                free(reply);
+                if (status != 204) {
+                    puts("Could not delete topic.");
+                    continue;
+                }
+                fresh = true;
+            }
+            if (!fresh && (eq(line, "/topics") || !strncmp(line, "/topic ", 7))) {
+                const char *selected = eq(line, "/topics") ? NULL : line + 7;
+                if (selected && !strncmp(selected, "switch ", 7)) selected += 7;
+                if (selected && eq(selected, "history")) {
+                    if (!topic) {
+                        puts("Send a message first to create a topic.");
+                        continue;
+                    }
+                    selected = topic;
+                }
+                char *next = tui_topics(&ui, rt, session, remote, topic, selected);
                 if (next) {
                     free(created);
                     topic = created = next;
                 }
                 continue;
             }
-            if (eq(line, "/new")) {
+            if (fresh) {
                 ui.context[0] = 0;
                 free(created);
                 topic = created = NULL;

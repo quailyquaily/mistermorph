@@ -17,11 +17,14 @@ bool journal_event(void *data, const char *type, const char *task_json) {
     int64_t ms = utc_now(stamp);
     if (!record_id(id, "evt_")) return false;
     char *payload = NULL;
-    if (asprintf(&payload, "{\"at\":\"%s\",\"target\":\"console\",\"task\":%s}", stamp, task_json) < 0)
+    bool metadata = eq(type, "topic_title_updated") || eq(type, "topic_deleted");
+    const char *key = metadata ? "topic" : "task";
+    if (asprintf(&payload, "{\"at\":\"%s\",\"target\":\"console\",\"%s\":%s}", stamp, key, task_json) < 0)
         return false;
     yyjson_doc *d = yyjson_read(payload, strlen(payload), 0);
-    V *root = yyjson_doc_get_root(d), *task = yyjson_obj_get(root, "task");
-    const char *task_id = json_string(task, "id"), *topic = json_string(task, "topic_id");
+    V *root = yyjson_doc_get_root(d), *task = yyjson_obj_get(root, key);
+    const char *task_id = metadata ? "" : json_string(task, "id"),
+               *topic = json_string(task, metadata ? "id" : "topic_id");
     if (eq(type, "task_replace")) {
         yyjson_mut_doc *editor = yyjson_doc_mut_copy(d, NULL);
         J *event = yyjson_mut_doc_get_root(editor);
@@ -137,4 +140,43 @@ bool journal_load(void *data, const char *topic, char **out) {
     free(seen.entries);
     yyjson_mut_doc_free(d);
     return ok;
+}
+
+// Read the last explicit metadata event. Later task events need not repeat
+// the title, tags or icon. Do not carry metadata across a deletion.
+char *journal_topic(void *data, const char *id) {
+    sqlite3 *db = ((morph_state *)data)->journal;
+    const char *sql =
+        "WITH events AS (SELECT seq,type,time FROM journal_events WHERE target='console' AND domain='task' "
+        "AND audience IN ('','owner') AND topic_id=?1), live AS (SELECT * FROM events WHERE seq>"
+        "coalesce((SELECT max(seq) FROM events WHERE type='topic_deleted'),0)) "
+        "SELECT (SELECT payload FROM journal_events WHERE seq=(SELECT max(seq) FROM live WHERE type IN "
+        "('topic_upsert','topic_title_updated','topic_tags_updated','topic_plugins_updated','topic_coder_"
+        "updated'))),"
+        "min(time),max(time) FROM live HAVING count(*)>0";
+    sqlite3_stmt *q = NULL;
+    char *out = NULL;
+    if (!sqlite3_prepare_v2(db, sql, -1, &q, NULL) && !sqlite3_bind_text(q, 1, id, -1, SQLITE_STATIC) &&
+        sqlite3_step(q) == SQLITE_ROW) {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        J *topic = NULL;
+        if (sqlite3_column_type(q, 0) != SQLITE_NULL) {
+            char *payload = raw_inflate(sqlite3_column_blob(q, 0), sqlite3_column_bytes(q, 0));
+            yyjson_doc *doc = payload ? yyjson_read(payload, strlen(payload), 0) : NULL;
+            V *v = yyjson_obj_get(yyjson_doc_get_root(doc), "topic");
+            if (yyjson_is_obj(v) && eq(json_string(v, "id") ?: "", id)) topic = yyjson_val_mut_copy(d, v);
+            yyjson_doc_free(doc);
+            free(payload);
+        } else {
+            topic = yyjson_mut_obj(d);
+            yyjson_mut_obj_add_str(d, topic, "id", id);
+            yyjson_mut_obj_add_str(d, topic, "title", id);
+            yyjson_mut_obj_add_str(d, topic, "created_at", (const char *)sqlite3_column_text(q, 1));
+            yyjson_mut_obj_add_str(d, topic, "updated_at", (const char *)sqlite3_column_text(q, 2));
+        }
+        if (topic) out = yyjson_mut_val_write(topic, 0, NULL);
+        yyjson_mut_doc_free(d);
+    }
+    sqlite3_finalize(q);
+    return out;
 }

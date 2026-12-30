@@ -222,6 +222,31 @@ static void enqueue(morph_runtime *rt, task *t) {
     pthread_cond_broadcast(&rt->changed);
 }
 
+static void remove_topic(morph_runtime *rt, topic *owner) {
+    size_t pos = *map_slot(&rt->by_topic, owner->chat.id, "", false);
+    rt->topics[pos] = rt->topics[--rt->n];
+    map_clear(&rt->by_topic);
+    for (size_t i = 0; i < rt->n; i++) *map_slot(&rt->by_topic, rt->topics[i]->chat.id, "", true) = i;
+    free_topic(owner);
+}
+
+// Called under rt->lock after persisting a topic deletion.
+void runtime_forget_topic(morph_runtime *rt, topic *p) {
+    rt->last = NULL;
+    for (task **link = &rt->first; *link;) {
+        task *v = *link;
+        if (v->owner == p) {
+            *link = v->next;
+            release(v);
+            rt->count--;
+        } else {
+            rt->last = v;
+            link = &v->next;
+        }
+    }
+    remove_topic(rt, p);
+}
+
 char *morph_submit(morph_runtime *rt, const char *name, const char *text, int timeout) {
     char generated[32];
     if (!name) {
@@ -245,11 +270,7 @@ char *morph_submit(morph_runtime *rt, const char *name, const char *text, int ti
         if (rt->last == old) rt->last = prev;
         topic *owner = old->owner;
         if (!--owner->records && !eq(owner->chat.id, name)) {
-            size_t pos = *map_slot(&rt->by_topic, owner->chat.id, "", false);
-            rt->topics[pos] = rt->topics[--rt->n];
-            map_clear(&rt->by_topic);
-            for (size_t i = 0; i < rt->n; i++) *map_slot(&rt->by_topic, rt->topics[i]->chat.id, "", true) = i;
-            free_topic(owner);
+            remove_topic(rt, owner);
         }
         release(old);
         rt->count--;
@@ -336,21 +357,45 @@ char *morph_replace(morph_runtime *rt, const char *name, const char *id, const c
     task *t = calloc(1, sizeof(*t));
     pthread_mutex_lock(&rt->lock);
     task *target = runtime_find_task(rt, id);
-    if (!t || !d || !target || target->status != DONE || rt->engine->acp_config || rt->closing) goto done;
-    topic *p = target->owner;
-    if (p->head || !eq(p->chat.id, name) || !p->chat.history) goto done;
-    old = yyjson_read(p->chat.history, strlen(p->chat.history), 0);
+    char *archive = NULL;
+    if (!t || !d || rt->engine->acp_config || rt->closing || !*name || strlen(name) > 128 || !*id) goto done;
+    size_t *idx = map_slot(&rt->by_topic, name, "", false);
+    topic *p = idx ? rt->topics[*idx] : NULL;
+    if (p && p->head) goto done;
+    if (target && (target->status != DONE || target->owner != p)) goto done;
+    const char *source = p ? p->chat.history : NULL;
+    if (!target) {
+        if (!rt->store.event || rt->count >= TASK_CAP) goto done;
+        if (!source) {
+            if (!rt->store.load(rt->store.data, name, &archive)) goto done;
+            source = archive;
+        }
+    }
+    if (!source) goto done;
+    old = yyjson_read(source, strlen(source), 0);
     J *root = yyjson_val_mut_copy(d, yyjson_doc_get_root(old)), *messages = get(root, "messages"), *m;
     size_t i, n;
     each(messages, i, n, m) if (eq(str(m, "task_id"), id)) break;
-    if (i >= count(messages) || !yyjson_mut_arr_remove_range(messages, i, count(messages) - i)) goto done;
+    if (i >= count(messages)) goto done;
+    J *response = yyjson_mut_obj(d), *removed = yyjson_mut_obj_add_arr(d, response, "removed_task_ids");
+    // Archived turns precede the live queue. Include every superseded id so
+    // replay cannot resurrect the old suffix after another restart.
+    if (!target) {
+        for (size_t j = i; j < count(messages); j++) {
+            const char *old_id = str(at(messages, j), "task_id");
+            if (*old_id && !runtime_find_task(rt, old_id) &&
+                !yyjson_mut_arr_prepend(removed, yyjson_mut_str(d, old_id)))
+                goto done;
+        }
+        if (!p && !(p = conversation(rt, name))) goto done;
+    }
+    if (!yyjson_mut_arr_remove_range(messages, i, count(messages) - i)) goto done;
     history = yyjson_mut_val_write(root, 0, NULL);
     if (!history || !identifier(t->id, "task") || !(t->text = strdup(text))) goto done;
     t->owner = p;
     t->created = time(NULL);
     t->timeout = timeout ? timeout : rt->engine->cfg.timeout_ms;
-    J *response = yyjson_mut_obj(d), *removed = yyjson_mut_obj_add_arr(d, response, "removed_task_ids");
-    for (task *v = target; v; v = v->next)
+    for (task *v = target ?: rt->first; v; v = v->next)
         if (v->owner == p) {
             if (v->readers || !yyjson_mut_arr_prepend(removed, yyjson_mut_str(d, v->id))) goto done;
         }
@@ -370,9 +415,10 @@ char *morph_replace(morph_runtime *rt, const char *name, const char *id, const c
         goto failed;
     free(p->chat.history);
     p->chat.history = history;
+    p->chat.loaded = true;
     history = NULL;
     p->usage = (context_usage){0};
-    bool drop = false;
+    bool drop = !target;
     rt->last = NULL;
     for (task **link = &rt->first; *link;) {
         task *v = *link;
@@ -397,6 +443,7 @@ done:
     pthread_mutex_unlock(&rt->lock);
     if (t) release(t);
     free(history);
+    free(archive);
     yyjson_mut_doc_free(d);
     yyjson_doc_free(old);
     return reply;
