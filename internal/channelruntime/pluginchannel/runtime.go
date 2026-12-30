@@ -1440,10 +1440,8 @@ func executePluginTask(
 				})
 			}
 		},
-		PlanStepUpdate: planStepUpdate,
-		SteerSource:    steerSource,
-		// A chat with other people in it sends to a contact only when the message asks for it.
-		ContactsSendOptIn:      chatKind == "group",
+		PlanStepUpdate:         planStepUpdate,
+		SteerSource:            steerSource,
 		ImageToolScope:         j.ConversationKey,
 		ImageToolRetention:     toolsutil.ImageToolRetentionCountdown,
 		ContextCheckpointStore: checkpoint.Store,

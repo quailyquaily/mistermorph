@@ -365,7 +365,7 @@ func TestHandleConsoleSettingsFallsBackToPlaintextWhenOSStoreWriteFails(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "bot_token: plaintext-fallback") || strings.Contains(string(raw), "${secret:") {
+	if !strings.Contains(string(raw), "channel_access_token: plaintext-fallback") || strings.Contains(string(raw), "${secret:") {
 		t.Fatalf("failed store write did not fall back to plaintext:\n%s", raw)
 	}
 }

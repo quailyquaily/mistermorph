@@ -433,7 +433,7 @@ test("Bluesky is a plugin channel: its fields come from the manifest, and a lega
   await app.waitFor("id:settings-save-bar-save");
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => saved.length > 0);
-  expect([...managed].sort()).toEqual(["plugin:bluesky", "plugin:on_js", "telegram"]);
+  expect([...managed].sort()).toEqual(["plugin:bluesky", "plugin:on_js", "plugin:telegram"]);
   for (const body of saved) expect("bluesky" in body).toBe(false);
   await app.waitFor("id:settings-channel-plugin:bluesky-running");
 });
