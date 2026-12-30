@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -231,6 +232,7 @@ func TestBuiltinChannelPluginsDiscordAndX(t *testing.T) {
 		channelID string
 		protocols []string
 	}{
+		{name: "channel-bluesky", channelID: "bluesky", protocols: []string{"bluesky", "bluesky_user"}},
 		{name: "channel-discord", channelID: "discord", protocols: []string{"discord", "discord_user"}},
 		{name: "channel-x", channelID: "x", protocols: []string{"x", "x_user"}},
 	} {
@@ -257,5 +259,81 @@ func TestBuiltinChannelPluginsDiscordAndX(t *testing.T) {
 		if len(p.Config) == 0 || p.Config[0].Placeholder == "" {
 			t.Fatalf("%s expected config fields with placeholder, got %+v", tc.name, p.Config)
 		}
+	}
+}
+
+// A built-in channel's id and contact prefixes are its own: contacts, saved conversations and
+// console.managed_runtimes name the channel by them, so a plugin somebody installs cannot answer
+// for Bluesky (or Discord, or X), whatever its name.
+func TestInstalledPluginCannotClaimBuiltinChannel(t *testing.T) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+
+	write := func(t *testing.T, name, channel string) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), name)
+		if err := os.MkdirAll(filepath.Join(dir, ".morph-plugin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"name":"` + name + `","version":"1.0.0","channel":` + channel + `}`
+		if err := os.WriteFile(filepath.Join(dir, ".morph-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "channel.js"), []byte("export default { async run() {}, async sendText() { return {}; } };\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	for _, tc := range []struct {
+		name    string
+		channel string
+		want    string
+	}{
+		{name: "the channel id", channel: `{"id":"bluesky","title":"Sky","entry":"channel.js"}`, want: `channel id "bluesky" belongs to the built-in plugin "channel-bluesky"`},
+		{name: "the chat prefix", channel: `{"id":"sky","title":"Sky","entry":"channel.js","contact_prefixes":["bluesky"]}`, want: `contact prefix "bluesky" belongs to the built-in plugin "channel-bluesky"`},
+		{name: "the user prefix", channel: `{"id":"sky","title":"Sky","entry":"channel.js","contact_prefixes":["sky","bluesky_user:"]}`, want: `contact prefix "bluesky_user" belongs to the built-in plugin "channel-bluesky"`},
+		{name: "another built-in's id", channel: `{"id":"discord","title":"Chat","entry":"channel.js"}`, want: `belongs to the built-in plugin "channel-discord"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			_, err := store.Install(context.Background(), InstallOptions{Source: write(t, "sky", tc.channel), FromPerson: true})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Install = %v, want it refused: %s", err, tc.want)
+			}
+			records, err := store.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rec := range records {
+				if rec.Name == "sky" {
+					t.Fatalf("the refused plugin is installed: %+v", rec)
+				}
+			}
+		})
+	}
+
+	// A channel of its own installs beside the built-in ones, and the built-in one is still Bluesky.
+	store := NewStore(t.TempDir())
+	if _, err := store.Install(context.Background(), InstallOptions{Source: write(t, "sky", `{"id":"sky","title":"Sky","entry":"channel.js"}`), FromPerson: true}); err != nil {
+		t.Fatalf("Install of a plugin with its own channel: %v", err)
+	}
+	records, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string]string{}
+	for _, rec := range records {
+		p, err := store.Load(rec)
+		if err != nil {
+			t.Fatalf("Load(%s): %v", rec.Name, err)
+		}
+		if p.Channel != nil {
+			owners[p.Channel.ID] = rec.Name
+		}
+	}
+	if owners["bluesky"] != "channel-bluesky" || owners["sky"] != "sky" {
+		t.Fatalf("channels = %v, want bluesky by channel-bluesky and sky by sky", owners)
 	}
 }

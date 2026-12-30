@@ -573,8 +573,6 @@ func taskIDPrefix(channel busruntime.Channel) string {
 	switch channel {
 	case busruntime.ChannelWeChat:
 		return "wx"
-	case busruntime.ChannelBluesky:
-		return "bsky"
 	}
 	return "wa"
 }

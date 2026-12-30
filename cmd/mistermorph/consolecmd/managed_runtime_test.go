@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/spf13/viper"
 )
@@ -430,5 +431,57 @@ func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
 	}
 	if len(prepared.children) != 0 {
 		t.Fatalf("expected 0 started children when plugin is not configured, got %d", len(prepared.children))
+	}
+}
+
+// "bluesky" in console.managed_runtimes is the built-in plugin's channel now, and its settings
+// are the plugin's, with the legacy bluesky.* keys filling what the plugin leaves unset.
+func TestManagedRuntimeBlueskyIsThePluginChannelWithLegacySettings(t *testing.T) {
+	t.Setenv("BLUESKY_IDENTIFIER", "")
+	t.Setenv("BLUESKY_APP_PASSWORD", "")
+	t.Setenv("BLUESKY_OWNER_USER_IDS", "")
+	kinds, err := normalizeManagedRuntimeKinds([]string{"bluesky", "plugin:bluesky", "Bluesky"})
+	if err != nil || len(kinds) != 1 || kinds[0] != "plugin:bluesky" {
+		t.Fatalf("normalizeManagedRuntimeKinds(bluesky) = %v, %v; want [plugin:bluesky]", kinds, err)
+	}
+	stateDir := t.TempDir()
+	ctx := context.Background()
+	store := plugins.NewStore(stateDir)
+	if _, err := store.Install(ctx, plugins.InstallOptions{
+		Source:     filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-bluesky"),
+		FromPerson: true,
+	}); err != nil {
+		t.Fatalf("Install(channel-bluesky): %v", err)
+	}
+
+	v := viper.New()
+	v.Set("file_state_dir", stateDir)
+	if p, _, _, missing, hint, err := resolveManagedPluginChannel(v, "bluesky"); err != nil || p != nil || missing != "identifier,app_password" || hint == "" {
+		t.Fatalf("unconfigured: plugin=%v missing=%q hint=%q err=%v; want both credentials missing", p, missing, hint, err)
+	}
+
+	v.Set("bluesky.identifier", "@legacy.example")
+	v.Set("bluesky.app_password", "legacy-pass")
+	v.Set("bluesky.mentions.enabled", false)
+	p, values, secrets, missing, _, err := resolveManagedPluginChannel(v, "bluesky")
+	if err != nil || p == nil || missing != "" {
+		t.Fatalf("with the legacy keys: plugin=%v missing=%q err=%v", p, missing, err)
+	}
+	if p.Channel.ID != "bluesky" || values["identifier"] != "legacy.example" || values["app_password"] != "legacy-pass" || values["mentions_enabled"] != false {
+		t.Fatalf("values = %#v, want the legacy keys", values)
+	}
+	if len(secrets) != 1 || secrets[0] != "legacy-pass" {
+		t.Fatalf("secrets = %v, want the legacy app password redacted", secrets)
+	}
+
+	if err := store.SetConfig(ctx, "channel-bluesky", plugins.ConfigUpdate{
+		Values:  map[string]any{"identifier": "plugin.example", "mentions_enabled": true},
+		Secrets: map[string]string{"app_password": "plugin-pass"},
+	}); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	_, values, _, missing, _, err = resolveManagedPluginChannel(v, "bluesky")
+	if err != nil || missing != "" || values["identifier"] != "plugin.example" || values["app_password"] != "plugin-pass" || values["mentions_enabled"] != true {
+		t.Fatalf("with the plugin's own settings: values=%#v missing=%q err=%v; want them over the legacy keys", values, missing, err)
 	}
 }

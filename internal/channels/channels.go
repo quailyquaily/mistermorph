@@ -10,7 +10,6 @@ const (
 	WeChat   = "wechat"
 	WeCom    = "wecom"
 	WhatsApp = "whatsapp"
-	Bluesky  = "bluesky"
 	// AgentLink is the built-in channel between agents connected to a Console.
 	AgentLink = "agentlink"
 )

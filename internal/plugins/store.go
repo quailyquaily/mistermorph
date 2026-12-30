@@ -176,6 +176,11 @@ func (s *Store) Load(r Record) (*Plugin, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !r.Builtin && p.Channel != nil {
+		if owner, claim := builtinChannelClaim(p.Channel.ID, p.Channel.ContactProtocols); owner != "" {
+			return nil, fmt.Errorf("plugin %q: %s belongs to the built-in plugin %q", r.Name, claim, owner)
+		}
+	}
 	p.store = s
 	s.populatePluginConfigEnv(p)
 	return p, nil

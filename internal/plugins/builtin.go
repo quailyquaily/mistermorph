@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -77,6 +79,43 @@ func withBuiltins(records []Record) []Record {
 		}
 	}
 	return out
+}
+
+// builtinChannelClaim says which built-in plugin holds a channel id or a contact prefix among
+// those given, and which one it is. Built-in channels (Discord, X, Bluesky) had Go runtimes
+// once: contacts, saved conversations and `console.managed_runtimes` name them by these ids, so
+// no installed plugin may answer for them.
+func builtinChannelClaim(channelID string, protocols []string) (owner, claim string) {
+	for _, name := range builtinNames() {
+		raw, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
+		if err != nil {
+			continue
+		}
+		var manifest struct {
+			Channel *struct {
+				ID              string   `json:"id"`
+				ContactPrefixes []string `json:"contact_prefixes"`
+			} `json:"channel"`
+		}
+		if json.Unmarshal(raw, &manifest) != nil || manifest.Channel == nil {
+			continue
+		}
+		id := strings.TrimSpace(manifest.Channel.ID)
+		if id != "" && id == channelID {
+			return name, "channel id " + fmt.Sprintf("%q", id)
+		}
+		held := map[string]bool{id: true}
+		for _, prefix := range manifest.Channel.ContactPrefixes {
+			held[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(prefix)), ":")] = true
+		}
+		delete(held, "")
+		for _, protocol := range protocols {
+			if held[protocol] {
+				return name, "contact prefix " + fmt.Sprintf("%q", protocol)
+			}
+		}
+	}
+	return "", ""
 }
 
 func (s *Store) builtinDir() string { return filepath.Join(s.dir, ".builtin") }

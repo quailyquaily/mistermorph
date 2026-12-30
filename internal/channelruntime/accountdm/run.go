@@ -1,5 +1,5 @@
 // Package accountdm is the task engine shared by the private chats of channels with one bound
-// account: WeChat, WhatsApp, and the direct messages of Bluesky and X. A channel package supplies the Transport (how messages are
+// account: WeChat and WhatsApp. A channel package supplies the Transport (how messages are
 // polled and sent); this package runs the tasks, commands, approvals and history the same way the
 // other channels do.
 package accountdm

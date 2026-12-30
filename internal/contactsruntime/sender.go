@@ -327,7 +327,7 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 			return s.sendMixinFile(ctx, target, decision)
 		}
 		return s.publishMixin(ctx, target, decision)
-	case contacts.ChannelWeChat, contacts.ChannelWhatsApp, contacts.ChannelBluesky:
+	case contacts.ChannelWeChat, contacts.ChannelWhatsApp:
 		peerID, resolveErr := ResolveAccountDMTarget(channel, contact, decision.ChatID)
 		if resolveErr != nil {
 			return false, false, resolveErr
@@ -353,15 +353,13 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 	}
 }
 
-// ResolveAccountDMTarget is the user of an account channel (WeChat, WhatsApp, Bluesky, X) to send
+// ResolveAccountDMTarget is the user of an account channel (WeChat, WhatsApp) to send
 // to: the chat_id hint when given (it must be the contact's own), else the contact's user ID.
 func ResolveAccountDMTarget(channel string, contact contacts.Contact, chatIDHint string) (string, error) {
 	parse, known := refid.ParseWeChatChatIDHint, refid.NormalizeWeChatID(contact.WeChatUserID)
 	switch channel {
 	case contacts.ChannelWhatsApp:
 		parse, known = refid.ParseWhatsAppChatIDHint, refid.NormalizeWhatsAppID(contact.WhatsAppUserID)
-	case contacts.ChannelBluesky:
-		parse, known = refid.ParseBlueskyChatIDHint, refid.NormalizeBlueskyID(contact.BlueskyUserID)
 	}
 	peerID, hasHint, err := parse(chatIDHint)
 	if err != nil {

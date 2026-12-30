@@ -574,6 +574,37 @@ func (s *Store) ConfigSnapshotOf(p *Plugin) ConfigSnapshot {
 	return snap
 }
 
+// OwnConfigKeys are the settings of p the owner gave a value: one saved for the plugin, or the
+// environment variable the field names. A setting that only has its default is not among them.
+func (s *Store) OwnConfigKeys(p *Plugin) map[string]bool {
+	own := map[string]bool{}
+	if p == nil {
+		return own
+	}
+	var stored storedPluginConfig
+	if s != nil {
+		stored, _ = s.readStoredConfig(p.Name)
+	}
+	for _, field := range p.Config {
+		raw, hasStored := stored.Values[field.Key]
+		switch {
+		case field.Type == ConfigTypeSecret:
+			str, _ := raw.(string)
+			own[field.Key] = strings.TrimSpace(str) != ""
+		case hasStored:
+			_, ok, err := coerceNonSecretValue(field, raw)
+			own[field.Key] = err == nil && ok
+		}
+		if !own[field.Key] && field.Env != "" && strings.TrimSpace(os.Getenv(field.Env)) != "" {
+			own[field.Key] = true
+		}
+		if !own[field.Key] {
+			delete(own, field.Key)
+		}
+	}
+	return own
+}
+
 func isMissingRequiredValue(field ConfigField, val any, present bool) bool {
 	if !present || val == nil {
 		return true

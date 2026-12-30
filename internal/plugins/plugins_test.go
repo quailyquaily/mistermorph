@@ -1011,7 +1011,7 @@ func withSyntheticBuiltin(t *testing.T) {
 }
 
 func TestBuiltinPlugin(t *testing.T) {
-	// By default the program ships built-in channel plugins (channel-discord, channel-x), and retired
+	// By default the program ships built-in channel plugins (channel-bluesky, channel-discord, channel-x), and retired
 	// built-in records (such as earlier built-in achievements records) drop out cleanly so the user
 	// can install plugins/achievements.
 	func() {
@@ -1020,14 +1020,14 @@ func TestBuiltinPlugin(t *testing.T) {
 		defer func() { builtinsInTests = old }()
 
 		defaultStore := NewStore(t.TempDir())
-		if records, err := defaultStore.List(); err != nil || len(records) != 2 || records[0].Name != "channel-discord" || records[1].Name != "channel-x" {
-			t.Fatalf("default built-in List = %+v, %v; want [channel-discord, channel-x]", records, err)
+		if records, err := defaultStore.List(); err != nil || len(records) != 3 || records[0].Name != "channel-bluesky" || records[1].Name != "channel-discord" || records[2].Name != "channel-x" {
+			t.Fatalf("default built-in List = %+v, %v; want [channel-bluesky, channel-discord, channel-x]", records, err)
 		}
 		if err := defaultStore.save([]Record{{Name: "achievements", Source: BuiltinSource, Builtin: true, Enabled: true}}); err != nil {
 			t.Fatal(err)
 		}
-		if records, err := defaultStore.List(); err != nil || len(records) != 2 || records[0].Name != "channel-discord" || records[1].Name != "channel-x" {
-			t.Fatalf("List with retired built-in achievements = %+v, %v; want [channel-discord, channel-x]", records, err)
+		if records, err := defaultStore.List(); err != nil || len(records) != 3 || records[0].Name != "channel-bluesky" || records[1].Name != "channel-discord" || records[2].Name != "channel-x" {
+			t.Fatalf("List with retired built-in achievements = %+v, %v; want [channel-bluesky, channel-discord, channel-x]", records, err)
 		}
 		rec, err := defaultStore.Install(context.Background(), InstallOptions{Source: achievementsDir(t), FromPerson: true})
 		if err != nil || rec.Builtin || !rec.Linked {

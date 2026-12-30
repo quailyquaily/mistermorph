@@ -17,7 +17,6 @@ import (
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
-	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
@@ -77,88 +76,6 @@ func CheckContactsSendOptIn(t *testing.T, run ChannelRun) {
 			t.Fatalf("found contacts_send in a direct chat: result %q, delivered %v; want one delivery", got.sendResult, got.delivered)
 		}
 	})
-}
-
-// PublicThreadRun answers text as one public post that mentions the account, through a social
-// network's runtime started with deps, and returns once the task has finished. The post's author is
-// never Ann (tg:1001).
-type PublicThreadRun func(t testing.TB, deps depsutil.CommonDependencies, text string) error
-
-// CheckPublicThreadContactsSendOptIn checks that run keeps a public thread's contacts_send opt-in
-// with tool search on: without $contacts_send, contacts_send can be neither seen, found nor called;
-// with it, the task can message Ann but still not send the post's author, authorContactID, a text
-// message (a public reply is the only answer to the author); a file to the author gets past that
-// block. Messages go to a fake Telegram Bot API.
-func CheckPublicThreadContactsSendOptIn(t *testing.T, run PublicThreadRun, authorContactID string) {
-	t.Helper()
-	channelRun := func(t testing.TB, deps depsutil.CommonDependencies, text string) error { return run(t, deps, text) }
-	t.Run("public post without $contacts_send", func(t *testing.T) {
-		got := attemptWithDeps(t, channelRun, "tell Ann the build is green", annContactID)
-		for i, req := range got.requests {
-			if hasTool(req, "contacts_send") {
-				t.Fatalf("request %d offers contacts_send in a public thread without $contacts_send", i)
-			}
-		}
-		if got.searchResult != "" && foundTool(got.searchResult, "contacts_send") {
-			t.Fatalf("tool_search found contacts_send in a public thread: %s", got.searchResult)
-		}
-		if !strings.Contains(got.sendResult, "tool 'contacts_send' not found") {
-			t.Fatalf("contacts_send call in a public thread = %q, want an unknown tool", got.sendResult)
-		}
-		if len(got.delivered) != 0 {
-			t.Fatalf("a public thread without $contacts_send delivered %v", got.delivered)
-		}
-	})
-	t.Run("public post with $contacts_send", func(t *testing.T) {
-		got := attemptWithDeps(t, channelRun, "$contacts_send tell Ann the build is green", annContactID)
-		if len(got.requests) == 0 || !hasTool(got.requests[0], "contacts_send") {
-			t.Fatal("$contacts_send in a public thread did not offer contacts_send from the start")
-		}
-		if !got.deliveredToAnn() {
-			t.Fatalf("$contacts_send in a public thread: result %q, delivered %v; want one delivery", got.sendResult, got.delivered)
-		}
-	})
-	t.Run("public post with $contacts_send to its author", func(t *testing.T) {
-		got := attemptWithDeps(t, channelRun, "$contacts_send message me privately", authorContactID)
-		if !strings.Contains(got.sendResult, "contacts_send blocked") || !strings.Contains(got.sendResult, "current conversation counterpart") || !strings.Contains(got.sendResult, "pass path to send them a file") {
-			t.Fatalf("contacts_send to the post's author = %q, want blocked", got.sendResult)
-		}
-		if len(got.delivered) != 0 {
-			t.Fatalf("contacts_send to the post's author delivered %v", got.delivered)
-		}
-	})
-	// A file is not blocked: it goes to the author's own route, the network's direct messages.
-	// Bluesky and X direct messages cannot carry files, and no such runtime runs in the test, so
-	// the send fails there, past the current-conversation block.
-	t.Run("public post with $contacts_send sends its author a file", func(t *testing.T) {
-		author, channel := publicThreadAuthor(t, authorContactID)
-		got := attemptSend(t, channelRun, "$contacts_send send me the report", sendCall{to: authorContactID, file: true, contacts: []contacts.Contact{author}})
-		if strings.Contains(got.sendResult, "blocked") {
-			t.Fatalf("a file to the post's author = %q, want it past the current-conversation block", got.sendResult)
-		}
-		if want := channel + ": " + livesend.ErrNotRunning.Error(); !strings.Contains(got.sendResult, want) {
-			t.Fatalf("a file to the post's author = %q, want the author's %s route to be tried (%q)", got.sendResult, channel, want)
-		}
-		if len(got.delivered) != 0 {
-			t.Fatalf("a file to the post's author went to Telegram: %v", got.delivered)
-		}
-	})
-}
-
-// publicThreadAuthor is the contact of a Bluesky or X post's author, authorContactID, and its
-// channel.
-func publicThreadAuthor(t *testing.T, authorContactID string) (contacts.Contact, string) {
-	t.Helper()
-	contact := contacts.Contact{ContactID: authorContactID, Kind: contacts.KindHuman, ContactNickname: "Stranger"}
-	switch {
-	case strings.HasPrefix(authorContactID, "bluesky_user:"):
-		contact.Channel, contact.BlueskyUserID = contacts.ChannelBluesky, strings.TrimPrefix(authorContactID, "bluesky_user:")
-	case strings.HasPrefix(authorContactID, "x_user:"):
-		contact.Channel = "x"
-	default:
-		t.Fatalf("author %q is neither a Bluesky nor an X user", authorContactID)
-	}
-	return contact, contact.Channel
 }
 
 // annContactID is the contact the checks try to message.

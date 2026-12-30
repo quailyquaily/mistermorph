@@ -36,8 +36,6 @@ func platformName(channel busruntime.Channel) string {
 	switch channel {
 	case busruntime.ChannelWeChat:
 		return "WeChat"
-	case busruntime.ChannelBluesky:
-		return "Bluesky"
 	}
 	return "WhatsApp"
 }

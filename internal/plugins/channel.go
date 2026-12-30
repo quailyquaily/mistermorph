@@ -103,7 +103,6 @@ var reservedBuiltInChannelIDs = map[string]bool{
 	"wechat":    true,
 	"wecom":     true,
 	"whatsapp":  true,
-	"bluesky":   true,
 	"agentlink": true,
 }
 
@@ -119,8 +118,6 @@ var reservedBuiltInProtocols = map[string]bool{
 	"wechat_user":   true,
 	"whatsapp":      true,
 	"whatsapp_user": true,
-	"bluesky":       true,
-	"bluesky_user":  true,
 	"wecom":         true,
 	"mm":            true,
 }

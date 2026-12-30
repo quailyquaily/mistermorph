@@ -146,7 +146,6 @@ var handleFields = []handleField{
 	{"mixin_chat_ids", func(c *Contact) []string { return c.MixinChatIDs }, func(c *Contact, v []string) error { c.MixinChatIDs = v; return nil }},
 	{"wechat_user_id", func(c *Contact) []string { return one(c.WeChatUserID) }, func(c *Contact, v []string) error { c.WeChatUserID = first(v); return nil }},
 	{"whatsapp_user_id", func(c *Contact) []string { return one(c.WhatsAppUserID) }, func(c *Contact, v []string) error { c.WhatsAppUserID = first(v); return nil }},
-	{"bluesky_user_id", func(c *Contact) []string { return one(c.BlueskyUserID) }, func(c *Contact, v []string) error { c.BlueskyUserID = first(v); return nil }},
 	{"plugin_user_id", func(c *Contact) []string { return one(c.PluginUserID) }, func(c *Contact, v []string) error { c.PluginUserID = first(v); return nil }},
 	{"slack_team_id", func(c *Contact) []string { return one(c.SlackTeamID) }, func(c *Contact, v []string) error { c.SlackTeamID = first(v); return nil }},
 	{"slack_user_id", func(c *Contact) []string { return one(c.SlackUserID) }, func(c *Contact, v []string) error { c.SlackUserID = first(v); return nil }},

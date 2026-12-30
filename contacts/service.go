@@ -264,9 +264,6 @@ func (s *Service) upsertContact(ctx context.Context, contact Contact, now time.T
 		if contact.WhatsAppUserID == "" && existing.WhatsAppUserID != "" {
 			contact.WhatsAppUserID = existing.WhatsAppUserID
 		}
-		if contact.BlueskyUserID == "" && existing.BlueskyUserID != "" {
-			contact.BlueskyUserID = existing.BlueskyUserID
-		}
 		if contact.PluginUserID == "" && existing.PluginUserID != "" {
 			contact.PluginUserID = existing.PluginUserID
 		}
@@ -357,7 +354,6 @@ func (s *Service) pairCandidates(ctx context.Context, candidate Contact) ([]Cont
 		{"mixin_user_id", refid.NormalizeMixinID(candidate.MixinUserID)},
 		{"wechat_user_id", refid.NormalizeWeChatID(candidate.WeChatUserID)},
 		{"whatsapp_user_id", refid.NormalizeWhatsAppID(candidate.WhatsAppUserID)},
-		{"bluesky_user_id", refid.NormalizeBlueskyID(candidate.BlueskyUserID)},
 	}
 	if candidate.TGUserID > 0 {
 		probes = append(probes, struct{ field, value string }{"tg_user_id", strconv.FormatInt(candidate.TGUserID, 10)})
@@ -413,9 +409,6 @@ func pairContactIdentityMatches(a, b Contact) bool {
 		return true
 	}
 	if aID, bID := refid.NormalizeWhatsAppID(a.WhatsAppUserID), refid.NormalizeWhatsAppID(b.WhatsAppUserID); aID != "" && aID == bID {
-		return true
-	}
-	if aID, bID := refid.NormalizeBlueskyID(a.BlueskyUserID), refid.NormalizeBlueskyID(b.BlueskyUserID); aID != "" && aID == bID {
 		return true
 	}
 	return false
@@ -660,7 +653,7 @@ func contactNotFoundError(contactID string) error {
 	contactID = strings.TrimSpace(contactID)
 	if protocol, id, ok := refid.Parse(contactID); ok {
 		switch protocol {
-		case "tg", "slack", "line", "line_user", "lark", "lark_user", "mixin", "wechat", "wechat_user", "whatsapp", "whatsapp_user", "bluesky", "bluesky_user":
+		case "tg", "slack", "line", "line_user", "lark", "lark_user", "mixin", "wechat", "wechat_user", "whatsapp", "whatsapp_user":
 			return fmt.Errorf("contact not found: %s", contactID)
 		default:
 			if _, ok := LookupPluginChannelByProtocol(protocol); ok {
@@ -785,8 +778,6 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 			available = refid.NormalizeWeChatID(contact.WeChatUserID) != ""
 		case ChannelWhatsApp:
 			available = refid.NormalizeWhatsAppID(contact.WhatsAppUserID) != ""
-		case ChannelBluesky:
-			available = refid.NormalizeBlueskyID(contact.BlueskyUserID) != ""
 		case ChannelAgentLink:
 			_, available = AgentLinkInstanceID(contact.ContactID)
 		default:
@@ -828,10 +819,6 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 		if refid.NormalizeWhatsAppID(contact.WhatsAppUserID) != "" {
 			return ChannelWhatsApp, nil
 		}
-	case ChannelBluesky:
-		if refid.NormalizeBlueskyID(contact.BlueskyUserID) != "" {
-			return ChannelBluesky, nil
-		}
 	default:
 		if ch := normalizeContactChannel(contact.Channel); ch != "" && IsPluginChannel(ch) && HasPluginChannelTarget(ch, contact) {
 			return ch, nil
@@ -857,9 +844,6 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 	}
 	if refid.NormalizeWeChatID(contact.WeChatUserID) != "" {
 		return ChannelWeChat, nil
-	}
-	if refid.NormalizeBlueskyID(contact.BlueskyUserID) != "" {
-		return ChannelBluesky, nil
 	}
 	if _, ok := AgentLinkInstanceID(contact.ContactID); ok {
 		return ChannelAgentLink, nil
@@ -890,8 +874,6 @@ func contactReferenceChannel(contactID string) string {
 		return ChannelWeChat
 	case "whatsapp", "whatsapp_user":
 		return ChannelWhatsApp
-	case "bluesky", "bluesky_user":
-		return ChannelBluesky
 	case agentLinkProtocol:
 		return ChannelAgentLink
 	default:
@@ -1211,9 +1193,6 @@ func resolveChannelFromChatIDHint(chatID string) (string, bool, error) {
 		case "whatsapp":
 			_, _, err := refid.ParseWhatsAppChatIDHint(value)
 			return ChannelWhatsApp, true, err
-		case "bluesky":
-			_, _, err := refid.ParseBlueskyChatIDHint(value)
-			return ChannelBluesky, true, err
 		case agentLinkProtocol:
 			if _, ok := AgentLinkInstanceID(value); !ok {
 				return ChannelAgentLink, true, fmt.Errorf("invalid agent link chat_id %q", value)
