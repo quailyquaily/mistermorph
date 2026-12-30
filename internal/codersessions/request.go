@@ -3,6 +3,7 @@ package codersessions
 import (
 	"context"
 	"os"
+	"reflect"
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
@@ -34,12 +35,52 @@ type Request struct {
 	Progress      func(string)
 	Note          func(string)
 	Process       func(int)
-	Report        func(coderusage.Run, *coderusage.Quota)
+	// Quota receives live subscription quota updates as soon as the CLI stream emits them.
+	Quota  func(coderusage.Quota)
+	Report func(coderusage.Run, *coderusage.Quota)
 	// Session reports the active backend session/thread ID once known or updated.
 	Session func(string)
 	// Stream receives structured live events during a turn when non-nil.
 	// When nil, Progress and Note behave unchanged.
 	Stream func(Event)
+}
+
+type quotaDedupe struct {
+	has  bool
+	last coderusage.Quota
+}
+
+func (d *quotaDedupe) shouldEmit(q coderusage.Quota) bool {
+	if d.has && d.last.Status == q.Status && d.last.Plan == q.Plan && reflect.DeepEqual(d.last.Windows, q.Windows) {
+		return false
+	}
+	d.has = true
+	d.last = cloneCoderQuota(q)
+	return true
+}
+
+func cloneCoderQuota(q coderusage.Quota) coderusage.Quota {
+	out := q
+	if q.Windows != nil {
+		out.Windows = make([]coderusage.Window, len(q.Windows))
+		for i, w := range q.Windows {
+			if w.UsedPercent != nil {
+				v := *w.UsedPercent
+				w.UsedPercent = &v
+			}
+			out.Windows[i] = w
+		}
+	}
+	if len(q.Groups) > 0 {
+		out.Groups = make([]coderusage.Group, len(q.Groups))
+		for i, g := range q.Groups {
+			out.Groups[i] = coderusage.Group{
+				Name:   g.Name,
+				Models: append([]string(nil), g.Models...),
+			}
+		}
+	}
+	return out
 }
 
 // EventKind identifies a structured live streaming event from a coding CLI.

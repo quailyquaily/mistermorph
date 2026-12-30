@@ -186,6 +186,17 @@ func runFakeIntegrationClaude(args []string) {
 			sendResult(text)
 		case "wait":
 			// Stay open until cancelled.
+		case "quota-wait":
+			write(map[string]any{
+				"type": "rate_limit_event",
+				"rate_limit_info": map[string]any{
+					"status":        "allowed",
+					"rateLimitType": "five_hour",
+					"unifiedWindows": map[string]any{
+						"five_hour": map[string]any{"utilization": 0.51, "resetsAt": 4102444800, "status": "allowed"},
+					},
+				},
+			})
 		default:
 			text := "claude:" + task
 			write(map[string]any{"type": "stream_event", "parent_tool_use_id": nil, "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": text}}})
@@ -2240,5 +2251,72 @@ func TestResolveCoderCommandEnvCaseSensitivity(t *testing.T) {
 		if res.Output != "codex:1:hello" {
 			t.Fatalf("output = %q, want codex:1:hello", res.Output)
 		}
+	}
+}
+
+func TestRunCoderTurnClaudeMidTurnQuotaMergedIntoUsageDB(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+	usageDBPath := rt.snapshot().Paths.UsageDBPath
+	store, err := llmstats.OpenUsageStore(context.Background(), usageDBPath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatalf("OpenUsageStore() error = %v", err)
+	}
+	defer store.Close()
+
+	pct := func(v float64) *float64 { return &v }
+	if err := coderusage.StoreQuota(context.Background(), store, coderusage.Quota{
+		Backend:    coderusage.BackendClaude,
+		Plan:       "max",
+		Status:     coderusage.StatusAllowed,
+		ObservedAt: "2026-11-13T09:00:00Z",
+		Source:     coderusage.SourceRead,
+		Windows: []coderusage.Window{
+			{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pct(10), ResetsAt: "2099-12-31T00:00:00Z", Status: coderusage.StatusAllowed},
+			{Kind: "seven_day_opus", WindowMinutes: 10080, UsedPercent: pct(60), ResetsAt: "2099-12-31T00:00:00Z", Status: coderusage.StatusAllowed},
+		},
+	}); err != nil {
+		t.Fatalf("StoreQuota() error = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := rt.RunCoderTurn(ctx, CoderTurnRequest{
+			Backend:         "claude",
+			Prompt:          "quota-wait",
+			TopicID:         "topic-claude-midturn-quota",
+			BypassApprovals: true,
+		})
+		done <- err
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	var mid coderusage.Quota
+	for time.Now().Before(deadline) {
+		quotas, err := coderusage.LoadQuotas(context.Background(), store)
+		if err == nil && len(quotas) == 1 && len(quotas[0].Windows) == 2 && *quotas[0].Windows[0].UsedPercent == 51 {
+			mid = quotas[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if mid.Backend != coderusage.BackendClaude || mid.Plan != "max" || len(mid.Windows) != 2 || mid.Windows[1].Kind != "seven_day_opus" {
+		t.Fatalf("mid-turn usage.db quota = %+v", mid)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected cancellation error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for canceled RunCoderTurn")
+	}
+
+	quotas, err := coderusage.LoadQuotas(context.Background(), store)
+	if err != nil || len(quotas) != 1 || quotas[0].Plan != "max" || *quotas[0].Windows[0].UsedPercent != 51 || quotas[0].Windows[1].Kind != "seven_day_opus" {
+		t.Fatalf("post-cancel saved quotas = %+v, %v", quotas, err)
 	}
 }

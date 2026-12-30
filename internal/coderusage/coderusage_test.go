@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -639,5 +640,381 @@ func TestClaudeEnvAndReadClaudeQuotaTelemetryOptOut(t *testing.T) {
 	q, err = ReadClaudeQuota(context.Background(), script, nil)
 	if err != nil || len(q.Windows) != 1 || *q.Windows[0].UsedPercent != 42 {
 		t.Fatalf("ReadClaudeQuota(nil) = %+v, %v", q, err)
+	}
+}
+
+func pctPtr(v float64) *float64 { return &v }
+
+func TestMergeQuota(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+
+	fullRead := Quota{
+		Backend:    BackendClaude,
+		Plan:       "max",
+		Status:     StatusWarning,
+		ObservedAt: "2026-12-30T10:00:00Z",
+		Source:     SourceRead,
+		Groups: []Group{
+			{Name: "Claude Models", Models: []string{"claude-opus-4-6", "claude-sonnet-4-6"}},
+		},
+		Windows: []Window{
+			{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(15), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusAllowed},
+			{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(20), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+			{Kind: "seven_day_opus", WindowMinutes: 10080, UsedPercent: pctPtr(85), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusWarning},
+			{Kind: "seven_day_sonnet", WindowMinutes: 10080, UsedPercent: pctPtr(30), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+			{Kind: "extra_usage", WindowMinutes: 43200, UsedPercent: pctPtr(10), Status: StatusAllowed},
+		},
+	}
+
+	tests := []struct {
+		name     string
+		existing Quota
+		incoming Quota
+		now      time.Time
+		want     Quota
+	}{
+		{
+			name:     "SourceRead then multi-window SourceRun preserves Plan Groups model windows and extra_usage",
+			existing: fullRead,
+			incoming: Quota{
+				Backend:    BackendClaude,
+				Status:     StatusAllowed,
+				ObservedAt: "2026-12-30T10:30:00Z",
+				Source:     SourceRun,
+				Windows: []Window{
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(24), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(32), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusAllowed},
+				},
+			},
+			now: now,
+			want: Quota{
+				Backend:    BackendClaude,
+				Plan:       "max",
+				Status:     StatusWarning, // retained seven_day_opus is still StatusWarning
+				ObservedAt: "2026-12-30T10:30:00Z",
+				Source:     SourceRun,
+				Groups: []Group{
+					{Name: "Claude Models", Models: []string{"claude-opus-4-6", "claude-sonnet-4-6"}},
+				},
+				Windows: []Window{
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(32), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusAllowed},
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(24), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+					{Kind: "seven_day_opus", WindowMinutes: 10080, UsedPercent: pctPtr(85), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusWarning},
+					{Kind: "seven_day_sonnet", WindowMinutes: 10080, UsedPercent: pctPtr(30), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+					{Kind: "extra_usage", WindowMinutes: 43200, UsedPercent: pctPtr(10), Status: StatusAllowed},
+				},
+			},
+		},
+		{
+			name:     "single-window five_hour SourceRun preserves seven_day and model windows",
+			existing: fullRead,
+			incoming: Quota{
+				Backend:    BackendClaude,
+				Status:     StatusRejected,
+				ObservedAt: "2026-12-30T11:00:00Z",
+				Source:     SourceRun,
+				Windows: []Window{
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(100), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusRejected},
+				},
+			},
+			now: now,
+			want: Quota{
+				Backend:    BackendClaude,
+				Plan:       "max",
+				Status:     StatusRejected,
+				ObservedAt: "2026-12-30T11:00:00Z",
+				Source:     SourceRun,
+				Groups: []Group{
+					{Name: "Claude Models", Models: []string{"claude-opus-4-6", "claude-sonnet-4-6"}},
+				},
+				Windows: []Window{
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(100), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusRejected},
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(20), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+					{Kind: "seven_day_opus", WindowMinutes: 10080, UsedPercent: pctPtr(85), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusWarning},
+					{Kind: "seven_day_sonnet", WindowMinutes: 10080, UsedPercent: pctPtr(30), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+					{Kind: "extra_usage", WindowMinutes: 43200, UsedPercent: pctPtr(10), Status: StatusAllowed},
+				},
+			},
+		},
+		{
+			name: "expired retained windows at or before incoming Observed are pruned while extra_usage without ResetsAt stays",
+			existing: Quota{
+				Backend:    BackendClaude,
+				Plan:       "max",
+				Status:     StatusRejected,
+				ObservedAt: "2026-12-30T10:00:00Z",
+				Source:     SourceRead,
+				Windows: []Window{
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(100), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusRejected},
+					{Kind: "seven_day_opus", WindowMinutes: 10080, UsedPercent: pctPtr(100), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusRejected},
+					{Kind: "seven_day_sonnet", WindowMinutes: 10080, UsedPercent: pctPtr(40), ResetsAt: "2027-01-04T23:59:59Z", Status: StatusAllowed},
+					{Kind: "team_weekly", WindowMinutes: 10080, UsedPercent: pctPtr(50), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+					{Kind: "extra_usage", WindowMinutes: 43200, UsedPercent: pctPtr(10), Status: StatusAllowed},
+				},
+			},
+			incoming: Quota{
+				Backend:    BackendClaude,
+				Status:     StatusAllowed,
+				ObservedAt: "2027-01-05T00:00:00Z", // exact ResetsAt boundary of seven_day_opus and after five_hour + seven_day_sonnet
+				Source:     SourceRun,
+				Windows: []Window{
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(3), ResetsAt: "2027-01-12T00:00:00Z", Status: StatusAllowed},
+				},
+			},
+			now: now,
+			want: Quota{
+				Backend:    BackendClaude,
+				Plan:       "max",
+				Status:     StatusAllowed, // expired rejected windows pruned, status recovers to allowed
+				ObservedAt: "2027-01-05T00:00:00Z",
+				Source:     SourceRun,
+				Windows: []Window{
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(3), ResetsAt: "2027-01-12T00:00:00Z", Status: StatusAllowed},
+					{Kind: "team_weekly", WindowMinutes: 10080, UsedPercent: pctPtr(50), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+					{Kind: "extra_usage", WindowMinutes: 43200, UsedPercent: pctPtr(10), Status: StatusAllowed},
+				},
+			},
+		},
+		{
+			name: "zero incoming Observed falls back to now for expiry pruning",
+			existing: Quota{
+				Backend:    BackendClaude,
+				ObservedAt: "2026-12-30T10:00:00Z",
+				Source:     SourceRead,
+				Windows: []Window{
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(80), ResetsAt: "2026-12-30T12:00:00Z", Status: StatusWarning},
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(20), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+				},
+			},
+			incoming: Quota{
+				Backend: BackendClaude,
+				Status:  StatusAllowed,
+				Source:  SourceRun,
+				Windows: []Window{
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(22), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+				},
+			},
+			now: now, // 2026-12-30T12:00:00Z == five_hour.ResetsAt -> pruned
+			want: Quota{
+				Backend: BackendClaude,
+				Status:  StatusAllowed,
+				Source:  SourceRun,
+				Windows: []Window{
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(22), ResetsAt: "2027-01-05T00:00:00Z", Status: StatusAllowed},
+				},
+			},
+		},
+		{
+			name:     "subsequent SourceRead authoritatively replaces full snapshot",
+			existing: fullRead,
+			incoming: Quota{
+				Backend:    BackendClaude,
+				Plan:       "pro",
+				Status:     StatusAllowed,
+				ObservedAt: "2026-12-30T12:00:00Z",
+				Source:     SourceRead,
+				Windows: []Window{
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(5), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(8), ResetsAt: "2026-12-30T17:00:00Z", Status: StatusAllowed},
+				},
+			},
+			now: now,
+			want: Quota{
+				Backend:    BackendClaude,
+				Plan:       "pro",
+				Status:     StatusAllowed,
+				ObservedAt: "2026-12-30T12:00:00Z",
+				Source:     SourceRead,
+				Windows: []Window{
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(8), ResetsAt: "2026-12-30T17:00:00Z", Status: StatusAllowed},
+					{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(5), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+				},
+			},
+		},
+		{
+			name:     "out-of-order older SourceRun does not overwrite newer saved quota",
+			existing: fullRead,
+			incoming: Quota{
+				Backend:    BackendClaude,
+				Status:     StatusRejected,
+				ObservedAt: "2026-12-30T09:59:59Z",
+				Source:     SourceRun,
+				Windows: []Window{
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(100), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusRejected},
+				},
+			},
+			now:  now,
+			want: fullRead,
+		},
+		{
+			name:     "out-of-order older SourceRead does not overwrite newer saved quota",
+			existing: fullRead,
+			incoming: Quota{
+				Backend:    BackendClaude,
+				Plan:       "pro",
+				Status:     StatusAllowed,
+				ObservedAt: "2026-12-30T09:00:00Z",
+				Source:     SourceRead,
+				Windows: []Window{
+					{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(1), ResetsAt: "2026-12-30T14:00:00Z", Status: StatusAllowed},
+				},
+			},
+			now:  now,
+			want: fullRead,
+		},
+		{
+			name: "windows merge by (Group, Kind) preserving group order",
+			existing: Quota{
+				Backend:    BackendAgy,
+				Status:     StatusAllowed,
+				ObservedAt: "2026-12-30T10:00:00Z",
+				Source:     SourceRead,
+				Groups: []Group{
+					{Name: "Gemini Models", Models: []string{"Gemini 3.8 Pro"}},
+					{Name: "Claude and GPT models", Models: []string{"Claude Opus 4.6"}},
+				},
+				Windows: []Window{
+					{Group: "Gemini Models", Kind: "weekly", WindowMinutes: 10080, UsedPercent: pctPtr(10), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+					{Group: "Claude and GPT models", Kind: "weekly", WindowMinutes: 10080, UsedPercent: pctPtr(40), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+				},
+			},
+			incoming: Quota{
+				Backend:    BackendAgy,
+				Status:     StatusWarning,
+				ObservedAt: "2026-12-30T11:00:00Z",
+				Source:     SourceRun,
+				Windows: []Window{
+					{Group: "Claude and GPT models", Kind: "weekly", WindowMinutes: 10080, UsedPercent: pctPtr(92), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusWarning},
+				},
+			},
+			now: now,
+			want: Quota{
+				Backend:    BackendAgy,
+				Status:     StatusWarning,
+				ObservedAt: "2026-12-30T11:00:00Z",
+				Source:     SourceRun,
+				Groups: []Group{
+					{Name: "Gemini Models", Models: []string{"Gemini 3.8 Pro"}},
+					{Name: "Claude and GPT models", Models: []string{"Claude Opus 4.6"}},
+				},
+				Windows: []Window{
+					{Group: "Gemini Models", Kind: "weekly", WindowMinutes: 10080, UsedPercent: pctPtr(10), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+					{Group: "Claude and GPT models", Kind: "weekly", WindowMinutes: 10080, UsedPercent: pctPtr(92), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusWarning},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := MergeQuota(tc.existing, tc.incoming, tc.now)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("MergeQuota() =\n%+v\nwant\n%+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStoreQuotaAndSaveQuotaTransactionalMerge(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "usage.db")
+	store, err := llmstats.OpenUsageStore(ctx, path, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	baseTime := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	seedRead := Quota{
+		Backend:    BackendClaude,
+		Plan:       "max",
+		Status:     StatusAllowed,
+		ObservedAt: baseTime.Format(time.RFC3339),
+		Source:     SourceRead,
+		Groups: []Group{
+			{Name: "All Claude Models", Models: []string{"claude-opus-4-6", "claude-sonnet-4-6"}},
+		},
+		Windows: []Window{
+			{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(10), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusAllowed},
+			{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(15), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+			{Kind: "seven_day_opus", WindowMinutes: 10080, UsedPercent: pctPtr(45), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+			{Kind: "seven_day_sonnet", WindowMinutes: 10080, UsedPercent: pctPtr(25), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed},
+			{Kind: "extra_usage", WindowMinutes: 43200, UsedPercent: pctPtr(5), Status: StatusAllowed},
+		},
+	}
+
+	// Race StoreQuota(SourceRead at baseTime) concurrently with SaveQuota(SourceRun at baseTime+1s..+20s)
+	// across multiple recorders so whether SourceRead lands before or between SourceRun updates,
+	// once SourceRead is present at t0 and SourceRun updates at t1..t20 merge onto it, no metadata is wiped.
+	if err := StoreQuota(ctx, store, seedRead); err != nil {
+		t.Fatalf("seed StoreQuota: %v", err)
+	}
+
+	const updates = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	// Re-apply StoreQuota(seedRead at t0) concurrently with 20 SourceRun stream updates at t1..t20:
+	// out-of-order t0 SourceRead must NOT clobber newer t_k merged updates, and concurrent SourceRun
+	// updates must NOT wipe Plan, Groups, seven_day_opus, seven_day_sonnet, or extra_usage.
+	for r := range 2 {
+		wg.Add(1)
+		go func(offset int) {
+			defer wg.Done()
+			if err := StoreQuota(ctx, store, seedRead); err != nil {
+				errs <- err
+			}
+		}(r)
+	}
+	for i := 1; i <= updates; i++ {
+		wg.Add(1)
+		go func(step int) {
+			defer wg.Done()
+			rec := NewRecorder(path, nil)
+			defer func() { _ = rec.Close() }()
+			obs := baseTime.Add(time.Duration(step) * time.Second).Format(time.RFC3339)
+			var win Window
+			if step%2 == 0 {
+				win = Window{Kind: "five_hour", WindowMinutes: 300, UsedPercent: pctPtr(float64(10 + step)), ResetsAt: "2026-12-30T15:00:00Z", Status: StatusAllowed}
+			} else {
+				win = Window{Kind: "seven_day", WindowMinutes: 10080, UsedPercent: pctPtr(float64(15 + step)), ResetsAt: "2027-01-06T00:00:00Z", Status: StatusAllowed}
+			}
+			rec.SaveQuota(ctx, Quota{
+				Backend:    BackendClaude,
+				Status:     StatusAllowed,
+				ObservedAt: obs,
+				Source:     SourceRun,
+				Windows:    []Window{win},
+			})
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent StoreQuota error: %v", err)
+	}
+
+	quotas, err := LoadQuotas(ctx, store)
+	if err != nil || len(quotas) != 1 {
+		t.Fatalf("LoadQuotas = %+v, %v", quotas, err)
+	}
+	got := quotas[0]
+	if got.Plan != "max" || len(got.Groups) != 1 || got.Groups[0].Name != "All Claude Models" {
+		t.Fatalf("lost Plan/Groups after concurrent SourceRun merges: %+v", got)
+	}
+	byKind := map[string]Window{}
+	for _, w := range got.Windows {
+		byKind[w.Kind] = w
+	}
+	for _, kind := range []string{"five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "extra_usage"} {
+		if _, ok := byKind[kind]; !ok {
+			t.Fatalf("missing window %q in merged quota: %+v", kind, got.Windows)
+		}
+	}
+	if *byKind["seven_day_opus"].UsedPercent != 45 || *byKind["seven_day_sonnet"].UsedPercent != 25 || *byKind["extra_usage"].UsedPercent != 5 {
+		t.Fatalf("retained model/extra windows altered: %+v", got.Windows)
+	}
+	// Step 20 (newest timestamp) updated five_hour to 30%.
+	if *byKind["five_hour"].UsedPercent != 30 || got.ObservedAt != baseTime.Add(updates*time.Second).Format(time.RFC3339) {
+		t.Fatalf("latest five_hour update missing: %+v", got)
 	}
 }

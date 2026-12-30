@@ -65,6 +65,160 @@ func (q Quota) Observed() time.Time {
 	return t
 }
 
+type quotaWindowKey struct {
+	group string
+	kind  string
+}
+
+func cloneWindow(w Window) Window {
+	if w.UsedPercent != nil {
+		v := *w.UsedPercent
+		w.UsedPercent = &v
+	}
+	return w
+}
+
+func cloneGroups(groups []Group) []Group {
+	if len(groups) == 0 {
+		return nil
+	}
+	out := make([]Group, len(groups))
+	for i, g := range groups {
+		out[i] = Group{
+			Name:   g.Name,
+			Models: append([]string(nil), g.Models...),
+		}
+	}
+	return out
+}
+
+func cloneQuota(q Quota) Quota {
+	out := q
+	if q.Windows != nil {
+		out.Windows = make([]Window, len(q.Windows))
+		for i, w := range q.Windows {
+			out.Windows[i] = cloneWindow(w)
+		}
+	}
+	out.Groups = cloneGroups(q.Groups)
+	return out
+}
+
+// sortQuotaWindows orders windows shorter-first (unknown duration last), preserving model-group
+// ordering from q.Groups when groups are present.
+func sortQuotaWindows(q *Quota) {
+	if q == nil || len(q.Windows) <= 1 {
+		return
+	}
+	hasGroups := len(q.Groups) > 0
+	if !hasGroups {
+		for _, w := range q.Windows {
+			if w.Group != "" {
+				hasGroups = true
+				break
+			}
+		}
+	}
+	if !hasGroups {
+		sortWindows(q.Windows)
+		return
+	}
+	groupRank := map[string]int{"": -1}
+	for i, g := range q.Groups {
+		if _, ok := groupRank[g.Name]; !ok {
+			groupRank[g.Name] = i
+		}
+	}
+	nextRank := len(q.Groups)
+	for _, w := range q.Windows {
+		if _, ok := groupRank[w.Group]; !ok {
+			groupRank[w.Group] = nextRank
+			nextRank++
+		}
+	}
+	sort.SliceStable(q.Windows, func(i, j int) bool {
+		gi, gj := groupRank[q.Windows[i].Group], groupRank[q.Windows[j].Group]
+		if gi != gj {
+			return gi < gj
+		}
+		a, b := q.Windows[i].WindowMinutes, q.Windows[j].WindowMinutes
+		if a != b {
+			if a == 0 {
+				return false
+			}
+			if b == 0 {
+				return true
+			}
+			return a < b
+		}
+		return q.Windows[i].Kind < q.Windows[j].Kind
+	})
+}
+
+// MergeQuota merges incoming onto existing non-destructively for partial stream updates
+// (SourceRun) while treating full CLI reads (SourceRead) as authoritative replacements unless
+// existing has a strictly newer Observed timestamp.
+func MergeQuota(existing, incoming Quota, now time.Time) Quota {
+	existingObs := existing.Observed()
+	incomingObs := incoming.Observed()
+
+	if incoming.Source != SourceRun {
+		if existing.Backend != "" && existing.Backend == incoming.Backend &&
+			!incomingObs.IsZero() && existingObs.After(incomingObs) {
+			return cloneQuota(existing)
+		}
+		out := cloneQuota(incoming)
+		sortQuotaWindows(&out)
+		return out
+	}
+
+	if existing.Backend == "" || existing.Backend != incoming.Backend {
+		out := cloneQuota(incoming)
+		sortQuotaWindows(&out)
+		return out
+	}
+	if !incomingObs.IsZero() && existingObs.After(incomingObs) {
+		return cloneQuota(existing)
+	}
+
+	out := cloneQuota(incoming)
+	if out.Plan == "" {
+		out.Plan = existing.Plan
+	}
+	if len(out.Groups) == 0 && len(existing.Groups) > 0 {
+		out.Groups = cloneGroups(existing.Groups)
+	}
+
+	effectiveNow := incomingObs
+	if effectiveNow.IsZero() {
+		effectiveNow = now
+	}
+
+	seen := make(map[quotaWindowKey]bool, len(out.Windows))
+	for _, w := range out.Windows {
+		seen[quotaWindowKey{group: w.Group, kind: w.Kind}] = true
+	}
+	for _, w := range existing.Windows {
+		if seen[quotaWindowKey{group: w.Group, kind: w.Kind}] {
+			continue
+		}
+		if resetRaw := strings.TrimSpace(w.ResetsAt); resetRaw != "" {
+			if resetAt, err := time.Parse(time.RFC3339, resetRaw); err == nil && !resetAt.After(effectiveNow) {
+				continue
+			}
+		}
+		out.Windows = append(out.Windows, cloneWindow(w))
+	}
+
+	sortQuotaWindows(&out)
+	if len(out.Windows) > 0 {
+		out.Status = worse(incoming.Status, worstStatus(out.Windows))
+	} else {
+		out.Status = incoming.Status
+	}
+	return out
+}
+
 // claudeWindowMinutes are the lengths of Claude Code's named windows.
 var claudeWindowMinutes = map[string]int64{
 	"five_hour":   300,

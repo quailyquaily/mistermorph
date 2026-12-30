@@ -3,8 +3,10 @@ package coderusage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -143,20 +145,16 @@ func (r *Recorder) RecordRun(ctx context.Context, run Run) {
 	}
 }
 
-// SaveQuota keeps q as its coder's last quota, unless a newer one is saved.
+// SaveQuota merges and keeps q as its coder's last quota in usage.db, unless a newer one is saved.
 func (r *Recorder) SaveQuota(ctx context.Context, q Quota) {
 	if r == nil || r.sink == nil || strings.TrimSpace(q.Backend) == "" {
 		return
 	}
-	data, err := json.Marshal(q)
-	if err != nil {
-		return
+	now := time.Now()
+	if r.now != nil {
+		now = r.now()
 	}
-	observed := q.Observed()
-	if observed.IsZero() {
-		observed = r.now()
-	}
-	r.sink.PutCoderQuota(ctx, q.Backend, observed, data)
+	r.sink.UpdateCoderQuota(ctx, q.Backend, mergeQuotaTransform(q, now))
 }
 
 // Close releases the recorder's handle on usage.db.
@@ -167,17 +165,51 @@ func (r *Recorder) Close() error {
 	return r.sink.Close()
 }
 
-// StoreQuota keeps q as its coder's last quota in an open usage store, unless a newer one is saved.
+// StoreQuota merges and keeps q as its coder's last quota in an open usage store, unless a newer
+// one is saved.
 func StoreQuota(ctx context.Context, store *llmstats.UsageStore, q Quota) error {
-	data, err := json.Marshal(q)
-	if err != nil {
-		return err
+	if store == nil {
+		return fmt.Errorf("usage store is not open")
 	}
+	return store.UpdateCoderQuota(ctx, q.Backend, mergeQuotaTransform(q, time.Now()))
+}
+
+func mergeQuotaTransform(q Quota, now time.Time) llmstats.CoderQuotaTransform {
+	q.Backend = strings.TrimSpace(q.Backend)
 	observed := q.Observed()
 	if observed.IsZero() {
-		observed = time.Now()
+		observed = now
+		if strings.TrimSpace(q.ObservedAt) == "" {
+			q.ObservedAt = observed.UTC().Format(time.RFC3339)
+		}
 	}
-	return store.PutCoderQuota(ctx, q.Backend, observed, data)
+	return func(existing *llmstats.CoderQuotaRow) ([]byte, time.Time, bool, error) {
+		var prev Quota
+		hasPrev := false
+		if existing != nil && len(existing.Data) > 0 {
+			if err := json.Unmarshal(existing.Data, &prev); err == nil && strings.TrimSpace(prev.Backend) != "" {
+				hasPrev = true
+				if prev.Observed().IsZero() && !existing.ObservedAt.IsZero() {
+					prev.ObservedAt = existing.ObservedAt.UTC().Format(time.RFC3339)
+				}
+			} else {
+				prev = Quota{}
+			}
+		}
+		merged := MergeQuota(prev, q, now)
+		if hasPrev && reflect.DeepEqual(merged, prev) {
+			return nil, time.Time{}, false, nil
+		}
+		data, err := json.Marshal(merged)
+		if err != nil {
+			return nil, time.Time{}, false, err
+		}
+		mergedObserved := merged.Observed()
+		if mergedObserved.IsZero() {
+			mergedObserved = observed
+		}
+		return data, mergedObserved, true, nil
+	}
 }
 
 // LoadQuotas reads every coder's last quota from an open usage store, by backend.

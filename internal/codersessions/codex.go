@@ -51,6 +51,16 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 	tools := map[string]codexToolMeta{}
 	tracking := false
 	fallback := coderusage.ModelUsage{Model: s.model}
+	var emittedQuota quotaDedupe
+	onRateLimits := func(raw json.RawMessage) {
+		if q, ok := parseCodexRateLimitsNotification(raw, time.Now()); ok {
+			stored := cloneCoderQuota(q)
+			quota = &stored
+			if req.Quota != nil && emittedQuota.shouldEmit(q) {
+				req.Quota(cloneCoderQuota(q))
+			}
+		}
+	}
 	handle := func(m message) error {
 		if len(m.ID) > 0 && m.Method != "" {
 			return s.codexQuestion(ctx, req, m)
@@ -254,6 +264,8 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 					Output: p.Delta,
 				})
 			}
+		case "account/rateLimits/updated":
+			onRateLimits(m.Params)
 		case "thread/tokenUsage/updated":
 			if !tracking {
 				s.tokenTotal = p.TokenUsage.Total.Total
@@ -368,6 +380,10 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 			handleCancel := func(m message) error {
 				if len(m.ID) > 0 && m.Method != "" {
 					s.codexCancelReply(stopCtx, m)
+					return nil
+				}
+				if m.Method == "account/rateLimits/updated" {
+					onRateLimits(m.Params)
 					return nil
 				}
 				if m.Method == "turn/completed" {
@@ -713,6 +729,26 @@ func codexItemStep(kind string) string {
 		return "working with a sub-agent"
 	}
 	return "working"
+}
+
+func parseCodexRateLimitsNotification(params json.RawMessage, now time.Time) (coderusage.Quota, bool) {
+	if len(params) == 0 {
+		return coderusage.Quota{}, false
+	}
+	if q, err := coderusage.ParseCodexRateLimits(params, now); err == nil {
+		q.Source = coderusage.SourceRun
+		return q, true
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(params, &raw) == nil && len(raw) > 0 && len(raw["rateLimits"]) == 0 {
+		if wrapped, err := json.Marshal(map[string]json.RawMessage{"rateLimits": params}); err == nil {
+			if q, err := coderusage.ParseCodexRateLimits(wrapped, now); err == nil {
+				q.Source = coderusage.SourceRun
+				return q, true
+			}
+		}
+	}
+	return coderusage.Quota{}, false
 }
 
 // ModelsFromUsage preserves individual requests for catalog pricing.

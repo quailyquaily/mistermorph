@@ -298,6 +298,9 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 				backendSessionID = id
 			}
 		},
+		Quota: func(q coderusage.Quota) {
+			rt.recordCoderQuota(ctx, snap, q)
+		},
 		Report: func(r coderusage.Run, q *coderusage.Quota) {
 			turnRan = true
 			usageRun = r
@@ -364,6 +367,10 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 	}
 
 	return result, runErr
+}
+
+func (rt *Runtime) recordCoderQuota(ctx context.Context, snap runtimeSnapshot, quota coderusage.Quota) {
+	rt.recordCoderTurnUsage(ctx, snap, coderusage.Run{}, &quota)
 }
 
 func (rt *Runtime) recordCoderTurnUsage(ctx context.Context, snap runtimeSnapshot, run coderusage.Run, quota *coderusage.Quota) {

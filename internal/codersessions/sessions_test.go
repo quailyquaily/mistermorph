@@ -255,6 +255,27 @@ func fakeServer() {
 			if task == "wait" {
 				continue
 			}
+			if task == "quota-midturn-wait" && backend == "codex" {
+				activeTurnID = fmt.Sprint(count)
+				event("account/rateLimits/updated", map[string]any{
+					"rateLimits": map[string]any{
+						"planType": "pro",
+						"primary":  map[string]any{"usedPercent": 22, "windowDurationMins": 300, "resetsAt": 1800000000},
+					},
+				})
+				// Back-to-back duplicate notification should be deduplicated.
+				event("account/rateLimits/updated", map[string]any{
+					"rateLimits": map[string]any{
+						"planType": "pro",
+						"primary":  map[string]any{"usedPercent": 22, "windowDurationMins": 300, "resetsAt": 1800000000},
+					},
+				})
+				// Unwrapped snapshot variant with updated percentage.
+				event("account/rateLimits/updated", map[string]any{
+					"primary": map[string]any{"usedPercent": 37, "windowDurationMins": 300, "resetsAt": 1800000000},
+				})
+				continue
+			}
 			if task == "wait-settle" {
 				activePromptID = m.ID
 				activeTurnID = fmt.Sprint(count)
@@ -943,4 +964,66 @@ func TestTelemetryOptOutArgvAndEnv(t *testing.T) {
 		}
 		assertNoClaudeTelemetryLeak(t, "grok", captures[0].Env)
 	})
+}
+
+func TestCodexMidTurnRateLimitsNotificationAndCancel(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+
+	req := fakeRequest(t, "codex", "quota-midturn-wait")
+	emitted := make(chan coderusage.Quota, 8)
+	var reported *coderusage.Quota
+	req.Quota = func(q coderusage.Quota) {
+		_ = sessions.ActiveCWDs()
+		emitted <- q
+	}
+	req.Report = func(_ coderusage.Run, q *coderusage.Quota) {
+		reported = q
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := sessions.Run(ctx, "run", req)
+		done <- err
+	}()
+
+	var got []coderusage.Quota
+	for len(got) < 2 {
+		select {
+		case q := <-emitted:
+			got = append(got, q)
+		case err := <-done:
+			t.Fatalf("Run finished early: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for Codex rateLimits notifications; got %d", len(got))
+		}
+	}
+
+	select {
+	case extra := <-emitted:
+		t.Fatalf("unexpected duplicate Codex quota emission: %+v", extra)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if got[0].Backend != coderusage.BackendCodex || got[0].Source != coderusage.SourceRun || got[0].Plan != "pro" || *got[0].Windows[0].UsedPercent != 22 {
+		t.Fatalf("first Codex notification quota = %+v", got[0])
+	}
+	if got[1].Backend != coderusage.BackendCodex || got[1].Source != coderusage.SourceRun || *got[1].Windows[0].UsedPercent != 37 {
+		t.Fatalf("second Codex notification quota = %+v", got[1])
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected cancellation error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for canceled Codex turn")
+	}
+	if reported == nil || reported.Source != coderusage.SourceRun || *reported.Windows[0].UsedPercent != 37 {
+		t.Fatalf("reported Codex quota after cancel = %+v", reported)
+	}
 }
