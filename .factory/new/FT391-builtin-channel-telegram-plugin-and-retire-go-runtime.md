@@ -162,3 +162,14 @@ Tests: manager re-ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`
 Not checked: live Telegram Bot API (mock only); 24h expiry branch has no test (no clock seam); console not viewed in browser.
 
 Written outside worktree/TMPDIR: coder memory files under `~/.claude/projects/.../memory/ft391-builtin-channel-telegram.md` and `MEMORY.md`; harness background-task output under `/tmp/claude-995/...` (not written by coder). Stopped prior FT399 build left uncommitted changes in its worktree — untouched this run.
+
+## factory · review · 2026-12-30 13:39
+head: 5fdf83f1d31f215f7c83c1f0c5266c3905109361
+verdict: fix
+fix:
+- [P1] internal/plugins/builtin/channel-telegram/channel.js:774-778: kept updates older than PARK_MAX_AGE_MS (24h) are dropped outright, including updates that were never attempted because an earlier update of the same chat kept failing. The getUpdates offset has already moved past them (save-before-offset at 835-841), so Telegram can no longer redeliver them; verified with a mock clock (restart at 23h delivers 11/12/13, at 25h only 13). Invariant that must hold: the persisted cursor never advances past an unhandled update and a kept update is never discarded unhandled merely for age — keep retrying with backoff however long the trouble lasts, or dead-letter it somewhere recoverable without losing the message. Telegram's own 24h retention only covers updates not yet taken, not ones this plugin has taken and parked.
+notes:
+- [P2] internal/channelruntime/pluginchannel/telegram_poll_test.go:113: the retry test stops after three failed tries; it covers neither the old give-up-after-five boundary nor parked-update expiry. Cover long failure followed by recovery (and, once fixed, that nothing expires unhandled).
+- [P2] internal/plugins/builtin/channel-telegram/channel.js:1000: file captions over Telegram's 1024 UTF-16-unit limit are still silently truncated (known from the previous review).
+
+The other five P1 findings from 2026-12-30 10:49 are resolved: morph telegram loads the built-in via Store.LoadBuiltin (bare names resolve to installed/built-in before cwd folders); token precedence plugin > legacy config > env now holds under Viper AutomaticEnv with a real-reader test; tg:<chat>/<thread> is accepted by refid and bus conversation-key parsing alongside the old `_` form end to end; ObservePluginChannelSender records TGUsername/TGUserID/TGPrivateChatID/TGGroupChatIDs for Telegram; workspace files are staged into the file cache by the live sender with the host ResolveFile restriction unchanged. Tests at 5fdf83f1d: factory gate (gofmt clean, go vet ./..., go test ./...) passes, 184 packages ok (coder-run). No never paths touched; not checked: live Telegram service, browser console.
