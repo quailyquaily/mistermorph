@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/agentdb"
+	"github.com/quailyquaily/mistermorph/internal/gitexec"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 )
 
@@ -137,6 +137,7 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx = gitexec.WithPriority(ctx, gitexec.PriorityHigh)
 	if s == nil || strings.TrimSpace(s.stateDir) == "" || s.db == nil {
 		return ManagedWorktree{}, fmt.Errorf("workspace store is not configured")
 	}
@@ -251,7 +252,7 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 		if committed {
 			return
 		}
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
+		cleanupCtx, cancel := context.WithTimeout(gitexec.WithPriority(context.Background(), gitexec.PriorityHigh), defaultGitTimeout)
 		defer cancel()
 		if rowInserted {
 			_, _ = db.ExecContext(cleanupCtx, `DELETE FROM managed_worktrees WHERE id = ?`, id)
@@ -624,6 +625,7 @@ func (s *Store) RemoveWorktree(ctx context.Context, idOrDir string, opts RemoveW
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx = gitexec.WithPriority(ctx, gitexec.PriorityHigh)
 	if s == nil || strings.TrimSpace(s.stateDir) == "" || s.db == nil {
 		return fmt.Errorf("workspace store is not configured")
 	}
@@ -1296,56 +1298,32 @@ func runGit(ctx context.Context, dir string, timeout time.Duration, args ...stri
 	if strings.TrimSpace(dir) != "" {
 		fullArgs = append([]string{"-C", dir}, args...)
 	}
-	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
-	cmd.Env = sanitizedGitEnv()
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	res, err := gitexec.Run(runCtx, gitexec.Options{
+		Args: fullArgs,
+	})
 	if err != nil {
-		errMsg := strings.TrimSpace(stderr.String())
+		errMsg := strings.TrimSpace(res.Stderr)
 		if errMsg == "" {
-			errMsg = strings.TrimSpace(stdout.String())
+			errMsg = strings.TrimSpace(res.Stdout)
 		}
 		if errMsg != "" {
-			return stdout.String(), fmt.Errorf("%w: %s", err, errMsg)
+			return res.Stdout, fmt.Errorf("%w: %s", err, errMsg)
 		}
-		return stdout.String(), err
+		return res.Stdout, err
 	}
-	return stdout.String(), nil
+	return res.Stdout, nil
 }
 
 // sanitizedGitEnv strips ambient GIT_* repository overrides so parent hook/worktree environments
 // cannot redirect managed worktree operations, while preserving HOME/PATH and disabling prompts.
 func sanitizedGitEnv() []string {
-	droppedExact := map[string]bool{
-		"GIT_DIR":                          true,
-		"GIT_WORK_TREE":                    true,
-		"GIT_INDEX_FILE":                   true,
-		"GIT_OBJECT_DIRECTORY":             true,
-		"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
-		"GIT_COMMON_DIR":                   true,
-		"GIT_CEILING_DIRECTORIES":          true,
-		"GIT_DISCOVERY_ACROSS_FILESYSTEM":  true,
-		"GIT_PREFIX":                       true,
-		"GIT_SUPER_PREFIX":                 true,
-		"GIT_NAMESPACE":                    true,
-		"GIT_QUARANTINE_PATH":              true,
-		"GIT_TERMINAL_PROMPT":              true,
-		"GIT_CONFIG_NOSYSTEM":              true,
-	}
-	raw := os.Environ()
-	out := make([]string, 0, len(raw)+2)
-	for _, kv := range raw {
+	out := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range gitexec.DefaultEnv() {
 		k, _, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		if droppedExact[strings.ToUpper(k)] {
+		if ok && strings.EqualFold(k, "GIT_CONFIG_NOSYSTEM") {
 			continue
 		}
 		out = append(out, kv)
 	}
-	out = append(out, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
-	return out
+	return append(out, "GIT_CONFIG_NOSYSTEM=1")
 }

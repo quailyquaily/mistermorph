@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/gitexec"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 )
@@ -111,6 +112,7 @@ func (r *consoleLocalRuntime) worktreeActive(worktreeDir string) bool {
 }
 
 func (r *consoleLocalRuntime) listManagedWorktrees(ctx context.Context) ([]daemonruntime.ManagedWorktree, error) {
+	ctx = gitexec.WithPriority(ctx, gitexec.PriorityBackground)
 	store := r.currentWorkspaceStore()
 	if store == nil {
 		return nil, fmt.Errorf("workspace store is not configured")

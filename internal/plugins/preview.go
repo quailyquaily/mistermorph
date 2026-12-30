@@ -7,12 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/gitexec"
 )
 
 // previewTTL is how long a previewed plugin waits to be installed.
@@ -518,13 +519,15 @@ func newPreviewID() (string, error) {
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	res, err := gitexec.Run(ctx, gitexec.Options{
+		Dir:      dir,
+		Args:     args,
+		Priority: gitexec.PriorityHigh,
+	})
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", args[0], err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(res.Stdout), nil
 }
 
 // clonePreview fetches a preview's source over https through an SSRF-checked CONNECT proxy (tests replace it).
@@ -537,20 +540,23 @@ func clonePreviewWithSSRFProxy(ctx context.Context, rawURL, dir string) error {
 	}
 	defer proxy.Close()
 
-	cmd := exec.CommandContext(ctx, "git",
-		"-c", "protocol.allow=never",
-		"-c", "protocol.https.allow=always",
-		"-c", "http.proxy="+proxy.proxyURL,
-		"-c", "http.noProxy=",
-		"clone", "--depth", "1", "--", rawURL, dir,
-	)
-	cmd.Env = filteredGitPreviewEnv(os.Environ())
-	out, err := cmd.CombinedOutput()
+	res, err := gitexec.Run(ctx, gitexec.Options{
+		Env: filteredGitPreviewEnv(os.Environ()),
+		Args: []string{
+			"-c", "protocol.allow=never",
+			"-c", "protocol.https.allow=always",
+			"-c", "http.proxy=" + proxy.proxyURL,
+			"-c", "http.noProxy=",
+			"clone", "--depth", "1", "--", rawURL, dir,
+		},
+		Priority: gitexec.PriorityHigh,
+		Combined: true,
+	})
 	if err != nil {
 		if ssrfErr := proxy.ssrfErr(); ssrfErr != nil {
 			return ssrfErr
 		}
-		msg := strings.TrimSpace(string(out))
+		msg := strings.TrimSpace(res.Combined)
 		msg = strings.ReplaceAll(msg, proxy.proxyURL, "<ssrf-proxy>")
 		return fmt.Errorf("git clone: %w: %s", err, msg)
 	}

@@ -1,7 +1,6 @@
 package plugins
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/gitexec"
 )
 
 // A plugin that declares the "workspace" capability is told about the workspace of the chat its
@@ -113,20 +114,23 @@ var workspaceGitPersonTestEnv []string
 // gitRun runs one read-only git command and returns what it printed. exit is the command's exit
 // status when it ran and said no.
 func gitRun(ctx context.Context, dir string, env []string, args ...string) (out string, exit int, err error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = env
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	err = cmd.Run()
+	if env == nil {
+		env = []string{}
+	}
+	res, err := gitexec.Run(ctx, gitexec.Options{
+		Dir:      dir,
+		Env:      env,
+		Args:     args,
+		Priority: gitexec.PriorityBackground,
+	})
 	if ctx.Err() != nil {
 		return "", 0, ctx.Err()
 	}
 	var failed *exec.ExitError
 	if errors.As(err, &failed) {
-		return stdout.String(), failed.ExitCode(), nil
+		return res.Stdout, failed.ExitCode(), nil
 	}
-	return stdout.String(), 0, err
+	return res.Stdout, 0, err
 }
 
 // personGitEnv is the environment git reads the person's own configuration with: where their home
