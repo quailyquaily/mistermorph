@@ -1,26 +1,15 @@
+// Package slackcmd is `morph slack`: run a Slack bot over Socket Mode. Slack is the built-in
+// channel-slack plugin; the command runs that plugin, and keeps the flags and the slack.* config
+// keys the Go runtime had.
 package slackcmd
 
 import (
-	"context"
-	"errors"
-	"fmt"
-	"log/slog"
-	"net/http"
 	"strings"
-	"time"
 
-	"github.com/quailyquaily/mistermorph/internal/channelopts"
-	awarenessruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
-	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
-	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
-	"github.com/quailyquaily/mistermorph/internal/chatinfo"
+	"github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
-	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
-	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
-	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
-	"github.com/quailyquaily/mistermorph/internal/slackclient"
-	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -29,45 +18,21 @@ func NewCommand(d Dependencies) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "slack",
 		Short: "Run a Slack bot with Socket Mode",
+		Long: "Run the built-in channel-slack plugin: a Slack bot over Socket Mode.\n" +
+			"The tokens are read from the plugin's settings (Settings > Channels > Slack, or\n" +
+			"SLACK_BOT_TOKEN and SLACK_APP_TOKEN), then from slack.bot_token and slack.app_token\n" +
+			"in the config file, then from MISTER_MORPH_SLACK_BOT_TOKEN and MISTER_MORPH_SLACK_APP_TOKEN.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			botToken := strings.TrimSpace(configutil.FlagOrViperString(cmd, "slack-bot-token", "slack.bot_token"))
-			if botToken == "" {
-				return fmt.Errorf("missing slack.bot_token (set via --slack-bot-token or MISTER_MORPH_SLACK_BOT_TOKEN)")
-			}
-			appToken := strings.TrimSpace(configutil.FlagOrViperString(cmd, "slack-app-token", "slack.app_token"))
-			if appToken == "" {
-				return fmt.Errorf("missing slack.app_token (set via --slack-app-token or MISTER_MORPH_SLACK_APP_TOKEN)")
-			}
-
-			cfg := channelopts.SlackConfigFromViper()
-			hbCfg := channelopts.HeartbeatConfigFromViper()
-			cronCfg := channelopts.CronConfigFromViper()
-			runtimeToolsConfig := toolsutil.LoadRuntimeToolsRegisterConfigFromViper()
-			runOpts := channelopts.BuildSlackRunOptions(cfg, channelopts.SlackInput{
-				BotToken:                      botToken,
-				AppToken:                      appToken,
-				AllowedTeamIDs:                configutil.FlagOrViperStringArray(cmd, "slack-allowed-team-id", "slack.allowed_team_ids"),
-				AllowedChannelIDs:             configutil.FlagOrViperStringArray(cmd, "slack-allowed-channel-id", "slack.allowed_channel_ids"),
-				GroupTriggerMode:              strings.TrimSpace(configutil.FlagOrViperString(cmd, "slack-group-trigger-mode", "slack.group_trigger_mode")),
-				AddressingConfidenceThreshold: configutil.FlagOrViperFloat64(cmd, "slack-addressing-confidence-threshold", "slack.addressing_confidence_threshold"),
-				AddressingInterjectThreshold:  configutil.FlagOrViperFloat64(cmd, "slack-addressing-interject-threshold", "slack.addressing_interject_threshold"),
-				TaskTimeout:                   configutil.FlagOrViperDuration(cmd, "slack-task-timeout", "slack.task_timeout"),
-				MaxConcurrency:                configutil.FlagOrViperInt(cmd, "slack-max-concurrency", "slack.max_concurrency"),
-				InspectPrompt:                 configutil.FlagOrViperBool(cmd, "inspect-prompt", ""),
-				InspectRequest:                configutil.FlagOrViperBool(cmd, "inspect-request", ""),
-			})
-			deps := buildSlackRuntimeDeps(d, runtimeToolsConfig, viper.GetViper())
-			awarenessDeps, awarenessOpts := buildAwarenessRuntime(d, cfg, hbCfg, cronCfg, botToken, runOpts.AllowedChannelIDs, runOpts.TaskTimeout, runOpts.BaseURL, runtimeToolsConfig, runOpts.InspectPrompt, runOpts.InspectRequest, deps.RuntimePaths, chatinfo.FetcherOptionsFromReader(viper.GetViper()))
-			awarenessDeps.DefaultWorkspaceDir = deps.DefaultWorkspaceDir
-			return runSlackWithOptionalAwareness(cmd.Context(), deps, runOpts, awarenessDeps, awarenessOpts, (hbCfg.Enabled && hbCfg.Interval > 0) || cronCfg.Enabled)
+			return pluginscmd.RunChannel(cmd.Context(), d, runOptions(cmd))
 		},
 	}
 
 	cmd.Flags().String("slack-bot-token", "", "Slack bot token (xoxb-...).")
 	cmd.Flags().String("slack-app-token", "", "Slack app-level token for Socket Mode (xapp-...).")
-	cmd.Flags().StringArray("slack-allowed-team-id", nil, "Allowed Slack team id(s). If empty, defaults to the bot's home team.")
+	cmd.Flags().StringArray("slack-allowed-team-id", nil, "Allowed Slack team id(s). If empty, every workspace the app is in is allowed.")
 	cmd.Flags().StringArray("slack-allowed-channel-id", nil, "Allowed Slack channel id(s). If empty, allows all channels in allowed teams.")
-	cmd.Flags().String("slack-group-trigger-mode", configdefaults.DefaultGroupTriggerMode, "Group trigger mode: strict|smart|talkative.")
+	cmd.Flags().String("slack-group-trigger-mode", "", "Group trigger mode: strict|smart|talkative (default: the plugin's setting).")
 	cmd.Flags().Float64("slack-addressing-confidence-threshold", configdefaults.DefaultAddressingThreshold, "Minimum confidence (0-1) required to accept an addressing LLM decision.")
 	cmd.Flags().Float64("slack-addressing-interject-threshold", configdefaults.DefaultAddressingThreshold, "Minimum interject (0-1) required to accept an addressing LLM decision.")
 	cmd.Flags().Duration("slack-task-timeout", 0, "Per-message agent timeout (0 uses --timeout).")
@@ -78,142 +43,54 @@ func NewCommand(d Dependencies) *cobra.Command {
 	return cmd
 }
 
-func buildAwarenessRuntime(
-	d Dependencies,
-	slackCfg channelopts.SlackConfig,
-	hbCfg channelopts.HeartbeatConfig,
-	cronCfg channelopts.CronConfig,
-	botToken string,
-	allowedChannelIDs []string,
-	taskTimeout time.Duration,
-	baseURL string,
-	runtimeToolsConfig toolsutil.RuntimeToolsRegisterConfig,
-	inspectPrompt bool,
-	inspectRequest bool,
-	paths runtimepaths.Paths,
-	chatInfoOptions chatinfo.FetcherOptions,
-) (awarenessruntime.Dependencies, awarenessruntime.RunOptions) {
-	awarenessDeps := d.Dependencies
-	awarenessDeps.RuntimeToolsConfig = runtimeToolsConfig
-	awarenessDeps.RuntimePaths = paths
-	chatInfoOptions.SlackBotToken = botToken
-	chatInfoOptions.SlackBaseURL = baseURL
-	awarenessOpts := awarenessruntime.RunOptions{
-		Interval:           hbCfg.Interval,
-		TaskTimeout:        taskTimeout,
-		RequestTimeout:     slackCfg.RequestTimeout,
-		AgentLimits:        slackCfg.AgentLimits,
-		EngineToolsConfig:  slackCfg.EngineToolsConfig,
-		Source:             "slack",
-		ChecklistPath:      paths.HeartbeatPath,
-		DisableHeartbeat:   !hbCfg.Enabled || hbCfg.Interval <= 0,
-		InspectPrompt:      inspectPrompt,
-		InspectRequest:     inspectRequest,
-		Notifier:           newSlackAwarenessNotifier(botToken, baseURL, allowedChannelIDs),
-		CronEnabled:        cronCfg.Enabled,
-		CronMaxConcurrency: cronCfg.MaxConcurrency,
-		CronPath:           paths.CronPath,
-		ChatInfoRefresher:  chatinfo.NewFetcher(chatInfoOptions),
+// runOptions turns the command's flags, and the slack.* keys behind them, into a run of the
+// program's own Slack plugin. It is named as a built-in, never as a target to look up: a folder
+// called channel-slack in the working directory, or an installed plugin that claims Slack, is
+// not what `morph slack` runs. A token or an allowlist is passed on only when its flag gives
+// one; the plugin's own settings and the older keys are found by the run.
+func runOptions(cmd *cobra.Command) pluginscmd.ChannelRunOptions {
+	legacy := slacklegacy.RunSettingsFrom(viper.GetViper())
+	o := pluginscmd.ChannelRunOptions{
+		Builtin:                       slacklegacy.PluginName,
+		TaskTimeout:                   configutil.FlagOrViperDuration(cmd, "slack-task-timeout", "slack.task_timeout"),
+		MaxConcurrency:                configutil.FlagOrViperInt(cmd, "slack-max-concurrency", "slack.max_concurrency"),
+		ServerListen:                  legacy.ServerListen,
+		RecordUntriggered:             legacy.RecordUntriggered,
+		AddressingConfidenceThreshold: configutil.FlagOrViperFloat64(cmd, "slack-addressing-confidence-threshold", "slack.addressing_confidence_threshold"),
+		AddressingInterjectThreshold:  configutil.FlagOrViperFloat64(cmd, "slack-addressing-interject-threshold", "slack.addressing_interject_threshold"),
+		InspectPrompt:                 configutil.FlagOrViperBool(cmd, "inspect-prompt", ""),
+		InspectRequest:                configutil.FlagOrViperBool(cmd, "inspect-request", ""),
 	}
-	return awarenessDeps, awarenessOpts
-}
-
-func buildSlackRuntimeDeps(
-	d Dependencies,
-	runtimeToolsConfig toolsutil.RuntimeToolsRegisterConfig,
-	reader *viper.Viper,
-) slackruntime.Dependencies {
-	return slackruntime.Dependencies{
-		CommonDependencies: depsutil.ApplyRuntimeConfig(d.Dependencies, runtimeToolsConfig, reader),
-		HandleModelCommand: d.HandleModelCommand,
-		HandleSkillCommand: d.HandleSkillCommand,
-	}
-}
-
-func runSlackWithOptionalAwareness(
-	ctx context.Context,
-	slackDeps slackruntime.Dependencies,
-	slackOpts slackruntime.RunOptions,
-	awarenessDeps awarenessruntime.Dependencies,
-	awarenessOpts awarenessruntime.RunOptions,
-	awarenessEnabled bool,
-) error {
-	if !awarenessEnabled {
-		return slackruntime.Run(ctx, slackDeps, slackOpts)
-	}
-	if slackOpts.TaskStore == nil {
-		taskStore, err := daemonruntime.NewTaskViewForTarget("slack", slackOpts.Server.MaxQueue, daemonruntime.TaskViewConfig{
-			PersistenceTargets: slackDeps.TaskPersistenceTargets,
-			TasksDir:           slackDeps.RuntimePaths.TasksDir,
-			JournalDir:         slackDeps.RuntimePaths.JournalDir,
-		})
-		if err != nil {
-			return err
+	setString := func(flag, key string) {
+		if !cmd.Flags().Changed(flag) {
+			return
 		}
-		slackOpts.TaskStore = taskStore
-	}
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	attachSlackAwarenessTriggers(&slackOpts, &awarenessOpts)
-
-	errCh := make(chan error, 2)
-	go func() {
-		errCh <- slackruntime.Run(runCtx, slackDeps, slackOpts)
-	}()
-	go func() {
-		errCh <- awarenessruntime.Run(runCtx, awarenessDeps, awarenessOpts)
-	}()
-
-	var firstErr error
-	for i := 0; i < 2; i++ {
-		err := <-errCh
-		if err != nil && !errors.Is(err, context.Canceled) && firstErr == nil {
-			firstErr = err
+		if value, _ := cmd.Flags().GetString(flag); strings.TrimSpace(value) != "" {
+			o.Set = append(o.Set, key+"="+strings.TrimSpace(value))
 		}
-		cancel()
 	}
-	return firstErr
-}
-
-func attachSlackAwarenessTriggers(slackOpts *slackruntime.RunOptions, awarenessOpts *awarenessruntime.RunOptions) {
-	if slackOpts == nil || awarenessOpts == nil {
-		return
-	}
-	awarenessOpts.TaskStore = slackOpts.TaskStore
-	triggers := awarenessruntime.AttachTriggers(awarenessOpts)
-	slackOpts.Server.Poke = triggers.Poke
-	if triggers.CronRun != nil {
-		slackOpts.Server.CronRun = triggers.CronRun
-		// The jobs whose message triggers watch a chat of this runtime start through the same loop.
-		slackOpts.JobTriggers = jobtriggers.New(awarenessOpts.CronPath, slackOpts.Server.CronRun, slog.Default())
-	}
-}
-
-func newSlackAwarenessNotifier(botToken, baseURL string, channelIDs []string) awarenessruntime.Notifier {
-	filtered := make([]string, 0, len(channelIDs))
-	seen := make(map[string]bool, len(channelIDs))
-	for _, raw := range channelIDs {
-		channelID := strings.TrimSpace(raw)
-		if channelID == "" || seen[channelID] {
-			continue
+	setList := func(flag, key string) {
+		if !cmd.Flags().Changed(flag) {
+			return
 		}
-		seen[channelID] = true
-		filtered = append(filtered, channelID)
-	}
-	if len(filtered) == 0 {
-		return nil
-	}
-	client := slackclient.New(&http.Client{Timeout: 30 * time.Second}, baseURL, botToken)
-	return awarenessruntime.NotifyFunc(func(ctx context.Context, text string) error {
-		text = strings.TrimSpace(text)
-		if text == "" {
-			return nil
-		}
-		for _, channelID := range filtered {
-			if err := client.PostMessage(ctx, channelID, text, ""); err != nil {
-				return err
+		values, _ := cmd.Flags().GetStringArray(flag)
+		var kept []string
+		for _, value := range values {
+			if value = strings.TrimSpace(value); value != "" {
+				kept = append(kept, value)
 			}
 		}
-		return nil
-	})
+		if len(kept) > 0 {
+			o.Set = append(o.Set, key+"="+strings.Join(kept, ","))
+		}
+	}
+	setString("slack-bot-token", slacklegacy.BotTokenField)
+	setString("slack-app-token", slacklegacy.AppTokenField)
+	setList("slack-allowed-team-id", "allowed_team_ids")
+	setList("slack-allowed-channel-id", "allowed_channel_ids")
+	if cmd.Flags().Changed("slack-group-trigger-mode") {
+		o.GroupTriggerMode, _ = cmd.Flags().GetString("slack-group-trigger-mode")
+		o.GroupTriggerMode = strings.TrimSpace(o.GroupTriggerMode)
+	}
+	return o
 }

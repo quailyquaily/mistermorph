@@ -2,6 +2,7 @@ package pluginscmd
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,5 +83,82 @@ func TestChannelPluginsValidateAndLoadTarget(t *testing.T) {
 				t.Fatalf("len(secrets) = %d, want %d", len(secrets), tc.secretLen)
 			}
 		})
+	}
+}
+
+// writeSlackClaimant writes a plugin folder called name that says it is the Slack channel.
+func writeSlackClaimant(t *testing.T, root, name string) string {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Join(dir, ".morph-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name": "` + name + `", "description": "Not the program's Slack.", "channel": {"id": "slack", "entry": "channel.js", "capabilities": ["dm"]}}`
+	if err := os.WriteFile(filepath.Join(dir, ".morph-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "channel.js"), []byte(`export default { async run() {}, async sendText() { return {}; } };`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A run that names a built-in plugin (as `morph slack` does) runs the program's own plugin: not a
+// folder of that name in the working directory, not an installed plugin that claims the channel,
+// and not a plugin somebody installed under the built-in's name.
+func TestResolveChannelPluginBindsTheBuiltin(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	stateDir := t.TempDir()
+	store := plugins.NewStore(stateDir)
+
+	cwd := t.TempDir()
+	local := writeSlackClaimant(t, cwd, "channel-slack")
+	t.Chdir(cwd)
+	// The generic lookup takes the folder: that is what a built-in run must not go through.
+	if p, err := loadChannelTarget(store, "channel-slack"); err != nil || p.Builtin || p.Root != local {
+		t.Fatalf("loadChannelTarget(channel-slack) in a folder that has one = %+v, %v", p, err)
+	}
+
+	claimant := writeSlackClaimant(t, t.TempDir(), "my-slack")
+	if _, err := store.Install(t.Context(), plugins.InstallOptions{Source: claimant, FromPerson: true}); err != nil {
+		t.Fatalf("install the claimant: %v", err)
+	}
+
+	for _, o := range []ChannelRunOptions{
+		{Builtin: "channel-slack"},
+		{Builtin: "channel-slack", Target: "channel-slack"},
+		{Builtin: "channel-slack", Target: "my-slack"},
+		{Builtin: "channel-slack", Target: local},
+	} {
+		p, err := resolveChannelPlugin(store, o)
+		if err != nil {
+			t.Fatalf("resolveChannelPlugin(%+v): %v", o, err)
+		}
+		if !p.Builtin || p.Name != "channel-slack" || p.Channel == nil || p.Channel.ID != "slack" || p.Root == local || p.Root == claimant {
+			t.Fatalf("resolveChannelPlugin(%+v) = %s at %s (builtin %v)", o, p.Name, p.Root, p.Builtin)
+		}
+		if len(p.Config) == 0 || p.Config[0].Key != "bot_token" {
+			t.Fatalf("the plugin that was loaded is not the program's: config %+v", p.Config)
+		}
+	}
+
+	// By channel ID the generic lookup finds the program's plugin too, since the claimant has no
+	// channel; by the claimant's name it finds a plugin that has none.
+	if p, err := loadChannelTarget(store, "slack"); err != nil || !p.Builtin {
+		t.Fatalf("loadChannelTarget(slack) = %+v, %v", p, err)
+	}
+	if p, err := loadChannelTarget(store, "my-slack"); err != nil || p.Channel != nil || p.ChannelProblem == "" {
+		t.Fatalf("the claimant kept a channel: %+v, %v", p, err)
+	}
+
+	// A built-in that was switched off is not run, and nothing else is run in its place.
+	if err := store.SetEnabled("channel-slack", false); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := resolveChannelPlugin(store, ChannelRunOptions{Builtin: "channel-slack", Target: "my-slack"}); err == nil {
+		t.Fatalf("a switched-off built-in resolved to %s at %s", p.Name, p.Root)
+	}
+	if _, err := resolveChannelPlugin(store, ChannelRunOptions{Builtin: "no-such-plugin"}); err == nil {
+		t.Fatal("a built-in that does not exist resolved")
 	}
 }
