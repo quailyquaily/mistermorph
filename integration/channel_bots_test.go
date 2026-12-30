@@ -6,10 +6,16 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/channelopts"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
-	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 )
 
 func TestNewTelegramBotRequiresToken(t *testing.T) {
@@ -130,56 +136,75 @@ func TestRunnerCloseAndReentrantGuard(t *testing.T) {
 	runner.state.end(runCancel)
 }
 
-func TestTelegramRuntimeHooksBridge(t *testing.T) {
-	var inbound TelegramInboundEvent
-	var outbound TelegramOutboundEvent
-	var errEvent TelegramErrorEvent
-
-	r := &telegramBotRunner{
-		opts: TelegramOptions{
-			Hooks: TelegramHooks{
-				OnInbound: func(event TelegramInboundEvent) { inbound = event },
-				OnOutbound: func(event TelegramOutboundEvent) {
-					outbound = event
-				},
-				OnError: func(event TelegramErrorEvent) { errEvent = event },
-			},
+// The Telegram bot is the channel-telegram plugin: the options become the plugin's settings, and
+// what an option leaves out comes from the runtime's telegram.* keys.
+func TestTelegramBotRunOptions(t *testing.T) {
+	snap := runtimeSnapshot{Telegram: telegramSnapshot{
+		Base: channelopts.PluginChannelConfig{
+			GlobalTaskTimeout:                    2 * time.Minute,
+			MaxConcurrency:                       8,
+			DefaultAddressingConfidenceThreshold: 0.6,
+			DefaultAddressingInterjectThreshold:  0.6,
+			FileCacheDir:                         "cache",
 		},
-	}
-	hooks := r.runtimeHooks()
-	expectedErr := errors.New("boom")
+		Run: telegramlegacy.RunSettings{MaxConcurrency: 3, AddressingInterjectThreshold: 0.8, RecordUntriggered: true, ServerListen: "127.0.0.1:1"},
+		Config: map[string]any{
+			"bot_token":            "legacy-token",
+			"allowed_chat_ids":     "100",
+			"group_trigger_mode":   "smart",
+			"poll_timeout_seconds": 20,
+			"base_url":             "http://127.0.0.1:9",
+		},
+	}}
 
-	hooks.OnInbound(context.Background(), telegramruntime.InboundEvent{
-		ChatID:       11,
-		MessageID:    22,
-		ChatType:     "private",
-		FromUserID:   33,
-		Text:         "hello",
-		MentionUsers: []string{"u1"},
-	})
-	hooks.OnOutbound(context.Background(), telegramruntime.OutboundEvent{
-		ChatID:           11,
-		ReplyToMessageID: 22,
-		Text:             "ok",
-		CorrelationID:    "c1",
-		Kind:             "message",
-	})
-	hooks.OnError(context.Background(), telegramruntime.ErrorEvent{
-		Stage:     "test_stage",
-		ChatID:    11,
-		MessageID: 22,
-		Err:       expectedErr,
+	t.Run("legacy keys fill what the options leave out", func(t *testing.T) {
+		r := &telegramBotRunner{rt: New(DefaultConfig()), opts: TelegramOptions{BotToken: " option-token "}}
+		got := r.runOptions(snap)
+		want := map[string]any{
+			"bot_token":            "option-token",
+			"allowed_chat_ids":     "100",
+			"group_trigger_mode":   "smart",
+			"poll_timeout_seconds": 20,
+			"base_url":             "http://127.0.0.1:9",
+		}
+		if !reflect.DeepEqual(got.Config, want) {
+			t.Fatalf("Config = %#v, want %#v", got.Config, want)
+		}
+		if got.GroupTriggerMode != "smart" || got.TaskTimeout != 2*time.Minute || got.MaxConcurrency != 3 {
+			t.Fatalf("mode/timeout/concurrency = %q/%v/%d", got.GroupTriggerMode, got.TaskTimeout, got.MaxConcurrency)
+		}
+		if got.AddressingConfidenceThreshold != 0.6 || got.AddressingInterjectThreshold != 0.8 {
+			t.Fatalf("thresholds = %v/%v", got.AddressingConfidenceThreshold, got.AddressingInterjectThreshold)
+		}
+		if !got.RecordUntriggered || got.ServerListen != "127.0.0.1:1" || got.FileCacheDir != "cache" {
+			t.Fatalf("run options = %+v", got)
+		}
+		if len(got.RedactSecrets) != 1 || got.RedactSecrets[0] != "option-token" {
+			t.Fatalf("RedactSecrets = %#v", got.RedactSecrets)
+		}
+		if snap.Telegram.Config["bot_token"] != "legacy-token" {
+			t.Fatal("runOptions changed the snapshot's settings")
+		}
 	})
 
-	if inbound.ChatID != 11 || inbound.MessageID != 22 || inbound.Text != "hello" || len(inbound.MentionUsers) != 1 {
-		t.Fatalf("unexpected inbound event: %#v", inbound)
-	}
-	if outbound.ChatID != 11 || outbound.ReplyToMessageID != 22 || outbound.CorrelationID != "c1" {
-		t.Fatalf("unexpected outbound event: %#v", outbound)
-	}
-	if errEvent.Stage != "test_stage" || errEvent.Err != expectedErr {
-		t.Fatalf("unexpected error event: %#v", errEvent)
-	}
+	t.Run("options win", func(t *testing.T) {
+		r := &telegramBotRunner{rt: New(DefaultConfig()), opts: TelegramOptions{
+			BotToken:                      "option-token",
+			AllowedChatIDs:                []int64{7, -1001},
+			PollTimeout:                   5 * time.Minute,
+			TaskTimeout:                   time.Minute,
+			MaxConcurrency:                2,
+			GroupTriggerMode:              " Talkative ",
+			AddressingConfidenceThreshold: 0.9,
+		}}
+		got := r.runOptions(snap)
+		if got.Config["allowed_chat_ids"] != "7,-1001" || got.Config["group_trigger_mode"] != "talkative" || got.Config["poll_timeout_seconds"] != 60 {
+			t.Fatalf("Config = %#v", got.Config)
+		}
+		if got.GroupTriggerMode != "talkative" || got.TaskTimeout != time.Minute || got.MaxConcurrency != 2 || got.AddressingConfidenceThreshold != 0.9 {
+			t.Fatalf("run options = %+v", got)
+		}
+	})
 }
 
 func TestSlackRuntimeHooksBridge(t *testing.T) {
@@ -251,5 +276,24 @@ func TestNewWeChatAndWhatsAppBotsRequireCredentials(t *testing.T) {
 	}
 	if runner, err := rt.NewWhatsAppBot(WhatsAppOptions{APIToken: "token"}); err != nil || runner == nil {
 		t.Fatalf("NewWhatsAppBot() = %v, %v", runner, err)
+	}
+}
+
+// The bot is the channel-telegram plugin of the runtime's state folder: one its owner turned off
+// is not run.
+func TestRunTelegramPluginLoadsThePluginOfTheStateFolder(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	stateDir := t.TempDir()
+	if p, err := telegramlegacy.LoadPlugin(plugins.NewStore(stateDir)); err != nil || p.Name != "channel-telegram" {
+		t.Fatalf("LoadPlugin() = %v, %v", p, err)
+	}
+	if err := plugins.NewStore(stateDir).SetEnabled("channel-telegram", false); err != nil {
+		t.Fatal(err)
+	}
+	deps := pluginchannel.Dependencies{}
+	deps.RuntimePaths.StateDir = stateDir
+	err := runTelegramPlugin(context.Background(), deps, pluginchannel.RunOptions{})
+	if err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("runTelegramPlugin() with the plugin turned off = %v", err)
 	}
 }

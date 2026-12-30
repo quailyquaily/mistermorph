@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	"github.com/quailyquaily/mistermorph/internal/memorytools"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
@@ -14,7 +15,6 @@ import (
 	larktools "github.com/quailyquaily/mistermorph/tools/lark"
 	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
 	slacktools "github.com/quailyquaily/mistermorph/tools/slack"
-	telegramtools "github.com/quailyquaily/mistermorph/tools/telegram"
 )
 
 func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
@@ -29,7 +29,7 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		builtin.NewContactsListTool("", ""),
 		builtin.NewJobListTool(""),
 		builtin.NewChannelPostTool(),
-		telegramtools.NewReactTool(nil, 0, 0, nil),
+		pluginchannel.NewReactToolForSchema("Telegram"),
 		slacktools.NewReactTool(nil, "", "", nil, nil),
 		larktools.NewReactTool(nil, ""),
 	}
@@ -57,9 +57,9 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		builtin.NewJobManageTool(true, "", ""),
 		builtin.NewAgentSendTool(builtin.ContactsSendToolOptions{}),
 		builtin.NewDeferredContactsSendTool(builtin.ContactsSendToolOptions{}),
-		telegramtools.NewSendFileTool(nil, 0, 0, "", 0),
-		telegramtools.NewSendPhotoTool(nil, 0, 0, "", 0),
-		telegramtools.NewSendVoiceTool(nil, 0, 0, "", 0, nil),
+		dmtools.NewSendFileTool("Telegram", nil, "", 0),
+		pluginchannel.NewSendPhotoToolForSchema("Telegram"),
+		pluginchannel.NewSendVoiceToolForSchema("Telegram"),
 		slacktools.NewSendFileTool(nil, "", "", nil, "", 0),
 		larktools.NewSendFileTool(nil, "", "", 0),
 		larktools.NewSendPhotoTool(nil, "", "", 0),

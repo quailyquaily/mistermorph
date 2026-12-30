@@ -22,7 +22,6 @@ import (
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
-	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	whatsappruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/whatsapp"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
@@ -36,6 +35,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/startupprofile"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
 	"github.com/quailyquaily/mistermorph/llm"
@@ -44,7 +44,6 @@ import (
 )
 
 const (
-	managedRuntimeTelegram     = "telegram"
 	managedRuntimeSlack        = "slack"
 	managedRuntimeLark         = "lark"
 	managedRuntimeMixin        = "mixin"
@@ -109,9 +108,10 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 			continue
 		}
 		switch kind {
-		case "discord", "x":
+		case "discord", "x", telegramlegacy.ChannelID:
+			// These were runtimes of their own once: the name of old starts the plugin.
 			kind = managedRuntimePluginPrefix + kind
-		case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, "wecom":
+		case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, "wecom":
 		default:
 			if _, ok := parsePluginManagedRuntimeKind(kind); !ok {
 				return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
@@ -423,44 +423,6 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		return nil, nil, nil, nil, err
 	}
 	switch kind {
-	case managedRuntimeTelegram:
-		botToken := strings.TrimSpace(reader.GetString("telegram.bot_token"))
-		deps, cleanup, usedMCP, err := buildManagedRuntimeDepsWithSharedMCP(ctx, s.logger(), reader, sharedMCP)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		cfg := channelopts.TelegramConfigFromReader(reader)
-		runOpts, err := channelopts.BuildTelegramRunOptions(cfg, channelopts.TelegramInput{
-			BotToken:       botToken,
-			InspectPrompt:  s.inspectPrompt,
-			InspectRequest: s.inspectRequest,
-		})
-		if err != nil {
-			cleanup()
-			return nil, nil, nil, nil, err
-		}
-		runOpts.Server.Listen = ""
-		runOpts.Server.AuthToken = ""
-		runOpts.Server.Relay = daemonruntime.RelayOptions{}
-		runOpts.Server.Poke = nil
-		runOpts.JobTriggers = s.jobTriggers(deps)
-		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.Server.MaxQueue, deps)
-		if err != nil {
-			cleanup()
-			return nil, nil, nil, nil, err
-		}
-		runtimeDeps := telegramruntime.Dependencies{
-			CommonDependencies: deps,
-			HandleModelCommand: func(text string) (string, bool, error) {
-				return llmselect.ExecuteCommandText(runtimeValues, llmselect.ProcessStore(), text)
-			},
-			HandleSkillCommand: func(currentLoaded []string) (string, error) {
-				return skillsutil.RenderSkillStatus(skillsutil.SkillsConfigFromReader(reader), currentLoaded)
-			},
-		}
-		return func(ctx context.Context) error {
-			return telegramruntime.Run(ctx, runtimeDeps, runOpts)
-		}, cleanup, runOpts.TaskStore, usedMCP, nil
 	case managedRuntimeSlack:
 		botToken := strings.TrimSpace(reader.GetString("slack.bot_token"))
 		appToken := strings.TrimSpace(reader.GetString("slack.app_token"))
@@ -636,8 +598,11 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 	}
 }
 
-func resolveManagedPluginChannel(stateDir, channelID string) (*plugins.Plugin, map[string]any, []string, string, string, error) {
-	store := plugins.NewStore(pathutil.ResolveStateDir(stateDir))
+// resolveManagedPluginChannel finds the enabled plugin that serves channelID in the state folder
+// reader names, with its settings. A setting the Telegram plugin lacks is read from reader's
+// legacy telegram.* keys.
+func resolveManagedPluginChannel(reader telegramlegacy.Reader, channelID string) (*plugins.Plugin, map[string]any, []string, string, string, error) {
+	store := plugins.NewStore(pathutil.ResolveStateDir(reader.GetString("file_state_dir")))
 	records, err := store.List()
 	if err != nil {
 		return nil, nil, nil, "plugin store", err.Error(), err
@@ -650,7 +615,7 @@ func resolveManagedPluginChannel(stateDir, channelID string) (*plugins.Plugin, m
 		if !rec.Enabled {
 			return nil, nil, nil, "plugin disabled", fmt.Sprintf("enable plugin %q in Settings > Plugins", rec.Name), nil
 		}
-		values, secrets, missing, cfgErr := store.ResolveRuntimeConfig(context.Background(), p)
+		values, secrets, missing, cfgErr := telegramlegacy.ResolveRuntimeConfig(context.Background(), store, p, reader)
 		if cfgErr != nil {
 			return nil, nil, nil, "plugin config", cfgErr.Error(), cfgErr
 		}
@@ -663,7 +628,7 @@ func resolveManagedPluginChannel(stateDir, channelID string) (*plugins.Plugin, m
 }
 
 func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context, kind, channelID string, runtimeValues llmutil.RuntimeValues, reader *viper.Viper, sharedMCP *consoleSharedMCPHost) (func(context.Context) error, func(), daemonruntime.TaskReader, *consoleSharedMCPHost, error) {
-	plugin, values, secrets, missingField, _, err := resolveManagedPluginChannel(reader.GetString("file_state_dir"), channelID)
+	plugin, values, secrets, missingField, _, err := resolveManagedPluginChannel(reader, channelID)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -702,9 +667,27 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 		InspectRequest:                s.inspectRequest,
 		TaskStore:                     taskStore,
 		Orchestration:                 s.localRuntime,
+		JobTriggers:                   s.jobTriggers(deps),
 		OnStatusChange: func(st pluginchannel.StatusReport) {
 			statusFn(st.State)
 		},
+	}
+	if channelID == telegramlegacy.ChannelID {
+		// The telegram.* keys that say how the channel runs still hold.
+		legacy := telegramlegacy.RunSettingsFromReader(reader)
+		runOpts.RecordUntriggered = legacy.RecordUntriggered
+		if legacy.TaskTimeout > 0 {
+			runOpts.TaskTimeout = legacy.TaskTimeout
+		}
+		if legacy.MaxConcurrency > 0 {
+			runOpts.MaxConcurrency = legacy.MaxConcurrency
+		}
+		if legacy.AddressingConfidenceThreshold > 0 {
+			runOpts.AddressingConfidenceThreshold = legacy.AddressingConfidenceThreshold
+		}
+		if legacy.AddressingInterjectThreshold > 0 {
+			runOpts.AddressingInterjectThreshold = legacy.AddressingInterjectThreshold
+		}
 	}
 	runtimeDeps := pluginchannel.Dependencies{
 		CommonDependencies: deps,
@@ -726,10 +709,6 @@ func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, 
 		return "runtime config", "runtime config reader is required", true
 	}
 	switch kind {
-	case managedRuntimeTelegram:
-		if strings.TrimSpace(reader.GetString("telegram.bot_token")) == "" {
-			return "telegram.bot_token", "set MISTER_MORPH_TELEGRAM_BOT_TOKEN or telegram.bot_token", true
-		}
 	case managedRuntimeSlack:
 		if strings.TrimSpace(reader.GetString("slack.bot_token")) == "" {
 			return "slack.bot_token", "set MISTER_MORPH_SLACK_BOT_TOKEN or slack.bot_token", true
@@ -765,7 +744,7 @@ func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, 
 		}
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
-			plugin, _, _, field, hint, err := resolveManagedPluginChannel(reader.GetString("file_state_dir"), channelID)
+			plugin, _, _, field, hint, err := resolveManagedPluginChannel(reader, channelID)
 			if err != nil || plugin == nil || field != "" {
 				if field == "" {
 					field = kind
@@ -816,7 +795,7 @@ func managedRuntimeKindsFromReader(r interface {
 
 func newManagedRuntimeTaskStore(kind string, maxItems int, deps depsutil.CommonDependencies) (daemonruntime.TaskView, error) {
 	switch kind {
-	case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky:
+	case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky:
 		return daemonruntime.NewTaskViewForTarget(kind, maxItems, daemonruntime.TaskViewConfig{
 			PersistenceTargets: deps.TaskPersistenceTargets,
 			TasksDir:           deps.RuntimePaths.TasksDir,

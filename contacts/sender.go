@@ -119,7 +119,7 @@ func (s *Service) ObservePluginChannelSender(ctx context.Context, sender Inbound
 			if err != nil {
 				return Contact{}, err
 			}
-			if ok && (written.PluginUserID == "" || written.PluginUserID == userID) {
+			if ok && (written.PluginUserID == "" || written.PluginUserID == userID) && !namesOtherTelegramUser(written, userID) {
 				// Kind and nickname are left empty: the stored ones stay.
 				return s.UpsertContact(ctx, Contact{
 					ContactID:         alias,
@@ -154,4 +154,10 @@ func prefixedID(prefix, id string) []string {
 		return nil
 	}
 	return []string{prefix + id}
+}
+
+// namesOtherTelegramUser reports whether a contact written before Telegram was a plugin channel
+// records the ID of a user other than userID: its username has changed hands since.
+func namesOtherTelegramUser(contact Contact, userID string) bool {
+	return contact.TGUserID != 0 && strconv.FormatInt(contact.TGUserID, 10) != strings.TrimSpace(userID)
 }

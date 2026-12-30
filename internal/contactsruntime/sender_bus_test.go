@@ -19,6 +19,7 @@ import (
 	linebus "github.com/quailyquaily/mistermorph/internal/bus/adapters/line"
 	slackbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/slack"
 	telegrambus "github.com/quailyquaily/mistermorph/internal/bus/adapters/telegram"
+	"github.com/quailyquaily/mistermorph/internal/livesend"
 )
 
 func TestRoutingSenderSendTelegramViaBus(t *testing.T) {
@@ -692,4 +693,74 @@ func testEnvelopePayload(t *testing.T, text string) (string, string) {
 		t.Fatalf("json.Marshal() error = %v", err)
 	}
 	return "application/json", base64.RawURLEncoding.EncodeToString(payloadRaw)
+}
+
+type fakeLiveChannel struct {
+	mu    sync.Mutex
+	texts [][2]string
+	files [][4]string
+}
+
+func (f *fakeLiveChannel) SendText(_ context.Context, peerID, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.texts = append(f.texts, [2]string{peerID, text})
+	return nil
+}
+
+func (f *fakeLiveChannel) SendFile(_ context.Context, peerID, path, filename, caption string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files = append(f.files, [4]string{peerID, path, filename, caption})
+	return nil
+}
+
+func (f *fakeLiveChannel) NotifyTargets() []string { return nil }
+
+// A Telegram channel that runs in this process sends the message itself; the Bot API is called
+// from here only when none runs (the tests above).
+func TestRoutingSenderSendTelegramThroughTheRunningChannel(t *testing.T) {
+	live := &fakeLiveChannel{}
+	t.Cleanup(livesend.Register(contacts.ChannelTelegram, live))
+
+	direct := 0
+	sender := newRoutingSenderForBusTest(t, func(context.Context, any, string, telegrambus.SendTextOptions) error {
+		direct++
+		return nil
+	})
+	contentType, payloadBase64 := testEnvelopePayload(t, "hello telegram")
+	tests := []struct {
+		name     string
+		contact  contacts.Contact
+		chatID   string
+		wantPeer string
+	}{
+		{name: "private chat", contact: contacts.Contact{ContactID: "tg:12345", TGPrivateChatID: 12345}, wantPeer: "tg:12345"},
+		{name: "forum topic", contact: contacts.Contact{ContactID: "tg:@alice", TGPrivateChatID: 12345, TGGroupChatIDs: []int64{-1007788}}, chatID: "tg:-1007788_901", wantPeer: "tg:-1007788/901"},
+		{name: "username", contact: contacts.Contact{ContactID: "tg:@Alice"}, wantPeer: "tg:@Alice"},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.contact.Kind, tt.contact.Channel = contacts.KindHuman, contacts.ChannelTelegram
+			accepted, deduped, err := sender.Send(context.Background(), tt.contact, contacts.ShareDecision{
+				ContactID:      tt.contact.ContactID,
+				ChatID:         tt.chatID,
+				ItemID:         fmt.Sprintf("cand_live_%d", i),
+				ContentType:    contentType,
+				PayloadBase64:  payloadBase64,
+				IdempotencyKey: fmt.Sprintf("manual:tg:live-%d", i),
+			})
+			if err != nil || !accepted || deduped {
+				t.Fatalf("Send() = %v, %v, %v", accepted, deduped, err)
+			}
+			live.mu.Lock()
+			defer live.mu.Unlock()
+			if len(live.texts) != i+1 || live.texts[i] != [2]string{tt.wantPeer, "hello telegram"} {
+				t.Fatalf("the running channel was given %v, want %q", live.texts, tt.wantPeer)
+			}
+		})
+	}
+	if direct != 0 {
+		t.Fatalf("the Bot API was called %d times beside the running channel", direct)
+	}
 }

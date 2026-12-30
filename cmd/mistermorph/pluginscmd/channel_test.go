@@ -31,6 +31,15 @@ func TestChannelPluginsValidateAndLoadTarget(t *testing.T) {
 			secretLen: 1,
 		},
 		{
+			relDir:    filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-telegram"),
+			wantName:  "channel-telegram",
+			wantChan:  "telegram",
+			setArgs:   []string{"bot_token=123:secret-telegram-token", "poll_timeout_seconds=20"},
+			wantKey:   "poll_timeout_seconds",
+			wantVal:   float64(20),
+			secretLen: 1,
+		},
+		{
 			relDir:    filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-x"),
 			wantName:  "channel-x",
 			wantChan:  "x",

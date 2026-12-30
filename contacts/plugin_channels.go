@@ -19,14 +19,16 @@ var (
 	pluginProtocols  = map[string]string{}
 
 	defaultPluginChannels = map[string]*pluginChannelEntry{
-		"discord": {channelID: "discord", protocols: []string{"discord", "discord_user"}},
-		"x":       {channelID: "x", protocols: []string{"x", "x_user"}},
+		"discord":  {channelID: "discord", protocols: []string{"discord", "discord_user"}},
+		"x":        {channelID: "x", protocols: []string{"x", "x_user"}},
+		"telegram": {channelID: "telegram", protocols: []string{"tg"}},
 	}
 	defaultPluginProtocols = map[string]string{
 		"discord":      "discord",
 		"discord_user": "discord",
 		"x":            "x",
 		"x_user":       "x",
+		"tg":           "telegram",
 	}
 )
 

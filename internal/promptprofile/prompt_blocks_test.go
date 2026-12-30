@@ -59,22 +59,6 @@ func TestAppendSlackRuntimeBlocks_DM(t *testing.T) {
 	}
 }
 
-func TestAppendTelegramRuntimeBlocksDoesNotInjectEmojiAllowList(t *testing.T) {
-	spec := agent.PromptSpec{}
-
-	AppendTelegramRuntimeBlocks(&spec, false, nil)
-
-	if len(spec.Blocks) != 1 {
-		t.Fatalf("blocks len = %d, want 1", len(spec.Blocks))
-	}
-	if !strings.Contains(spec.Blocks[0].Content, "[[ Telegram Policies ]]") {
-		t.Fatalf("telegram policy heading missing: %q", spec.Blocks[0].Content)
-	}
-	if strings.Contains(spec.Blocks[0].Content, "Use only these emoji names for `message_react`:") {
-		t.Fatalf("telegram emoji allow list should not be injected: %q", spec.Blocks[0].Content)
-	}
-}
-
 func TestAppendLineRuntimeBlocks_Group(t *testing.T) {
 	spec := agent.PromptSpec{}
 
@@ -292,10 +276,9 @@ func TestRuntimeBlocksOmitLightweightRulesWhenDecided(t *testing.T) {
 		return strings.Join(parts, "\n")
 	}
 	channels := map[string]func(*agent.PromptSpec, bool){
-		"telegram": func(spec *agent.PromptSpec, isGroup bool) { AppendTelegramRuntimeBlocks(spec, isGroup, nil) },
-		"slack":    func(spec *agent.PromptSpec, isGroup bool) { AppendSlackRuntimeBlocks(spec, isGroup, nil) },
-		"lark":     func(spec *agent.PromptSpec, isGroup bool) { AppendLarkRuntimeBlocks(spec, isGroup, "THUMBSUP,OK") },
-		"console":  func(spec *agent.PromptSpec, _ bool) { AppendConsoleRuntimeBlocks(spec) },
+		"slack":   func(spec *agent.PromptSpec, isGroup bool) { AppendSlackRuntimeBlocks(spec, isGroup, nil) },
+		"lark":    func(spec *agent.PromptSpec, isGroup bool) { AppendLarkRuntimeBlocks(spec, isGroup, "THUMBSUP,OK") },
+		"console": func(spec *agent.PromptSpec, _ bool) { AppendConsoleRuntimeBlocks(spec) },
 	}
 	lightweightMarkers := []string{"lightweight", "reaction_only", "instead of text", "instead of replying with text"}
 	for name, appendBlocks := range channels {

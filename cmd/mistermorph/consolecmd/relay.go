@@ -17,6 +17,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 )
 
 func (s *server) configuredRuntimeAuthToken() string {
@@ -60,6 +61,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			}
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),
+		ConfigFallback: func(ctx context.Context, store *plugins.Store, p *plugins.Plugin) map[string]any {
+			return telegramlegacy.ConfigFallback(ctx, store, p, s.currentRuntimeConfigReader())
+		},
 		OnChange: func() {
 			if stateDir := strings.TrimSpace(s.cfg.stateDir); stateDir != "" {
 				if runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" {

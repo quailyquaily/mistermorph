@@ -81,19 +81,6 @@ func (s stubConfigReader) GetBool(key string) bool {
 	return false
 }
 
-func TestParseTelegramAllowedChatIDs(t *testing.T) {
-	got, err := ParseTelegramAllowedChatIDs([]string{" 1 ", "", "-100", "1"})
-	if err != nil {
-		t.Fatalf("ParseTelegramAllowedChatIDs() error = %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("len(got) = %d, want 2 (%#v)", len(got), got)
-	}
-	if got[0] != 1 || got[1] != -100 {
-		t.Fatalf("got = %#v, want [1 -100]", got)
-	}
-}
-
 func TestConfigReadersKeepServeListenAsExplicitOverride(t *testing.T) {
 	t.Parallel()
 
@@ -101,7 +88,6 @@ func TestConfigReadersKeepServeListenAsExplicitOverride(t *testing.T) {
 		name string
 		read func(ConfigReader) string
 	}{
-		{name: "telegram", read: func(r ConfigReader) string { return TelegramConfigFromReader(r).ServerListen }},
 		{name: "slack", read: func(r ConfigReader) string { return SlackConfigFromReader(r).ServerListen }},
 		{name: "line", read: func(r ConfigReader) string { return LineConfigFromReader(r).ServerListen }},
 		{name: "lark", read: func(r ConfigReader) string { return LarkConfigFromReader(r).ServerListen }},
@@ -124,7 +110,6 @@ func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
 		name string
 		key  string
 	}{
-		{name: "telegram", key: "telegram.record_untriggered"},
 		{name: "slack", key: "slack.record_untriggered"},
 		{name: "line", key: "line.record_untriggered"},
 		{name: "lark", key: "lark.record_untriggered"},
@@ -132,15 +117,13 @@ func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := stubConfigReader{tt.key: true}
-			telegramCfg := TelegramConfigFromReader(r)
 			slackCfg := SlackConfigFromReader(r)
 			lineCfg := LineConfigFromReader(r)
 			larkCfg := LarkConfigFromReader(r)
 			got := map[string]bool{
-				"telegram": telegramCfg.RecordUntriggered,
-				"slack":    slackCfg.RecordUntriggered,
-				"line":     lineCfg.RecordUntriggered,
-				"lark":     larkCfg.RecordUntriggered,
+				"slack": slackCfg.RecordUntriggered,
+				"line":  lineCfg.RecordUntriggered,
+				"lark":  larkCfg.RecordUntriggered,
 			}
 			for channel, enabled := range got {
 				if enabled != (channel == tt.name) {
@@ -148,15 +131,10 @@ func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
 				}
 			}
 
-			telegramOpts, err := BuildTelegramRunOptions(telegramCfg, TelegramInput{})
-			if err != nil {
-				t.Fatalf("BuildTelegramRunOptions() error = %v", err)
-			}
 			built := map[string]bool{
-				"telegram": telegramOpts.RecordUntriggered,
-				"slack":    BuildSlackRunOptions(slackCfg, SlackInput{}).RecordUntriggered,
-				"line":     BuildLineRunOptions(lineCfg, LineInput{}).RecordUntriggered,
-				"lark":     BuildLarkRunOptions(larkCfg, LarkInput{}).RecordUntriggered,
+				"slack": BuildSlackRunOptions(slackCfg, SlackInput{}).RecordUntriggered,
+				"line":  BuildLineRunOptions(lineCfg, LineInput{}).RecordUntriggered,
+				"lark":  BuildLarkRunOptions(larkCfg, LarkInput{}).RecordUntriggered,
 			}
 			for channel, enabled := range built {
 				if enabled != (channel == tt.name) {
@@ -167,8 +145,8 @@ func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
 	}
 }
 
-func TestTelegramConfigFromReaderReadsContextCompaction(t *testing.T) {
-	cfg := TelegramConfigFromReader(stubConfigReader{
+func TestPluginChannelConfigFromReaderReadsContextCompaction(t *testing.T) {
+	cfg := PluginChannelConfigFromReader(stubConfigReader{
 		"context_compaction.enabled":            false,
 		"context_compaction.trigger_ratio":      0.75,
 		"context_compaction.max_trigger_tokens": 150000,
@@ -194,7 +172,7 @@ func TestConfigReadersShareEngineToolsConfig(t *testing.T) {
 		CoderEnv:     shellenv.CoderEnv{PathExtra: []string{"/opt/coder"}},
 	}
 	configs := []agent.EngineToolsConfig{
-		TelegramConfigFromReader(r).EngineToolsConfig,
+		PluginChannelConfigFromReader(r).EngineToolsConfig,
 		SlackConfigFromReader(r).EngineToolsConfig,
 		LineConfigFromReader(r).EngineToolsConfig,
 		LarkConfigFromReader(r).EngineToolsConfig,
@@ -204,48 +182,6 @@ func TestConfigReadersShareEngineToolsConfig(t *testing.T) {
 		if got.SpawnEnabled != want.SpawnEnabled || got.CoderEnabled != want.CoderEnabled || len(got.CoderEnv.PathExtra) != 1 || got.CoderEnv.PathExtra[0] != want.CoderEnv.PathExtra[0] {
 			t.Fatalf("config %d engine tools = %+v, want %+v", i, got, want)
 		}
-	}
-}
-
-func TestParseTelegramAllowedChatIDsInvalid(t *testing.T) {
-	if _, err := ParseTelegramAllowedChatIDs([]string{"abc"}); err == nil {
-		t.Fatalf("expected parse error")
-	}
-}
-
-func TestBuildTelegramRunOptionsTaskTimeoutFallback(t *testing.T) {
-	opts, err := BuildTelegramRunOptions(
-		TelegramConfig{
-			AllowedChatIDsRaw:                    []string{"100"},
-			TaskTimeout:                          0,
-			GlobalTaskTimeout:                    2 * time.Minute,
-			PollTimeout:                          30 * time.Second,
-			MaxConcurrency:                       3,
-			AgentLimits:                          agent.Limits{ToolRepeatLimit: 9},
-			EngineToolsConfig:                    agent.EngineToolsConfig{SpawnEnabled: false},
-			DefaultGroupTriggerMode:              "smart",
-			DefaultAddressingConfidenceThreshold: 0.6,
-			DefaultAddressingInterjectThreshold:  0.6,
-		},
-		TelegramInput{
-			BotToken:    "token",
-			TaskTimeout: 0,
-		},
-	)
-	if err != nil {
-		t.Fatalf("BuildTelegramRunOptions() error = %v", err)
-	}
-	if opts.TaskTimeout != 2*time.Minute {
-		t.Fatalf("task timeout = %v, want 2m", opts.TaskTimeout)
-	}
-	if len(opts.AllowedChatIDs) != 1 || opts.AllowedChatIDs[0] != 100 {
-		t.Fatalf("allowed chat ids = %#v, want [100]", opts.AllowedChatIDs)
-	}
-	if opts.AgentLimits.ToolRepeatLimit != 9 {
-		t.Fatalf("agent tool repeat limit = %d, want 9", opts.AgentLimits.ToolRepeatLimit)
-	}
-	if opts.EngineToolsConfig.SpawnEnabled {
-		t.Fatalf("spawn tool should remain disabled")
 	}
 }
 
@@ -295,8 +231,8 @@ func TestHeartbeatConfigFromReader(t *testing.T) {
 	}
 }
 
-func TestTelegramConfigFromReaderToolsConfig(t *testing.T) {
-	cfg := TelegramConfigFromReader(stubConfigReader{
+func TestPluginChannelConfigFromReaderToolsConfig(t *testing.T) {
+	cfg := PluginChannelConfigFromReader(stubConfigReader{
 		"tools.spawn.enabled":    true,
 		"tools.coder.enabled":    true,
 		"tools.coder.path_extra": []string{"/opt/coder/bin"},

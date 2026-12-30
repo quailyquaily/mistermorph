@@ -28,7 +28,6 @@ require (
 	github.com/lyricat/goutils v1.2.6
 	github.com/mattn/go-runewidth v0.0.34
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/nickalie/go-webpbin v0.0.0-20260302110202-4584fd694f25
 	github.com/openai/openai-go/v3 v3.53.0
 	github.com/quailyquaily/uniai v0.1.94
 	github.com/sergi/go-diff v1.4.5
@@ -86,7 +85,6 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
-	github.com/nickalie/go-binwrapper v0.0.0-20260217210625-2cc2a03abe15 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 // indirect

@@ -64,6 +64,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/startupprofile"
 	"github.com/quailyquaily/mistermorph/internal/streaming"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/textutil"
 	"github.com/quailyquaily/mistermorph/internal/todo"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
@@ -1672,14 +1673,14 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			generation.acquire()
 			defer generation.release()
 			reader := generation.reader
-			stateDir := reader.GetString("file_state_dir")
-			discordPlugin, _, _, discordMissing, _, _ := resolveManagedPluginChannel(stateDir, "discord")
-			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(stateDir, "x")
+			discordPlugin, _, _, discordMissing, _, _ := resolveManagedPluginChannel(reader, "discord")
+			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(reader, "x")
+			telegramPlugin, _, _, telegramMissing, _, _ := resolveManagedPluginChannel(reader, telegramlegacy.ChannelID)
 			return map[string]any{
 				"llm": overviewLLMForGeneration(generation),
 				"channel": map[string]any{
 					"configured":          true,
-					"telegram_configured": strings.TrimSpace(reader.GetString("telegram.bot_token")) != "",
+					"telegram_configured": telegramPlugin != nil && telegramMissing == "",
 					"slack_configured": strings.TrimSpace(reader.GetString("slack.bot_token")) != "" &&
 						strings.TrimSpace(reader.GetString("slack.app_token")) != "",
 					"lark_configured": strings.TrimSpace(reader.GetString("lark.app_id")) != "" &&
@@ -1692,7 +1693,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 						strings.TrimSpace(reader.GetString("bluesky.app_password")) != "",
 					"x_configured":       xPlugin != nil && xMissing == "",
 					"running":            "console",
-					"telegram_running":   r.isManagedRuntimeRunning("telegram"),
+					"telegram_running":   r.isManagedRuntimeRunning("plugin:telegram"),
+					"telegram_status":    r.accountDMStatusOf("telegram"),
+					"telegram_connected": r.accountDMStatusOf("telegram") == "online",
 					"slack_running":      r.isManagedRuntimeRunning("slack"),
 					"lark_running":       r.isManagedRuntimeRunning("lark"),
 					"mixin_running":      r.isManagedRuntimeRunning("mixin"),

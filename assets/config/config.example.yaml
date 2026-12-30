@@ -864,9 +864,10 @@ console:
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints
   # - they do not run their own heartbeat
-  # Supported values today: telegram, slack, lark, mixin, wecom, wechat, whatsapp, bluesky,
-  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin (e.g. "plugin:discord", "plugin:x").
-  managed_runtimes: [] # e.g. ["telegram", "slack", "plugin:discord", "plugin:x"]
+  # Supported values today: slack, lark, mixin, wecom, wechat, whatsapp, bluesky,
+  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin
+  # (e.g. "plugin:telegram", "plugin:discord", "plugin:x"). "telegram" is read as "plugin:telegram".
+  managed_runtimes: [] # e.g. ["plugin:telegram", "slack", "plugin:discord", "plugin:x"]
   # Console always includes one built-in local runtime endpoint in-process.
   # Additional external runtime endpoints shown in Console endpoint selector.
   # Use ${ENV_VAR} syntax in auth_token to reference environment variables.
@@ -878,17 +879,28 @@ console:
       url: "http://127.0.0.1:8788/runtime"
       auth_token: "${MISTER_MORPH_ENDPOINT_SLACK_TOKEN}"
 
-# Telegram bot mode (`morph telegram`).
+# Telegram bot (`morph telegram`, or "telegram" in console.managed_runtimes).
+# Telegram is served by the built-in channel-telegram plugin. Its settings (bot token, allowed
+# chats, owners, group trigger mode, poll timeout, API address) are the plugin's: set them in
+# Console > Settings > Channels, or with `morph plugins config channel-telegram`.
+# The keys below are the settings of the earlier Go runtime. They still work: a setting the plugin
+# does not have saved is read from here, so a bot configured in this file keeps running unchanged.
 telegram:
   # Bot token from @BotFather. Prefer env var: MISTER_MORPH_TELEGRAM_BOT_TOKEN
+  # (TELEGRAM_BOT_TOKEN is read too). Used when the plugin has no bot token saved.
   bot_token: ""
   # Optional allowlist of chat ids (strings). If empty, allows all.
+  # Used when the plugin has no allowed chats saved.
   allowed_chat_ids: []
-  # Group trigger mode:
+  # Group trigger mode, used when the plugin has none saved. Unset, the plugin's default (strict) holds.
   # - strict: only replies and @mentions trigger in groups.
   # - smart: every group message goes through addressing LLM classification; `addressed=true` is required.
   # - talkative: every group message goes through addressing LLM classification; does not require `addressed=true`.
-  group_trigger_mode: "talkative"
+  # group_trigger_mode: "strict"
+  # Long polling timeout (1s to 60s), used when the plugin has none saved. Unset, the plugin's default (30s) holds.
+  # poll_timeout: "30s"
+  # Telegram Bot API address, for a self-hosted Bot API server. Used when the plugin has none saved.
+  # base_url: "https://api.telegram.org"
   # Record every group message to the shared journal, also those that do not trigger a reply.
   record_untriggered: true
   # Group reply policy is fixed to humanlike (not configurable).
@@ -896,8 +908,6 @@ telegram:
   addressing_confidence_threshold: 0.7
   # talkative mode: join when the agent's wish to interject (0-1) is above this.
   addressing_interject_threshold: 0.6
-  # Long polling timeout.
-  poll_timeout: "30s"
   # Per-message agent timeout (0 uses top-level timeout).
   task_timeout: "0s"
   # Max number of chats processed concurrently (each chat remains serial).
@@ -905,7 +915,7 @@ telegram:
   # Runtime API listen address for Telegram runtime (standard base path: `/runtime`).
   # Protected by server.auth_token.
   serve_listen: ""
-  # Note: file handling is always enabled; files are downloaded under file_cache_dir/telegram/ (max size is hardcoded).
+  # Note: file handling is always enabled; files are downloaded under file_cache_dir/telegram/ (20 MB at most).
 
 # Slack bot mode (`morph slack`, Socket Mode only).
 slack:

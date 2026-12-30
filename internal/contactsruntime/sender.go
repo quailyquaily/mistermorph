@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -296,6 +297,12 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 				return false, false, resolveErr
 			}
 		}
+		// A Telegram channel that runs in this process sends: it keeps the bot's order of
+		// messages and knows the private chats of the usernames it has met. Without one (a
+		// one-shot `morph run`), the Bot API is called from here.
+		if sent, deduped, liveErr := s.sendTelegramLive(ctx, target, decision); !errors.Is(liveErr, livesend.ErrNotRunning) {
+			return sent, deduped, liveErr
+		}
 		if decision.File != nil {
 			return s.sendTelegramFile(ctx, target, decision)
 		}
@@ -393,6 +400,38 @@ func (s *RoutingSender) publishAccountDM(ctx context.Context, channel, peerID st
 		return false, false, err
 	}
 	return true, false, nil
+}
+
+// sendTelegramLive sends through the Telegram channel plugin running in this process. Its error is
+// livesend.ErrNotRunning when none does.
+func (s *RoutingSender) sendTelegramLive(ctx context.Context, target any, decision contacts.ShareDecision) (bool, bool, error) {
+	liveTarget, err := telegramLiveTarget(target)
+	if err != nil {
+		return false, false, err
+	}
+	if decision.File != nil {
+		return s.sendAccountDMFile(ctx, contacts.ChannelTelegram, liveTarget, decision)
+	}
+	return s.publishAccountDM(ctx, contacts.ChannelTelegram, liveTarget, decision)
+}
+
+// telegramLiveTarget is a Telegram target as the channel plugin reads one: "tg:<chat>",
+// "tg:<chat>/<thread>" or "tg:@<username>".
+func telegramLiveTarget(target any) (string, error) {
+	if username, ok, err := parseTelegramUsernameTarget(target); err != nil {
+		return "", err
+	} else if ok {
+		return "tg:" + username, nil
+	}
+	resolved, err := normalizeTelegramSendTarget(target)
+	if err != nil {
+		return "", err
+	}
+	out := "tg:" + strconv.FormatInt(resolved.ChatID, 10)
+	if resolved.MessageThreadID > 0 {
+		out += "/" + strconv.FormatInt(resolved.MessageThreadID, 10)
+	}
+	return out, nil
 }
 
 func (s *RoutingSender) publishTelegram(ctx context.Context, target any, decision contacts.ShareDecision) (bool, bool, error) {
