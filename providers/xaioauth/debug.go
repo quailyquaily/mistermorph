@@ -24,7 +24,10 @@ import (
 //     the last request belong to the answer that succeeded and are passed on as they are;
 //   - payloads held when another request starts (the attempt before it failed and was retried) or
 //     when the call ends in an error are replaced: the label is kept, the payload becomes a
-//     placeholder that names the sanitised error, when there is one.
+//     placeholder. It names the error of the call only through debugErrorText, which gives the
+//     text of an error this package wrote (or "context canceled" / "context deadline exceeded")
+//     and nothing for any other error, so the placeholder holds no text of the service even if
+//     the gate were handed an error that was not sanitised.
 //
 // This gives up debug detail on failures (the partial text of a broken stream, the attempt
 // number) and the response of all but the last request of one call. That is the price of a rule
@@ -72,7 +75,8 @@ func (g *debugGate) emit(label, payload string) {
 	}
 }
 
-// finish ends the call. err is the error the call returns, already sanitised.
+// finish ends the call. err is the error the call returns, already sanitised: chatWithToken calls
+// sanitizeInferenceResultError first. The gate does not rely on that (see withheldDebugPayload).
 func (g *debugGate) finish(err error) {
 	if g == nil {
 		return
@@ -100,13 +104,15 @@ func (g *debugGate) withholdLocked(err error) {
 	}
 }
 
+// withheldDebugPayload is what stands in for a payload that is not passed on. It never embeds
+// err.Error(): only debugErrorText(err), which is empty for an error this package did not write.
 func withheldDebugPayload(err error) string {
 	payload := map[string]any{
 		"provider": xaiauth.ProviderName,
 		"withheld": "output of a request that did not succeed is not written to debug output",
 	}
-	if err != nil {
-		payload["error"] = err.Error()
+	if text := debugErrorText(err); text != "" {
+		payload["error"] = text
 	}
 	data, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
