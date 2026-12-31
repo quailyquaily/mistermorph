@@ -298,7 +298,9 @@ Constraints:
 
 ## `web_search`
 
-Purpose: query the web and return structured search results (backed by DuckDuckGo HTML search).
+Returns titles, URLs and snippets. The `engine` field identifies the service that supplied the results.
+
+Morph rotates the first request among Exa, Parallel, Firecrawl and Keenable. No API key is required. On errors or empty results, Morph sends the same query to the next service, trying Yahoo! JAPAN last. It stops at the first usable response. All attempts share one timeout.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|

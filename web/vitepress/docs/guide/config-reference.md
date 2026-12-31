@@ -162,7 +162,6 @@ Shell defaults are platform-specific:
 - `tools.url_fetch.max_bytes`
 - `tools.url_fetch.max_bytes_download`
 - `tools.web_search.enabled`
-- `tools.web_search.base_url`
 - `tools.web_search.timeout`
 - `tools.web_search.max_results`
 - `tools.bash.enabled`

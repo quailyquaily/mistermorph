@@ -22,7 +22,7 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		builtin.NewBashTool(true, 0, 0, roots),
 		builtin.NewPowerShellTool(true, 0, 0, roots),
 		builtin.NewURLFetchTool(true, 0, 0, "", ""),
-		builtin.NewWebSearchTool(true, "", 0, 0, ""),
+		builtin.NewWebSearchTool(true, 0, 0, ""),
 		builtin.NewContactsListTool("", ""),
 		builtin.NewJobListTool(""),
 		builtin.NewChannelPostTool(),

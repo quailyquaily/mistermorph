@@ -109,7 +109,6 @@ func AgentFields() []Field {
 		{Path: "tools.url_fetch.max_bytes", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &zero},
 		{Path: "tools.url_fetch.max_bytes_download", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &zero},
 		{Path: "tools.web_search.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
-		{Path: "tools.web_search.base_url", Kind: KindString, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.web_search.timeout", Kind: KindDuration, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.web_search.max_results", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &one},
 		{Path: "tools.bash.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},

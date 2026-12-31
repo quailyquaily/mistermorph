@@ -108,6 +108,7 @@ func TestGetMasksSecretsInsideMappingsListsAndCopies(t *testing.T) {
 	t.Setenv(envName, envValue)
 	t.Setenv("FT179_HEADER_TOKEN", "header-token-value-1357")
 	config := `llm:
+  endpoint: "https://example.invalid/?k=` + literal + `"
   api_key: &key "` + literal + `"
   headers:
     X-Custom: "custom-header-value-8642"
@@ -123,8 +124,6 @@ func TestGetMasksSecretsInsideMappingsListsAndCopies(t *testing.T) {
       profile: cheap
 user_agent: *key
 tools:
-  web_search:
-    base_url: "https://example.invalid/?k=` + literal + `"
   bash:
     injected_env_vars:
       - OPENAI_API_BASE
@@ -157,7 +156,7 @@ secrets:
 		"mcp-header-literal-2718", "mcp-env-literal-1618", "auth-profile-literal-1414", "aws-profile-name-1732"}
 	for _, configPath := range []string{fileConfig(t, config), dbConfig(t, config)} {
 		reads := []string{"", "llm", "llm.headers", "llm.profiles", "llm.profiles.cheap", "llm.routes", "llm.routes.main_loop",
-			"user_agent", "tools", "tools.web_search", "tools.web_search.base_url", "tools.bash", "tools.bash.injected_env_vars",
+			"user_agent", "tools", "llm.endpoint", "tools.bash", "tools.bash.injected_env_vars",
 			"console", "console.endpoints", "console.endpoints.0", "mcp", "mcp.servers", "mcp.servers.0", "mcp.servers.0.headers",
 			"auth_profiles", "auth_profiles.jsonbill", "secrets", "secrets.aws_secrets_manager"}
 		for _, read := range reads {

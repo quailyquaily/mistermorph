@@ -41,7 +41,7 @@ func Build() Catalog {
 		builtin.NewBashTool(true, 0, 0, roots),
 		builtin.NewPowerShellTool(true, 0, 0, roots),
 		builtin.NewURLFetchTool(true, 0, 0, "", ""),
-		builtin.NewWebSearchTool(true, "", 0, 0, ""),
+		builtin.NewWebSearchTool(true, 0, 0, ""),
 		builtin.NewContactsSendTool(builtin.ContactsSendToolOptions{}),
 		builtin.NewAgentSendTool(builtin.ContactsSendToolOptions{}),
 		builtin.NewJobManageTool(true, "", ""),

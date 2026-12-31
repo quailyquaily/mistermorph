@@ -15,7 +15,7 @@ func TestToolDefaultTimeouts(t *testing.T) {
 				want = time.Minute
 			}
 			for name, got := range map[string]time.Duration{
-				"web_search": NewWebSearchTool(true, "", input, 0, "").Timeout,
+				"web_search": NewWebSearchTool(true, input, 0, "").Timeout,
 				"bash":       NewBashTool(true, input, 0, pathroots.PathRoots{}).DefaultTimeout,
 				"powershell": NewPowerShellTool(true, input, 0, pathroots.PathRoots{}).DefaultTimeout,
 			} {

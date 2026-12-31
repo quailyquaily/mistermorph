@@ -154,7 +154,6 @@ type StaticWebSearchConfig struct {
 	Enabled    bool
 	Timeout    time.Duration
 	MaxResults int
-	BaseURL    string
 }
 
 type StaticContactsSendConfig struct {
@@ -295,7 +294,6 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 			Enabled:    reader.GetBool("tools.web_search.enabled"),
 			Timeout:    reader.GetDuration("tools.web_search.timeout"),
 			MaxResults: reader.GetInt("tools.web_search.max_results"),
-			BaseURL:    strings.TrimSpace(reader.GetString("tools.web_search.base_url")),
 		},
 		ContactsSend: StaticContactsSendConfig{
 			Enabled:          reader.GetBool("tools.contacts_send.enabled"),
@@ -475,7 +473,6 @@ func RegisterStaticTools(reg *tools.Registry, cfg StaticRegistryConfig, selected
 	if isSelected(BuiltinWebSearch) && isEnabled(BuiltinWebSearch, cfg.WebSearch.Enabled) {
 		_ = reg.Replace(builtin.NewWebSearchTool(
 			true,
-			cfg.WebSearch.BaseURL,
 			cfg.WebSearch.Timeout,
 			cfg.WebSearch.MaxResults,
 			strings.TrimSpace(cfg.Common.UserAgent),

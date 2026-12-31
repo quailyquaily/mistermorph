@@ -564,11 +564,10 @@ tools:
     # Max response bytes to read when download_path is set.
     max_bytes_download: 104857600
   web_search:
-    # Enable the web_search tool (DuckDuckGo HTML by default).
+    # Rotate Exa, Parallel, Firecrawl and Keenable without API keys.
+    # Failed or empty searches try the next service, then Yahoo! JAPAN.
     enabled: true
-    # DuckDuckGo HTML endpoint.
-    base_url: "https://duckduckgo.com/html/"
-    # Per-request timeout.
+    # Total timeout for all attempts.
     timeout: "60s"
     # Default max results (tool also enforces a hard cap).
     max_results: 5

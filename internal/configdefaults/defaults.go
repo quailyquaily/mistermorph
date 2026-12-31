@@ -358,7 +358,6 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.web_search.enabled", true)
 	v.SetDefault("tools.web_search.timeout", time.Minute)
 	v.SetDefault("tools.web_search.max_results", 5)
-	v.SetDefault("tools.web_search.base_url", "https://duckduckgo.com/html/")
 
 	v.SetDefault("tools.contacts_send.enabled", true)
 	// job_manage is on by default. Its switch, tools.job_manage.enabled, has no default here: while

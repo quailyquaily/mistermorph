@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/html"
@@ -16,9 +18,12 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
 
+// Registries can be rebuilt for each turn. Keep the rotation process-wide.
+var webSearchNext atomic.Uint64
+var webSearchProviders = [...]string{"exa", "parallel", "firecrawl", "keenable"}
+
 type WebSearchTool struct {
 	Enabled        bool
-	BaseURL        string
 	Timeout        time.Duration
 	MaxResults     int
 	UserAgent      string
@@ -28,10 +33,7 @@ type WebSearchTool struct {
 
 func (t *WebSearchTool) ParallelSafe() bool { return true }
 
-func NewWebSearchTool(enabled bool, baseURL string, timeout time.Duration, maxResults int, userAgent string) *WebSearchTool {
-	if strings.TrimSpace(baseURL) == "" {
-		baseURL = "https://duckduckgo.com/html/"
-	}
+func NewWebSearchTool(enabled bool, timeout time.Duration, maxResults int, userAgent string) *WebSearchTool {
 	if timeout <= 0 {
 		timeout = time.Minute
 	}
@@ -44,7 +46,6 @@ func NewWebSearchTool(enabled bool, baseURL string, timeout time.Duration, maxRe
 
 	return &WebSearchTool{
 		Enabled:        enabled,
-		BaseURL:        baseURL,
 		Timeout:        timeout,
 		MaxResults:     maxResults,
 		UserAgent:      userAgent,
@@ -56,7 +57,7 @@ func NewWebSearchTool(enabled bool, baseURL string, timeout time.Duration, maxRe
 func (t *WebSearchTool) Name() string { return "web_search" }
 
 func (t *WebSearchTool) Description() string {
-	return "Search the web for a query and return a short list of results (title, url, snippet)."
+	return "Search the web and return titles, URLs, and snippets. Use specific keywords and open promising URLs with url_fetch for full text."
 }
 
 func (t *WebSearchTool) ParameterSchema() string {
@@ -69,7 +70,9 @@ func (t *WebSearchTool) ParameterSchema() string {
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"description": "Optional max results to return.",
+				"description": "Maximum number of results to return (up to 20).",
+				"minimum":     1,
+				"maximum":     20,
 			},
 		},
 		"required": []string{"query"},
@@ -100,24 +103,16 @@ func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any) (str
 		return "", fmt.Errorf("missing required param: query")
 	}
 
-	maxResults := t.MaxResults
-	if v, ok := params["limit"]; ok {
-		if n, ok := asInt64(v); ok && n > 0 {
-			maxResults = int(n)
+	limit := t.MaxResults
+	if n, ok, err := toolparams.OptionalInt(params, "limit"); err != nil {
+		return "", err
+	} else if ok {
+		if n < 1 {
+			return "", fmt.Errorf("limit must be positive")
 		}
+		limit = n
 	}
-	if maxResults > 20 {
-		maxResults = 20
-	}
-
-	base, err := url.Parse(t.BaseURL)
-	if err != nil {
-		return "", fmt.Errorf("invalid base_url: %w", err)
-	}
-	u := *base
-	qs := u.Query()
-	qs.Set("q", q)
-	u.RawQuery = qs.Encode()
+	limit = min(20, max(1, limit))
 
 	httpClient := &http.Client{Timeout: t.Timeout}
 	if !t.AllowRedirects {
@@ -126,124 +121,147 @@ func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any) (str
 		}
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, t.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u.String(), nil)
-	if err != nil {
+	start := int((webSearchNext.Add(1) - 1) % uint64(len(webSearchProviders)))
+	deadline, _ := ctx.Deadline()
+	var failures []error
+	empty := ""
+	for i := 0; i <= len(webSearchProviders); i++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		engine := "yahoo_japan_html"
+		if i < len(webSearchProviders) {
+			engine = webSearchProviders[(start+i)%len(webSearchProviders)]
+		}
+		// Leave time for the remaining sources when one of them stalls.
+		remaining := len(webSearchProviders) + 1 - i
+		attempt, cancel := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
+		results, err := t.searchProvider(attempt, httpClient, engine, q, limit)
+		cancel()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", engine, err))
+			continue
+		}
+		if len(results) > 0 {
+			return searchOutput(engine, q, results)
+		}
+		if empty == "" {
+			empty = engine
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", t.UserAgent)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", err
+	if empty != "" {
+		return searchOutput(empty, q, []webSearchResult{})
 	}
-	defer resp.Body.Close()
+	return "", fmt.Errorf("web_search failed: %w", errors.Join(failures...))
+}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
-		return "", fmt.Errorf("web_search non-2xx status=%d body=%s", resp.StatusCode, string(bytes.ToValidUTF8(body, []byte("[non-utf8]"))))
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, t.MaxBodyBytes))
-	if err != nil {
-		return "", err
-	}
-
-	results, err := parseDuckDuckGoHTML(body, maxResults)
-	if err != nil {
-		return "", err
-	}
-
+func searchOutput(engine, query string, results []webSearchResult) (string, error) {
 	out := map[string]any{
-		"engine":       "duckduckgo_html",
-		"query":        q,
+		"engine":       engine,
+		"query":        query,
 		"result_count": len(results),
 		"results":      results,
 	}
-	b, _ := json.MarshalIndent(out, "", "  ")
-	return string(b), nil
+	b, err := json.Marshal(out)
+	return string(b), err
 }
 
-func parseDuckDuckGoHTML(htmlBytes []byte, maxResults int) ([]webSearchResult, error) {
-	root, err := html.Parse(bytes.NewReader(htmlBytes))
+func (t *WebSearchTool) fetch(ctx context.Context, client *http.Client, endpoint string, payload any) ([]byte, error) {
+	method := http.MethodGet
+	var reader io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		method, reader = http.MethodPost, bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
 		return nil, err
 	}
-
-	var out []webSearchResult
-
-	var walk func(n *html.Node)
-	walk = func(n *html.Node) {
-		if n == nil || len(out) >= maxResults {
-			return
-		}
-
-		// Result title links tend to be: <a class="result__a" href="...">Title</a>
-		if n.Type == html.ElementNode && n.Data == "a" && hasClass(n, "result__a") {
-			href := attr(n, "href")
-			title := strings.TrimSpace(textContent(n))
-			if href != "" && title != "" {
-				res := webSearchResult{
-					Title: title,
-					URL:   normalizeDuckDuckGoResultURL(href),
-				}
-				out = append(out, res)
-			}
-		}
-
-		for c := n.FirstChild; c != nil && len(out) < maxResults; c = c.NextSibling {
-			walk(c)
-		}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
 	}
-	walk(root)
-
-	// Snippets are harder to pair without full result block traversal; keep minimal but stable.
-	return out, nil
+	if req.URL.Host == "api.keenable.ai" {
+		req.Header.Set("X-Keenable-Title", "MisterMorph")
+	}
+	req.Header.Set("User-Agent", t.UserAgent)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, t.MaxBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > t.MaxBodyBytes {
+		return nil, fmt.Errorf("response exceeds %d bytes", t.MaxBodyBytes)
+	}
+	return body, nil
 }
 
-func normalizeDuckDuckGoResultURL(href string) string {
-	href = strings.TrimSpace(href)
-	if href == "" {
+func parseYahooJapanHTML(data []byte, limit int) ([]webSearchResult, error) {
+	root, err := html.Parse(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	var rows []searchHit
+	for web := range root.Descendants() {
+		if web.Type != html.ElementNode || attr(web, "id") != "web" {
+			continue
+		}
+		for item := range web.Descendants() {
+			if item.Type != html.ElementNode || item.Data != "li" || item.Parent.Data != "ol" {
+				continue
+			}
+			var row searchHit
+			for child := range item.ChildNodes() {
+				if child.Type != html.ElementNode {
+					continue
+				}
+				if child.Data == "a" && row.URL == "" {
+					row.URL = attr(child, "href")
+					row.Title = textContent(child)
+				}
+				if child.Data == "div" {
+					row.Snippet = textContent(child)
+				}
+			}
+			rows = append(rows, row)
+		}
+		break
+	}
+	results := searchResults(rows, limit)
+	if len(results) == 0 {
+		return nil, errors.New("unrecognized Yahoo! JAPAN response")
+	}
+	return results, nil
+}
+
+func searchResultURL(href string) string {
+	u, err := url.Parse(strings.TrimSpace(href))
+	if err != nil {
 		return ""
 	}
-
-	// Often: /l/?uddg=<encoded>
-	u, err := url.Parse(href)
-	if err != nil {
-		return href
+	if u.Scheme == "" {
+		u.Scheme = "https"
 	}
-
-	if u.Path == "/l/" {
-		uddg := u.Query().Get("uddg")
-		if uddg != "" {
-			decoded, err := url.QueryUnescape(uddg)
-			if err == nil && decoded != "" {
-				return decoded
-			}
-		}
+	if u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
 	}
-
-	if u.Scheme == "" && strings.HasPrefix(href, "//") {
-		return "https:" + href
-	}
-
-	return href
-}
-
-func hasClass(n *html.Node, want string) bool {
-	want = strings.TrimSpace(want)
-	if want == "" {
-		return false
-	}
-	class := attr(n, "class")
-	for _, part := range strings.Fields(class) {
-		if part == want {
-			return true
-		}
-	}
-	return false
+	return u.String()
 }
 
 func attr(n *html.Node, name string) string {

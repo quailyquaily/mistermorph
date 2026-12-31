@@ -233,7 +233,6 @@ export const TOOL_ADVANCED_CONFIG_GROUPS = {
     id: "web-search",
     title: "web_search",
     fields: [
-      { path: "tools.web_search.base_url", label: "Web search base URL", type: "string", wide: true },
       { path: "tools.web_search.timeout", label: "Web search timeout", type: "string", duration: true, editor: "duration" },
       { path: "tools.web_search.max_results", label: "Web search maximum results", type: "int" },
     ],
