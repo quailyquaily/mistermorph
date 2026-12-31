@@ -164,7 +164,7 @@ for path, suffix, source in [(app, '', sys.argv[2]), (extension, '.share', sys.a
     embedded = path / 'embedded.mobileprovision'
     assert embedded.read_bytes() == pathlib.Path(source).read_bytes(), 'wrong profile for ' + bundle_id
     profile = plistlib.loads(subprocess.check_output(['security', 'cms', '-D', '-i', embedded]))
-    signed = plistlib.loads(subprocess.check_output(['codesign', '-d', '--entitlements', '-', path]))
+    signed = plistlib.loads(subprocess.check_output(['codesign', '-d', '--entitlements', '-', '--xml', path]))
     team = profile['TeamIdentifier'][0]
     teams.add(team)
     for ent in [profile['Entitlements'], signed]:
