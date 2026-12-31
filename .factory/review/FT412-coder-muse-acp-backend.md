@@ -1,3 +1,7 @@
+---
+branch: factory/FT412-coder-muse-acp-backend
+round: 1
+---
 # Muse Code (`muse`): sixth coder backend over ACP stdio
 
 ## lyric · 2026-12-31 12:56
@@ -96,3 +100,21 @@ Estimated footprint: ~600–950 lines of new core implementation code, touching 
 - **Repository gates**:
   - `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes cleanly.
   - If `web/console-nsh` sources change, `nsh check` and `web/console-nsh/scripts/test.sh` pass per `.factory/factory.toml`.
+
+## factory · plan · 2026-12-31 13:32
+**Behaviour**: coder=muse selectable everywhere copilot is. Launch exactly `muse acp -c feature_config.enabled=false -c local_session_messaging.enabled=false -c tools.cua.enabled=false -c telemetry.enabled=false -c tui.feedback_enabled=false -c tui.diagnostic_upload_enabled=false` (-c after acp; verified `muse -c ... acp` is rejected) with env MUSE_NO_AUTO_UPDATE=1, TBH_DISABLE_FEATURE_CONFIG=1, TBH_DISABLE_TELEMETRY=1, MUSE_EXPERIMENTAL_REMOTE_MSP=0, MUSE_EXPERIMENTAL_EXTERNAL_DOOR=0, MUSE_EXPERIMENTAL_MUSE_SERVICE=0, MUSE_EXPERIMENTAL_LOCAL_SESSION_MESSAGING=0, MUSE_EXPERIMENTAL_CUA=0. Never --allow-all or serve remote flags. ACP initialize/session-new/session-load(resume)/cancel via rpc.go/stream.go reused from copilot.go; BypassApprovals uses session/set_mode allowAll + auto-approve, otherwise request_permission via Ask. Missing binary fails naming muse + dev.meta.ai/install.sh; unauthenticated -> NotSignedIn.
+**Design**: muse.go modelled on copilot.go, reusing startRPC/acpToolTracker/acpPlanSteps/textStream/acpAwaitCancelled. Invariants: exact launch contract, streaming concat == final text byte-for-byte, load failure falls back to new session, no remote serve flags.
+**Scope**: codersessions/sleep/stream parity, coderusage (host muse-code), taskdomain, agent/integration/consolecmd/channelruntime/ownertools/cron/shellenv enumerations, Console pickers/pages, config bypass_approvals.muse, example yaml, English docs. Out: live authenticated verification (no auth.json), fabricated pricing.
+**Decisions**: -c after acp (verified); host muse-code; usage token-only/quota-note if muse usage --json has no usable unauthenticated schema.
+**Checking**: hermetic fake-process tests (launch contract, initialize, load fallback, set_mode, permission, cancel, NotSignedIn, missing binary, parity, sleep muse-bin), gofmt/vet/go test, nsh check + console test.sh if console changes.
+
+## factory · 2026-12-31 13:32
+Built on `factory/FT412-coder-muse-acp-backend` (head 652624caa, 4 commits, 65 files, +2351/-85). muse.go modelled on copilot.go reusing rpc/stream; sessions dispatch, sleep.go acpCanReopen + muse/muse-bin-* recognition (acp with -c pairs either side); BackendMuse/host `muse-code`, MuseEnv (8 vars override injected), ReadMuseQuota notes-only; all Go/console/plugin/schema enumerations updated; tools.coder.bypass_approvals.muse=false next-generation; missing-binary guidance names https://dev.meta.ai/install.sh; console lists/pickers/settings updated; English docs + config.example.yaml updated.
+
+Decisions: argv is `muse acp -c ...` (verified `muse -c ... acp` refused); modeId `allowAll` from real session/new availableModes + successful set_mode on Muse 1.5.5; CLI persists mode, so non-bypass runs restore onRequest and refuse if that fails, bypass set_mode refusal falls back to one-turn auto-approve with note; `muse usage --json` without sign-in prints only not-logged-in/exit 1, so ReadMuseQuota returns notes only, no fabricated pricing (blocker in code comment); no post-run quota read for muse (would only return a note); tokens recorded only from ACP prompt-result usage; reopen via session/resume when advertised else session/load with replay suppressed; reused existing meta.svg vendor mark. Opt-in TestMuseLiveEchoProbe gated by MM_MUSE_PROBE_COMMAND.
+
+Tests: gofmt clean, go vet ./... pass (manager re-ran). Coder: go test ./... 176 packages ok except internal/plugins TestAchievementsHook failing on 31 Dec (Year's end badge) - manager re-ran it, same failure, branch does not touch that test/plugin; passes with date shimmed to yesterday per coder. Manager re-ran codersessions/coderusage/shellenv/taskdomain: ok. Console: nsh check no errors; web/console-nsh/scripts/test.sh 277 files 0 failed. One bisect caveat: first commit alone fails daemonruntime counts updated in second commit. Node config-field-groups.test.mjs failure is about console.away_recap.quiet_minutes, not touched here (test.sh does not run .mjs).
+
+Probed against real CLI with echo provider/no sign-in: launch, initialize (loadSession/resume/image), session/new, set_mode, load replay, resume, missing-session error, cancel, unauthenticated -32000, launcher exec to muse-bin-*, Go backend end-to-end warm/sleep/wake/bypass-off restart. NOT checked: authenticated model turns, real tool approvals/elicitation, token usage in prompt results, signed-in muse usage --json, reopen/set_mode/sleep-wake after sign-in (no ~/.config/muse/auth.json); mid-turn cancel only via stand-in (echo answers instantly).
+
+Installs: none beyond repo-pinned (Go trolley/modules into throwaway cache, nsh TypeScript). Written outside worktree/TMPDIR: /tmp/muse-probe-err.txt, /tmp/muse-probe-err2.txt (manager no-login initialize probes, listed in outside); coder scratch /tmp/ft412-GHDLkz removed.
