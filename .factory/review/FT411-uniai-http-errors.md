@@ -1,6 +1,6 @@
 ---
 branch: factory/FT411-uniai-http-errors
-round: 2
+round: 3
 ---
 # Upgrade uniai and migrate parameter recovery and xAI OAuth to chat.HTTPError
 
@@ -115,3 +115,36 @@ notes:
 - [P3] internal/plugins/board_test.go:564: timestamp containing `01:00` flaked under full-suite load; passes alone.
 - [P3] internal/domainjournal/compact_test.go:1435: write-transaction timing gate (10.59s over 10s) flaked under full-suite load; passes alone.
 - Tests: gofmt and go vet clean; `go test ./providers/xaioauth ./providers/uniai ./llm ./internal/modelslibrary` pass; full `go test ./...` fails only on the three notes above (1 base failure, 2 flakes passing on rerun). Manager re-verified the P1 offline with a mocked SSE server (marker present in Chat error and every debug payload for both shapes above). Installs: none. Not checked: no live provider calls or real OAuth credentials.
+
+## factory · plan · 2026-12-31 10:25
+
+Replan for this fix round. Root cause: round 2 classified upstream errors by enumerating known uniai error-text prefixes (`unstructuredUpstreamErrors`) and passed everything else through verbatim, so stream shapes the list does not name — a top-level `{"error":{...}}` event surfacing as `received error while streaming: {...}`, and a `response.incomplete` whose `incomplete_details.reason` is arbitrary service text — leaked upstream-written text into the returned error and, through the debug placeholder, into debug output. Enumeration cannot hold the round-1 invariant.
+
+Updated Design:
+- Classification by origin, not by text. `chatWithToken` is the single exit point for inner-client failures. Every error the inner client returns is replaced by an error written in this package, keeping the known status mapping (401 refresh-once -> ErrUnauthorized, 403 -> ErrEntitlement, 429 -> rate-limit with only the parsed wait, 404 -> model-unavailable with the local model name, other status -> `failed with HTTP <status>`), and a generic package-written upstream-failure error when no usable status is known. No upstream Message/Body/Code/Param/raw text survives.
+- The only pass-through is a local stop: `context.Canceled` / `context.DeadlineExceeded` (found through the inner client's wrapping), returned as the same error value; when the call's context has ended and the error does not say so, the context's own error is returned.
+- The `unstructuredUpstreamErrors` prefix list is removed, not extended. `response.incomplete` is sanitised by the same rule; its reason is not matched or echoed.
+- The debug placeholder is safe by construction: it takes error text only through `debugErrorText`, which yields text for errors this package wrote (and the plain names of local stops) and nothing otherwise, so it cannot carry unsanitised text even if handed one.
+
+Scope: providers/xaioauth (client, debug gate, tests) only in this round; the uniai bump and param_heal from round 1 are untouched.
+Decisions: default-deny by origin over a longer prefix list (a new uniai error shape fails closed); losing the incomplete-reason distinction in xaioauth's returned error is accepted, as round 2 already gave up failure-path debug richness for the same invariant.
+Checking: offline mocked-SSE tests with a marker string asserting the marker is in neither the Chat error nor any debug payload — top-level error object and incomplete-with-arbitrary-reason, streaming and non-streaming, plus the earlier shapes (403/404/429 seconds and 250ms, status-less HTTPError, response.failed, token-echoing stream error), 401 refresh-once and second-401, local-stop pass-through, and success-path debug preserved; gofmt/vet and the focused package tests; full suite expected to fail only on the pre-existing date-dependent TestAchievementsHook.
+
+## factory · 2026-12-31 10:25
+
+Fix round 3 built on `factory/FT411-uniai-http-errors` (ae4545cd1) and pushed. The replan above was followed; no new behaviour beyond it.
+
+- Origin-based sanitisation: `sanitizeInferenceResultError` now replaces every inner-client error with a package-written `inferenceError` (status mapping unchanged when a status is known; generic upstream-failure error otherwise). `unstructuredUpstreamErrors` and `upstreamFailure` are gone. The two shapes the review proved leaking — top-level `{"error":{"message":...}}` events (`received error while streaming: {...}`) and `response.incomplete` with an arbitrary reason — now return the generic upstream-failure error in both streaming and non-streaming requests.
+- Local stops pass through: `context.Canceled`/`context.DeadlineExceeded` found anywhere in the chain are returned unchanged; if the call's context has ended while the inner error does not say so, the context's own error is returned instead of an upstream-shaped one.
+- Debug placeholder: `withheldDebugPayload` no longer embeds `err.Error()`; it uses `debugErrorText`, which is empty for any error this package did not write, so the placeholder cannot leak even if handed an unsanitised error. `gate.finish` is still called only after sanitisation in `chatWithToken`.
+- Wording changes that follow from the origin rule (errors that previously passed through verbatim): undecodable answers, transport errors and other unlisted inner-client errors now read as the generic upstream-failure error when no status is known; `response.incomplete` no longer surfaces its reason. Errors created in this package before the inner call, and token-endpoint errors (internal/xaiauth), are unchanged.
+
+Tests: new/updated offline tests in providers/xaioauth — marker-absent assertions on the returned error and every debug payload for the top-level error object (incl. token-echoing), incomplete with service-written and known reasons, undecodable event, unlisted error kind, transport error, metadata without status, streamed and non-streamed; local-stop pass-through unit and end-to-end (cancelled/deadline, streaming and not); debug-gate placeholder tests (never quotes an unwritten error, names package-written errors and local stops). Manager re-verified with `go test -count=1 ./providers/xaioauth ./providers/uniai` (pass) and the named new tests verbosely.
+
+Installs: none.
+
+Tests: gofmt clean; `go vet ./...` clean; focused `go test ./providers/xaioauth ./providers/uniai ./llm ./internal/modelslibrary` pass. Full `go test ./...` fails only on TestAchievementsHook in internal/plugins (date-dependent on 31 December: 4 of 64 vs expected 2), reproduced on origin/master in rounds 1-2 - pre-existing base failure, not caused by this branch. Failing line: plugins_test.go:1120: show = "Achievements: 4 of 64 ...".
+
+Not checked: no live xAI endpoint (mocked servers only); no live provider calls.
+
+Written outside worktree/TMPDIR (other than installs/caches): none found this round (the /tmp before/after diff around the coder call is empty). The coder's memory note from rounds 1-2 under ~/.claude/projects/.../factory build clone memory/ was not rewritten this round.
