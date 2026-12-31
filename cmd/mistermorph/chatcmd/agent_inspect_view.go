@@ -5,14 +5,13 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/internal/clifmt"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 type agentInspectMsg struct{ prefix string }
 type agentInspectTickMsg struct{}
-type agentInspectClosedMsg struct{ generation uint64 }
 
 type chatAgentBrowser struct {
 	selected string
@@ -22,12 +21,12 @@ type chatAgentBrowser struct {
 	err      string
 }
 
-func agentInspectTick() tea.Cmd {
-	return tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return agentInspectTickMsg{} })
+func agentInspectTick() tui.Cmd {
+	return tui.Tick(250*time.Millisecond, func(time.Time) tui.Msg { return agentInspectTickMsg{} })
 }
 
-func (m *chatModel) openAgentBrowser(prefix string) tea.Cmd {
-	// Finish an in-flight Println sequence before switching screen buffers.
+func (m *chatModel) openAgentBrowser(prefix string) tui.Cmd {
+	// Finish printing the current transcript block before switching screen buffers.
 	// Further main-thread output waits in transcriptQueue until we return.
 	if m.transcriptPrinting {
 		m.pendingAgentInspect = &agentInspectMsg{prefix: prefix}
@@ -53,7 +52,7 @@ func (m *chatModel) openAgentBrowser(prefix string) tea.Cmd {
 	return agentInspectTick()
 }
 
-func (m *chatModel) updateAgentBrowser(key string) tea.Cmd {
+func (m *chatModel) updateAgentBrowser(key string) tui.Cmd {
 	browser := m.agentBrowser
 	if key == "ctrl+g" || key == "ctrl+c" || key == "esc" && !browser.detail {
 		return m.closeAgentBrowser()
@@ -118,22 +117,12 @@ func (m *chatModel) updateAgentBrowser(key string) tea.Cmd {
 	return nil
 }
 
-func (m *chatModel) closeAgentBrowser() tea.Cmd {
-	if m.agentBrowser == nil {
-		return m.startTranscriptPrint()
-	}
+func (m *chatModel) closeAgentBrowser() tui.Cmd {
 	m.agentBrowser = nil
-	m.transcriptResuming = true
-	m.transcriptResumeGeneration++
-	generation := m.transcriptResumeGeneration
-	// Bubble Tea flushes screen changes on its render timer. Let it render
-	// the normal screen before Println writes queued output into scrollback.
-	return tea.Tick(activityRefresh, func(time.Time) tea.Msg {
-		return agentInspectClosedMsg{generation: generation}
-	})
+	return m.startTranscriptPrint()
 }
 
-func (m *chatModel) viewAgentBrowser() tea.View {
+func (m *chatModel) viewAgentBrowser() tui.View {
 	browser := m.agentBrowser
 	rows := m.agents.snapshot()
 	width, height := max(1, m.width-1), max(1, m.height)
@@ -186,7 +175,7 @@ func (m *chatModel) viewAgentBrowser() tea.View {
 	for i := range lines {
 		lines[i] = fitChatLine(lines[i], width)
 	}
-	view := tea.NewView(strings.Join(lines, "\n"))
+	view := tui.View{Content: strings.Join(lines, "\n")}
 	view.AltScreen = true
 	return view
 }

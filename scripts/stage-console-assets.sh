@@ -23,21 +23,26 @@ if [[ ! -f "${TARGET_DIR}/index.html" ]]; then
   exit 1
 fi
 
-# Precompressed copies: the server sends name.br / name.gz to browsers that accept them
-# (cmd/mistermorph/consolecmd/static_assets.go). The nsh build writes its own for most files;
-# text files of 1 KB or more it left without one get a gzip copy here.
+# Keep index.html editable for base-path substitution. For other assets
+# with a gzip representation, embed only that representation.
+find "${TARGET_DIR}" -type f -name '*.br' -delete
+rm -f "${TARGET_DIR}/index.html.gz"
+while IFS= read -r -d '' file; do
+  if [[ ! -f "${file}.gz" ]]; then
+    gzip -9 -n -k "${file}"
+  fi
+done < <(find "${TARGET_DIR}" -type f -size +1023c \
+  \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.svg' \
+  -o -name '*.json' -o -name '*.webmanifest' -o -name '*.wasm' -o -name '*.txt' -o -name '*.ttf' \) -print0)
+
 compressed=0
 while IFS= read -r -d '' file; do
-  if [[ -e "${file}.gz" || -e "${file}.br" ]]; then
-    continue
+  raw="${file%.gz}"
+  if [[ -f "${raw}" ]]; then
+    rm -- "${raw}"
+    compressed=$((compressed + 1))
   fi
-  if [[ "$(wc -c <"${file}")" -lt 1024 ]]; then
-    continue
-  fi
-  gzip -9 -n -k "${file}"
-  compressed=$((compressed + 1))
-done < <(find "${TARGET_DIR}" -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.svg' \
-  -o -name '*.json' -o -name '*.webmanifest' -o -name '*.wasm' -o -name '*.txt' -o -name '*.ttf' \) -print0)
+done < <(find "${TARGET_DIR}" -type f -name '*.gz' -print0)
 
 echo "Staged console assets:"
 echo "  source: ${SOURCE_DIR}"

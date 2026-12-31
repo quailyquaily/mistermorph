@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func TestSharedActivityTracksHTTPStateWithoutAStream(t *testing.T) {
@@ -26,7 +26,7 @@ func TestSharedActivityTracksHTTPStateWithoutAStream(t *testing.T) {
 	if !m.thinking || !m.runStartedAt.Equal(started) {
 		t.Fatal("stream failure stopped the running task indicator")
 	}
-	m.Update(keyRemote(tea.KeyEscape))
+	m.Update(keyRemote(tui.KeyEsc))
 	select {
 	case <-m.submitted:
 		t.Fatal("remote activity was sent to the standalone command channel")
@@ -43,12 +43,12 @@ func TestSharedSubmittingAndFailureUpdateActivity(t *testing.T) {
 	m := remoteTestModel(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "offline", 503) })
 	m.Init()
 	m.textarea.SetValue("hi")
-	_, cmd := m.Update(keyRemote(tea.KeyEnter))
+	_, cmd := m.Update(keyRemote(tui.KeyEnter))
 	if !m.thinking {
 		t.Fatal("submission did not start activity before the HTTP response")
 	}
 	// Ignore the independent animation tick; execute the submit command.
-	if batch, ok := cmd().(tea.BatchMsg); ok {
+	if batch, ok := cmd().(tui.BatchMsg); ok {
 		for _, command := range batch {
 			if result, ok := command().(remoteWrite); ok {
 				m.Update(result)

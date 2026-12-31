@@ -13,10 +13,10 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/chattrace"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/termstatus"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
@@ -119,7 +119,7 @@ func (m *chatModel) closeStreams() {
 func remoteStreamActive(t taskdomain.TaskInfo) bool {
 	return t.Status == taskdomain.TaskQueued || t.Status == taskdomain.TaskRunning || t.Status == taskdomain.TaskPending
 }
-func (m *chatModel) syncStreams() tea.Cmd {
+func (m *chatModel) syncStreams() tui.Cmd {
 	m.pruneRemotePrompts()
 	if m.listing || m.deleted || m.id == "" {
 		m.closeStreams()
@@ -142,7 +142,7 @@ func (m *chatModel) syncStreams() tea.Cmd {
 		}
 	}
 	sort.Strings(ids)
-	var cmds []tea.Cmd
+	var cmds []tui.Cmd
 	for _, id := range ids {
 		old := m.streams[id]
 		if old != nil && (!old.ended || old.retry.IsZero() || time.Now().Before(old.retry)) {
@@ -160,7 +160,7 @@ func (m *chatModel) syncStreams() tea.Cmd {
 		s := &remoteStreamSub{ctx: ctx, cancel: cancel, events: make(chan remoteStreamEvent, 1), backoff: backoff}
 		m.streams[id] = s
 		c, g := m.client, m.gen
-		cmds = append(cmds, func() tea.Msg {
+		cmds = append(cmds, func() tui.Msg {
 			go func() {
 				defer cancel()
 				emit := func(e remoteStreamEvent) bool {
@@ -193,10 +193,10 @@ func (m *chatModel) syncStreams() tea.Cmd {
 			return remoteStreamWait(s)()
 		})
 	}
-	return tea.Batch(cmds...)
+	return tui.Batch(cmds...)
 }
-func remoteStreamWait(s *remoteStreamSub) tea.Cmd {
-	return func() tea.Msg {
+func remoteStreamWait(s *remoteStreamSub) tui.Cmd {
+	return func() tui.Msg {
 		// Drain a queued error even when the worker has already exited.
 		select {
 		case e := <-s.events:
@@ -216,7 +216,7 @@ func remoteStreamWait(s *remoteStreamSub) tea.Cmd {
 		}
 	}
 }
-func (m *chatModel) streamUpdate(e remoteStreamEvent) tea.Cmd {
+func (m *chatModel) streamUpdate(e remoteStreamEvent) tui.Cmd {
 	s := m.streams[e.id]
 	if e.gen != m.gen || s == nil || s != e.sub || m.listing || m.deleted {
 		return nil
@@ -240,7 +240,7 @@ func (m *chatModel) streamUpdate(e remoteStreamEvent) tea.Cmd {
 	transcript := m.syncRemotePrompts(e.id, f)
 	if f.Trace != nil {
 		s.hasTrace = true
-		transcript = tea.Batch(transcript, m.enqueueTranscript(strings.TrimSuffix(m.renderSharedTrace(e.id, *f.Trace, false), "\n")))
+		transcript = tui.Batch(transcript, m.enqueueTranscript(strings.TrimSuffix(m.renderSharedTrace(e.id, *f.Trace, false), "\n")))
 	}
 	s.text = remoteStreamText(f.Text, 1200)
 	s.reasoning = remoteStreamText(f.Reasoning, 1600)
@@ -264,7 +264,7 @@ func (m *chatModel) streamUpdate(e remoteStreamEvent) tea.Cmd {
 		}
 		if len(notes) > s.notesShown {
 			for _, note := range notes[s.notesShown:] {
-				transcript = tea.Batch(transcript, m.enqueueTranscript(formatChatStepMessage(note)))
+				transcript = tui.Batch(transcript, m.enqueueTranscript(formatChatStepMessage(note)))
 			}
 			s.notesShown = len(notes)
 		}
@@ -304,7 +304,7 @@ func (m *chatModel) streamUpdate(e remoteStreamEvent) tea.Cmd {
 		s.retry = time.Time{}
 		return transcript
 	}
-	return tea.Batch(transcript, remoteStreamWait(s))
+	return tui.Batch(transcript, remoteStreamWait(s))
 }
 func remoteStreamSnippet(text string, limit int) string {
 	text = strings.Join(strings.Fields(remoteStreamText(text, 0)), " ")

@@ -7,13 +7,13 @@ import (
 	"strings"
 	"unicode"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/chattrace"
 	"github.com/quailyquaily/mistermorph/internal/clifmt"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 type remoteHistoryRow struct {
@@ -108,7 +108,7 @@ func remoteHistory(tasks map[string]taskdomain.TaskInfo) []remoteHistoryRow {
 	}
 	return rows
 }
-func (m *chatModel) printHistory(full bool) tea.Cmd {
+func (m *chatModel) printHistory(full bool) tui.Cmd {
 	var b strings.Builder
 	if full {
 		title := remoteLine(m.topic.Title)

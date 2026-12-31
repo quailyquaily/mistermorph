@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func TestSharedApprovalUsesCurrentTopicAndKeepsDraft(t *testing.T) {
@@ -33,7 +33,7 @@ func TestSharedApprovalUsesCurrentTopicAndKeepsDraft(t *testing.T) {
 	if m.approval == nil || m.approval.ID != "apr" {
 		t.Fatal("approval was not loaded into the common panel")
 	}
-	_, cmd := m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	_, cmd := m.Update(tui.Key{Code: 'y', Text: "y"})
 	m.Update(cmd())
 	if decisions != 1 || m.approval != nil || m.textarea.Value() != "keep this draft" {
 		t.Fatal("approval lost its decision or draft")
@@ -55,7 +55,7 @@ func TestSharedApprovalRejectsLateTopicResponse(t *testing.T) {
 }
 
 func TestSharedStopKeysTargetCurrentTopic(t *testing.T) {
-	for _, key := range []tea.KeyPressMsg{{Code: tea.KeyEscape}, {Code: 'c', Mod: tea.ModCtrl}} {
+	for _, key := range []tui.Key{{Code: tui.KeyEsc}, {Code: 'c', Mod: tui.ModCtrl}} {
 		calls := 0
 		m := remoteTestModel(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/runtime/topics/a/stop" {

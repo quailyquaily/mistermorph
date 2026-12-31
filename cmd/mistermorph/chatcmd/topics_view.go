@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 type topicView struct {
@@ -37,15 +37,15 @@ func (m *chatModel) resetTopicHistory() {
 
 // Navigation changes only the list view. Topic actions retain their executor's
 // request, cancellation, and draft handling.
-func (m *chatModel) updateTopicNavigation(msg tea.Msg) bool {
+func (m *chatModel) updateTopicNavigation(msg tui.Msg) bool {
 	if !m.listing {
 		return false
 	}
 	switch msg := msg.(type) {
-	case tea.PasteMsg:
+	case tui.PasteMsg:
 		m.filter += remoteDisplay(msg.Content)
 		m.selected = 0
-	case tea.KeyPressMsg:
+	case tui.Key:
 		if m.confirm != "" {
 			return false
 		}
@@ -101,7 +101,7 @@ func (m *chatModel) listRows() []topicListRow {
 	return rows
 }
 
-func (m *chatModel) viewTopics() tea.View {
+func (m *chatModel) viewTopics() tui.View {
 	dir := m.scope
 	if !m.scopeReady {
 		dir = "resolving workspace…"

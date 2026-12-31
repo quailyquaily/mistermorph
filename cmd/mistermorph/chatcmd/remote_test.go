@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func remoteTestModel(t *testing.T, h http.HandlerFunc) *chatModel {
@@ -30,16 +30,16 @@ func remoteTestModel(t *testing.T, h http.HandlerFunc) *chatModel {
 	t.Cleanup(cancel)
 	return newSharedChatModel(ctx, c)
 }
-func keyRemote(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
+func keyRemote(code rune) tui.Key { return tui.Key{Code: code} }
 
-func remoteSubmissionResult(t *testing.T, cmd tea.Cmd) remoteWrite {
+func remoteSubmissionResult(t *testing.T, cmd tui.Cmd) remoteWrite {
 	t.Helper()
-	commands := []tea.Cmd{cmd}
+	commands := []tui.Cmd{cmd}
 	for len(commands) > 0 {
 		command := commands[0]
 		commands = commands[1:]
 		switch result := command().(type) {
-		case tea.BatchMsg:
+		case tui.BatchMsg:
 			commands = append(commands, result...)
 		case remoteWrite:
 			return result
@@ -77,11 +77,11 @@ func TestRemoteStartupCreatesTopicOnFirstMessage(t *testing.T) {
 	if m.listing || !m.hasChat || m.id != "" || requests != 0 {
 		t.Fatal("startup did not open an empty conversation")
 	}
-	if _, cmd := m.Update(keyRemote(tea.KeyEnter)); cmd != nil {
+	if _, cmd := m.Update(keyRemote(tui.KeyEnter)); cmd != nil {
 		t.Fatal("empty input submitted a task")
 	}
 	m.textarea.SetValue("hello")
-	_, send := m.Update(keyRemote(tea.KeyEnter))
+	_, send := m.Update(keyRemote(tui.KeyEnter))
 	if send == nil {
 		t.Fatal("could not send directly from the initial conversation")
 	}
@@ -119,7 +119,7 @@ func TestRemoteStartupTopicsCommandReturnsToDraft(t *testing.T) {
 	if len(m.topics) != 1 || m.topics[0].ID != "existing" {
 		t.Fatal("/topics did not load existing topics")
 	}
-	m.Update(keyRemote(tea.KeyEscape))
+	m.Update(keyRemote(tui.KeyEsc))
 	if m.listing || !m.hasChat || m.id != "" || m.textarea.Value() != "unsent first message" {
 		t.Fatal("Escape did not restore the initial conversation and draft")
 	}
@@ -161,12 +161,12 @@ func TestRemoteListKeysAndGeneration(t *testing.T) {
 	m.save()
 	m.listing = true
 	m.topics = []taskdomain.TopicInfo{{ID: "a"}, {ID: "b"}}
-	m.Update(keyRemote(tea.KeyDown))
+	m.Update(keyRemote(tui.KeyDown))
 	if m.id != "a" || m.selected != 1 || requests != 0 {
 		t.Fatal("arrow switched or performed IO")
 	}
 	old := m.gen
-	_, cmd := m.Update(keyRemote(tea.KeyEnter))
+	_, cmd := m.Update(keyRemote(tui.KeyEnter))
 	if requests != 0 || cmd == nil {
 		t.Fatal("Enter blocked on IO")
 	}
@@ -181,7 +181,7 @@ func TestRemoteListKeysAndGeneration(t *testing.T) {
 	m.textarea.SetValue("draft B")
 	m.save()
 	m.listing = true
-	m.Update(keyRemote(tea.KeyEscape))
+	m.Update(keyRemote(tui.KeyEsc))
 	if m.listing || m.textarea.Value() != "draft B" || m.id != "b" {
 		t.Fatal("Esc lost draft")
 	}
@@ -193,7 +193,7 @@ func TestRemoteFailedSwitchAndEmptyEnter(t *testing.T) {
 	m.textarea.SetValue("keep")
 	m.save()
 	m.listing = true
-	_, cmd := m.Update(keyRemote(tea.KeyEnter))
+	_, cmd := m.Update(keyRemote(tui.KeyEnter))
 	if cmd != nil {
 		t.Fatal("empty Enter did work")
 	}
@@ -302,12 +302,12 @@ func TestRemoteDeleteConfirmationAndLateResult(t *testing.T) {
 	if deletes != 0 {
 		t.Fatal("deleted before confirmation")
 	}
-	m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	m.Update(tui.Key{Code: 'n', Text: "n"})
 	if deletes != 0 {
 		t.Fatal("deleted on n")
 	}
 	m.command("/topic delete")
-	_, cmd := m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	_, cmd := m.Update(tui.Key{Code: 'y', Text: "y"})
 	m.id = "b"
 	m.Update(cmd())
 	if deletes != 1 || m.id != "b" || m.listing {
@@ -401,7 +401,7 @@ func TestRemoteListRefreshKeepsScopeAndSelection(t *testing.T) {
 	m.dir = "/changed"
 	m.topics = []taskdomain.TopicInfo{{ID: "a"}, {ID: "b"}}
 	m.selected = 1
-	_, refresh := m.Update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
+	_, refresh := m.Update(tui.Key{Code: 'r', Mod: tui.ModCtrl})
 	if refresh == nil {
 		t.Fatal("Ctrl+R did not refresh topics")
 	}
@@ -410,7 +410,7 @@ func TestRemoteListRefreshKeepsScopeAndSelection(t *testing.T) {
 		t.Fatal("refresh changed scope or selection")
 	}
 	m.filter = "absent"
-	_, cmd := m.Update(keyRemote(tea.KeyEnter))
+	_, cmd := m.Update(keyRemote(tui.KeyEnter))
 	if cmd != nil {
 		t.Fatal("filter miss entered hidden topic")
 	}
@@ -426,7 +426,7 @@ func TestRemoteExitAndStopOwnership(t *testing.T) {
 		fmt.Fprint(w, `{}`)
 	})
 	m.id = "b"
-	if m.command("/exit")() != tea.Quit() || hits != 0 {
+	if m.command("/exit")() != tui.Quit() || hits != 0 {
 		t.Fatal("exit sent a request")
 	}
 	m.command("/stop")()
@@ -456,7 +456,7 @@ func TestRemoteListPasteDoesNotEditChatDraft(t *testing.T) {
 	m.textarea.SetValue("draft")
 	m.save()
 	m.listing = true
-	m.Update(tea.PasteMsg{Content: "search"})
+	m.Update(tui.PasteMsg{Content: "search"})
 	if m.filter != "search" || m.textarea.Value() != "draft" || m.draft().text != "draft" {
 		t.Fatal("list paste escaped focus")
 	}
@@ -510,14 +510,14 @@ func TestRemoteSelectableActions(t *testing.T) {
 	if v := m.View().Content; !strings.Contains(v, "> New topic") || !strings.Contains(v, "Load more") {
 		t.Fatalf("missing explicit actions: %s", v)
 	}
-	m.Update(keyRemote(tea.KeyDown))
-	_, cmd := m.Update(keyRemote(tea.KeyEnter))
+	m.Update(keyRemote(tui.KeyDown))
+	_, cmd := m.Update(keyRemote(tui.KeyEnter))
 	if cmd == nil || !m.loading || !m.listing {
 		t.Fatal("Enter did not load more")
 	}
 	m.Update(cmd())
 	m.selected = 0
-	m.Update(keyRemote(tea.KeyEnter))
+	m.Update(keyRemote(tui.KeyEnter))
 	if m.listing || m.id != "" || m.draft().workspace != "/server/repo" {
 		t.Fatal("new row did not create scoped draft")
 	}
@@ -534,7 +534,7 @@ func TestRemoteNarrowLayout(t *testing.T) {
 	}
 	for _, listing := range []bool{true, false} {
 		m.listing = listing
-		for _, size := range []tea.WindowSizeMsg{{Width: 32, Height: 12}, {Width: 8, Height: 4}, {Width: 1, Height: 1}} {
+		for _, size := range []tui.WindowSizeMsg{{Width: 32, Height: 12}, {Width: 8, Height: 4}, {Width: 1, Height: 1}} {
 			m.Update(size)
 			m.selected = 39
 			lines := strings.Split(m.View().Content, "\n")
@@ -564,7 +564,7 @@ func TestRemoteListCtrlCPreservesChatDraft(t *testing.T) {
 	m.textarea.SetValue("unsent chat")
 	m.save()
 	m.listing, m.filter = true, "filter"
-	m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	m.Update(tui.Key{Code: 'c', Mod: tui.ModCtrl})
 	if m.textarea.Value() != "unsent chat" || m.filter != "" {
 		t.Fatal("list Ctrl+C edited hidden chat draft")
 	}
@@ -586,7 +586,7 @@ func TestRemoteActionAndTopicSelectionAcrossPages(t *testing.T) {
 	}
 	m.filter = "missing"
 	m.selected = 0
-	m.Update(keyRemote(tea.KeyEnter))
+	m.Update(keyRemote(tui.KeyEnter))
 	if m.id != "" || m.listing {
 		t.Fatal("filtered Enter did not activate explicit New topic row")
 	}
@@ -596,8 +596,8 @@ func TestRemoteListStatusKeepsFullWorkspace(t *testing.T) {
 	m := remoteTestModel(t, func(w http.ResponseWriter, r *http.Request) {})
 	m.listing, m.scopeReady = true, true
 	m.scope = "/server/" + strings.Repeat("long-directory/", 20)
-	m.Update(tea.WindowSizeMsg{Width: 20, Height: 8})
-	_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	m.Update(tui.WindowSizeMsg{Width: 20, Height: 8})
+	_, cmd := m.Update(tui.Key{Code: 's', Mod: tui.ModCtrl})
 	if cmd == nil || !strings.Contains(strings.Join(m.transcriptQueue, "\n"), m.scope) {
 		t.Fatal("full list workspace unavailable through status")
 	}

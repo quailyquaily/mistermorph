@@ -6,17 +6,17 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func TestNewChatModel(t *testing.T) {
 	sess := &chatSession{}
 	m := newChatModel(sess)
 
-	if m.textarea.ShowLineNumbers {
-		t.Error("ShowLineNumbers should be false")
+	if !strings.HasPrefix(ansi.Strip(m.textarea.View()), "❯ ") {
+		t.Error("expected prompt without line numbers")
 	}
 	if m.thinking {
 		t.Error("thinking should be false initially")
@@ -31,7 +31,7 @@ func TestChatModelWindowSize(t *testing.T) {
 	m := newChatModel(sess)
 
 	// simulate a window resize
-	m2, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m2, _ := m.Update(tui.WindowSizeMsg{Width: 100, Height: 30})
 	cm := m2.(*chatModel)
 
 	if cm.width != 100 {
@@ -96,10 +96,10 @@ func TestChatModelSubmit(t *testing.T) {
 
 	// type something and press enter
 	m.textarea.SetValue("hello world")
-	m2, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	m2, cmd := m.Update(tui.Key{Code: tui.KeyEnter})
 	cm := m2.(*chatModel)
 
-	// should produce a tea.Println command
+	// should produce a transcript output command
 	if cmd == nil {
 		t.Fatal("expected a command after Enter, got nil")
 	}
@@ -122,23 +122,23 @@ func TestChatModelHistoryNavigation(t *testing.T) {
 	m.historyIdx = 3
 
 	// press up twice
-	m2, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m2, _ := m.Update(tui.Key{Code: tui.KeyUp})
 	m = m2.(*chatModel)
-	m3, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m3, _ := m.Update(tui.Key{Code: tui.KeyUp})
 	m = m3.(*chatModel)
 	if m.textarea.Value() != "second" {
 		t.Errorf("after 2x up, value = %q, want second", m.textarea.Value())
 	}
 
 	// press down once
-	m4, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m4, _ := m.Update(tui.Key{Code: tui.KeyDown})
 	m = m4.(*chatModel)
 	if m.textarea.Value() != "third" {
 		t.Errorf("after down, value = %q, want third", m.textarea.Value())
 	}
 
 	// press down past the end
-	m5, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m5, _ := m.Update(tui.Key{Code: tui.KeyDown})
 	m = m5.(*chatModel)
 	if m.textarea.Value() != "" {
 		t.Errorf("after down past end, value = %q, want empty", m.textarea.Value())
@@ -153,7 +153,7 @@ func TestChatModelAutocomplete(t *testing.T) {
 	m.commandRegistry = reg
 	m.textarea.SetValue("/ex")
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	m.Update(tui.Key{Code: tui.KeyTab})
 	if m.textarea.Value() != "/exit" {
 		t.Errorf("after tab, value = %q, want /exit", m.textarea.Value())
 	}
@@ -193,7 +193,7 @@ func TestChatModelSubmitsInputWhileThinking(t *testing.T) {
 	m.thinking = true
 	m.textarea.SetValue("make it shorter")
 
-	m2, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	m2, cmd := m.Update(tui.Key{Code: tui.KeyEnter})
 	cm := m2.(*chatModel)
 	if cmd == nil {
 		t.Fatal("expected print command after Enter while thinking")
@@ -216,7 +216,7 @@ func TestChatModelCtrlCWhileThinkingSubmitsStop(t *testing.T) {
 	m := newChatModel(sess)
 	m.thinking = true
 
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}))
+	_, cmd := m.Update(tui.Key{Code: 'c', Mod: tui.ModCtrl})
 	if cmd != nil {
 		t.Fatalf("cmd = %#v, want nil so chat keeps running", cmd)
 	}
@@ -235,7 +235,7 @@ func TestChatModelEscWhileThinkingSubmitsStop(t *testing.T) {
 	m := newChatModel(sess)
 	m.thinking = true
 
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
+	_, cmd := m.Update(tui.Key{Code: tui.KeyEsc})
 	if cmd != nil {
 		t.Fatalf("cmd = %#v, want nil so chat keeps running", cmd)
 	}
@@ -256,7 +256,7 @@ func TestChatModelCtrlCWhileForegroundCommandCancelsItDirectly(t *testing.T) {
 	m := newChatModel(sess)
 	m.thinking = true
 
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}))
+	_, cmd := m.Update(tui.Key{Code: 'c', Mod: tui.ModCtrl})
 	if cmd != nil {
 		t.Fatalf("cmd = %#v, want nil so chat keeps running", cmd)
 	}
@@ -279,7 +279,7 @@ func TestChatModelEscWhileForegroundCommandCancelsItDirectly(t *testing.T) {
 	m := newChatModel(sess)
 	m.thinking = true
 
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
+	_, cmd := m.Update(tui.Key{Code: tui.KeyEsc})
 	if cmd != nil {
 		t.Fatalf("cmd = %#v, want nil so chat keeps running", cmd)
 	}
@@ -362,7 +362,7 @@ func TestChatModelAgentResult(t *testing.T) {
 		t.Error("thinking should be false after result")
 	}
 	if cmd == nil {
-		t.Error("expected tea.Println command for output")
+		t.Error("expected transcript output command for output")
 	}
 	cm.Update(transcriptPrintedMsg{})
 
@@ -370,7 +370,7 @@ func TestChatModelAgentResult(t *testing.T) {
 	m3, cmd2 := cm.Update(agentResultMsg{err: errTest})
 	_ = m3.(*chatModel)
 	if cmd2 == nil {
-		t.Error("expected tea.Println command for error")
+		t.Error("expected transcript output command for error")
 	}
 }
 
@@ -385,7 +385,7 @@ func TestChatModelAgentResultCanKeepThinking(t *testing.T) {
 		t.Fatal("thinking = false, want true for running-turn acknowledgement")
 	}
 	if cmd == nil {
-		t.Fatal("expected tea.Println command for acknowledgement")
+		t.Fatal("expected transcript output command for acknowledgement")
 	}
 }
 
@@ -400,7 +400,7 @@ func TestChatModelAgentErrorCanKeepThinking(t *testing.T) {
 		t.Fatal("thinking = false, want true for running-turn error")
 	}
 	if cmd == nil {
-		t.Fatal("expected tea.Println command for error")
+		t.Fatal("expected transcript output command for error")
 	}
 }
 
@@ -429,7 +429,7 @@ func TestChatModelPasteFoldsLargeBlock(t *testing.T) {
 	m := newChatModel(sess)
 
 	pasted := "line1\nline2\nline3\nline4"
-	msg := tea.PasteMsg{Content: pasted}
+	msg := tui.PasteMsg{Content: pasted}
 	m2, cmd := m.Update(msg)
 	cm := m2.(*chatModel)
 
@@ -451,7 +451,7 @@ func TestChatModelPasteShortInline(t *testing.T) {
 
 	// 2 lines meets the threshold — should fold into a placeholder.
 	pasted := "one\ntwo"
-	msg := tea.PasteMsg{Content: pasted}
+	msg := tui.PasteMsg{Content: pasted}
 	m2, _ := m.Update(msg)
 	cm := m2.(*chatModel)
 
@@ -469,12 +469,12 @@ func TestChatModelPasteSubmitExpands(t *testing.T) {
 	m := newChatModel(sess)
 
 	pasted := "alpha\nbeta\ngamma\ndelta"
-	m.Update(tea.PasteMsg{Content: pasted})
+	m.Update(tui.PasteMsg{Content: pasted})
 
 	// Prepend a label so we can verify mixed text + placeholder submission.
 	m.textarea.SetValue("look: " + m.textarea.Value())
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	m.Update(tui.Key{Code: tui.KeyEnter})
 
 	// Give the goroutine time to send.
 	var sent string
@@ -512,7 +512,7 @@ func TestExpandPastePlaceholdersExactMatch(t *testing.T) {
 	}
 }
 
-var errTest = tea.ErrProgramKilled
+var errTest = context.Canceled
 
 func TestFormatSubmittedInput(t *testing.T) {
 	t.Run("single line fills the band", func(t *testing.T) {
@@ -534,7 +534,7 @@ func TestFormatSubmittedInput(t *testing.T) {
 		if lines[0] != blank || lines[2] != blank {
 			t.Errorf("top and bottom padding must have the same full-width background: %q", got)
 		}
-		marker := chatAccentStyle.Background(chatUserLineStyle.GetBackground()).Render("❯ ")
+		marker := style(chatAccentStyle + ";" + chatUserLineStyle).Render("❯ ")
 		if !strings.Contains(marker, "38;") || !strings.Contains(marker, "48;") {
 			t.Fatalf("marker must carry both blue foreground and band background: %q", marker)
 		}
@@ -621,12 +621,12 @@ func TestInitialHistoryWaitsForTerminalWidth(t *testing.T) {
 	if !m.initialHistoryPending || len(m.transcriptQueue) != 0 {
 		t.Fatal("initial history must wait for terminal dimensions")
 	}
-	_, cmd := m.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
+	_, cmd := m.Update(tui.WindowSizeMsg{Width: 200, Height: 40})
 	if cmd == nil || m.initialHistoryPending || m.width != 200 {
 		t.Fatal("initial history must print after receiving terminal dimensions")
 	}
 	queued := len(m.transcriptQueue)
-	m.Update(tea.WindowSizeMsg{Width: 240, Height: 40})
+	m.Update(tui.WindowSizeMsg{Width: 240, Height: 40})
 	if len(m.transcriptQueue) != queued {
 		t.Fatal("resize must not print history again")
 	}
@@ -635,7 +635,7 @@ func TestInitialHistoryWaitsForTerminalWidth(t *testing.T) {
 func TestSubmittedInputMatchesComposerWidth(t *testing.T) {
 	m := newChatModel(nil)
 	for _, width := range []int{40, 80, 160, 240} {
-		m.Update(tea.WindowSizeMsg{Width: width, Height: 40})
+		m.Update(tui.WindowSizeMsg{Width: width, Height: 40})
 		frame := strings.Split(ansi.Strip(renderChatTextarea(m.textarea)), "\n")[0]
 		band := wrapChatTranscript(formatSubmittedInput("hello", m.contentWidth()), width)
 		for _, line := range strings.Split(strings.TrimRight(band, "\n"), "\n") {

@@ -1,6 +1,8 @@
 package consolecmd
 
 import (
+	"bytes"
+	"compress/gzip"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -68,6 +70,36 @@ func TestStaticAssetsServePrecompressedVariants(t *testing.T) {
 				t.Fatalf("Vary = %q, want Accept-Encoding", got)
 			}
 		})
+	}
+}
+
+func TestEmbeddedStaticAssetsGzipOnly(t *testing.T) {
+	const name = "app.ef33bc2ecd.js"
+	const raw = "console.log(42)"
+	var compressed bytes.Buffer
+	zw := gzip.NewWriter(&compressed)
+	if _, err := zw.Write([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv := &server{cfg: serveConfig{basePath: "/", staticFS: fstest.MapFS{name + ".gz": {Data: compressed.Bytes()}}}}
+
+	gz := getStatic(t, srv, "/"+name, map[string]string{"Accept-Encoding": "br, gzip"})
+	if gz.Code != http.StatusOK || gz.Header().Get("Content-Encoding") != "gzip" || !bytes.Equal(gz.Body.Bytes(), compressed.Bytes()) {
+		t.Fatal("expected the stored gzip bytes")
+	}
+	plain := getStatic(t, srv, "/"+name, map[string]string{"Accept-Encoding": "gzip;q=0"})
+	if plain.Code != http.StatusOK || plain.Header().Get("Content-Encoding") != "" || plain.Body.String() != raw {
+		t.Fatal("expected decoded JavaScript")
+	}
+	if gz.Header().Get("ETag") == plain.Header().Get("ETag") || !strings.HasPrefix(gz.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatal("expected distinct ETags and JavaScript MIME type")
+	}
+	partial := getStatic(t, srv, "/"+name, map[string]string{"Range": "bytes=0-2"})
+	if partial.Code != http.StatusPartialContent || partial.Body.String() != raw[:3] {
+		t.Fatalf("range: %d %q", partial.Code, partial.Body.String())
 	}
 }
 

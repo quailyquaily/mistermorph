@@ -1950,7 +1950,7 @@ func TestDefaultModelTestKeepsTheSavedAddressAndKeyForTheSavedProviderOnly(t *te
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := resolveAgentSettingsTestLLMFromReader(reader, agentSettingsTestRequest{LLM: LLMSettingsPayload{LLMConfigFieldsPayload: tc.form}})
+			got, err := resolveAgentSettingsTestLLMFromReader(reader, ConnectionTestRequest{LLM: LLMSettingsPayload{LLMConfigFieldsPayload: tc.form}})
 			if err != nil {
 				t.Fatal(err)
 			}

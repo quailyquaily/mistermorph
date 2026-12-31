@@ -11,14 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/textarea"
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/termstatus"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 	"github.com/spf13/cobra"
 )
 
@@ -57,7 +56,7 @@ func runRemoteChat(cmd *cobra.Command, c *remoteClient, id, version string) erro
 		workspace = m.defaultWorkspace
 	}
 	printChatSessionHeader(cmd.OutOrStdout(), m.provider, m.status.model, workspace, version)
-	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout())).Run()
+	err := tui.NewProgram(ctx, m, cmd.InOrStdin(), cmd.OutOrStdout()).Run()
 	if err == nil && m.deliberateExit {
 		reporter.ClearResume()
 	}
@@ -130,7 +129,6 @@ type sharedChat struct {
 
 func newSharedChatModel(ctx context.Context, c *remoteClient) *chatModel {
 	m := newChatModel(nil)
-	m.textarea.CharLimit = 0
 	m.sharedChat = &sharedChat{ctx: ctx, client: c, drafts: map[string]*remoteDraft{"": {}}, operations: map[uint64]bool{}, delay: 3 * time.Second}
 	m.commandRegistry = chatcommands.NewRegistry()
 	for _, command := range runtimecommands.Suggestions() {
@@ -188,32 +186,32 @@ func (m *chatModel) save() {
 		d.revision++
 	}
 }
-func (m *chatModel) initShared() tea.Cmd {
-	var settings tea.Cmd
+func (m *chatModel) initShared() tui.Cmd {
+	var settings tui.Cmd
 	if !m.settingsLoaded {
 		settings = m.loadSharedSettings()
 	}
 	if m.hasChat {
 		// History needs the actual terminal width, delivered by WindowSizeMsg.
 		m.initialHistoryPending = true
-		return tea.Batch(textarea.Blink, settings, m.loadSharedMetadata(), m.tick(), m.syncStreams(), m.syncSharedActivity(), m.loadSharedApproval())
+		return tui.Batch(settings, m.loadSharedMetadata(), m.tick(), m.syncStreams(), m.syncSharedActivity(), m.loadSharedApproval())
 	}
-	return tea.Batch(m.newDraft(), textarea.Blink, settings)
+	return tui.Batch(m.newDraft(), settings)
 }
-func (m *chatModel) tick() tea.Cmd {
+func (m *chatModel) tick() tui.Cmd {
 	m.tickSeq++
 	seq := m.tickSeq
 	g := m.gen
-	return tea.Tick(m.delay, func(time.Time) tea.Msg { return remoteTick{g, seq} })
+	return tui.Tick(m.delay, func(time.Time) tui.Msg { return remoteTick{g, seq} })
 }
-func (m *chatModel) load(id string, refresh bool) tea.Cmd {
+func (m *chatModel) load(id string, refresh bool) tui.Cmd {
 	ctx, c, g := m.viewCtx, m.client, m.gen
 	known := map[string]taskdomain.TaskInfo{}
 	for k, v := range m.tasks {
 		known[k] = v
 	}
 	m.loading = true
-	return func() tea.Msg {
+	return func() tui.Msg {
 		r := remoteLoaded{gen: g, id: id, refresh: refresh}
 		if r.err = c.request(ctx, "GET", topicPath(id), nil, &r.topic); r.err != nil {
 			var e *remoteHTTPError
@@ -365,7 +363,7 @@ func (m *chatModel) applyLoaded(r remoteLoaded) {
 		m.status.model = remoteLine(latest.Model)
 	}
 }
-func (m *chatModel) openList() tea.Cmd {
+func (m *chatModel) openList() tui.Cmd {
 	m.save()
 	m.renew()
 	m.listing = true
@@ -377,7 +375,7 @@ func (m *chatModel) openList() tea.Cmd {
 	m.scopeReady = false
 	m.notice = "resolving server workspace…"
 	ctx, c, g, id, pending := m.viewCtx, m.client, m.gen, m.id, m.draft().workspace
-	return func() tea.Msg {
+	return func() tui.Msg {
 		dir, err := c.scope(ctx, id, pending)
 		r := remoteListed{gen: g, dir: dir, err: err}
 		if err == nil {
@@ -386,18 +384,18 @@ func (m *chatModel) openList() tea.Cmd {
 		return r
 	}
 }
-func (m *chatModel) listPage(cursor string) tea.Cmd {
+func (m *chatModel) listPage(cursor string) tui.Cmd {
 	if m.loading || !m.scopeReady {
 		return nil
 	}
 	m.loading = true
 	ctx, c, g, dir := m.viewCtx, m.client, m.gen, m.scope
-	return func() tea.Msg {
+	return func() tui.Msg {
 		p, err := c.topics(ctx, dir, cursor)
 		return remoteListed{gen: g, dir: dir, page: p, more: cursor != "", err: err}
 	}
 }
-func (m *chatModel) newDraft() tea.Cmd {
+func (m *chatModel) newDraft() tui.Cmd {
 	m.save()
 	d := m.drafts[""]
 	if d.bound != "" {
@@ -442,11 +440,11 @@ func (m *chatModel) newDraft() tea.Cmd {
 	}
 	return nil
 }
-func (m *chatModel) write(kind, method, path string, body any) tea.Cmd {
+func (m *chatModel) write(kind, method, path string, body any) tui.Cmd {
 	m.op++
 	op, id, rev, text, c, ctx, gen := m.op, m.id, m.draft().revision, m.draft().text, m.client, m.ctx, m.gen
 	m.operations[op] = true
-	return func() tea.Msg {
+	return func() tui.Msg {
 		r := remoteWrite{op: op, gen: gen, kind: kind, id: id, revision: rev, text: text}
 		var out any
 		if kind == "submit" {
@@ -458,7 +456,7 @@ func (m *chatModel) write(kind, method, path string, body any) tea.Cmd {
 		return r
 	}
 }
-func (m *chatModel) submit(text string) tea.Cmd {
+func (m *chatModel) submit(text string) tui.Cmd {
 	d := m.draft()
 	if m.id == "" && d.bound != "" {
 		m.notice = "draft already created; /topic new resumes it"
@@ -494,7 +492,7 @@ func isSharedTaskCommand(name string) bool {
 	}
 }
 
-func (m *chatModel) command(text string) tea.Cmd {
+func (m *chatModel) command(text string) tui.Cmd {
 	name, args := chatcommands.ParseCommand(text)
 	name = chatcommands.NormalizeCommand(name)
 	text = strings.TrimSpace(name + " " + args)
@@ -507,7 +505,7 @@ func (m *chatModel) command(text string) tea.Cmd {
 		m.markDeliberateExit()
 		m.cancel()
 		m.closeStreams()
-		return tea.Quit
+		return tui.Quit
 	case text == "/topics":
 		return m.openList()
 	case text == "/topic new":
@@ -529,7 +527,7 @@ func (m *chatModel) command(text string) tea.Cmd {
 		}
 		m.loading = true
 		ctx, c, g, id, cursor := m.viewCtx, m.client, m.gen, m.id, m.cursor
-		return func() tea.Msg { p, err := c.history(ctx, id, cursor); return remoteOlder{gen: g, page: p, err: err} }
+		return func() tui.Msg { p, err := c.history(ctx, id, cursor); return remoteOlder{gen: g, page: p, err: err} }
 	case text == "/workspace":
 		if m.id == "" {
 			path := m.draft().workspace
@@ -539,7 +537,7 @@ func (m *chatModel) command(text string) tea.Cmd {
 			return m.enqueueTranscript(formatChatCommandOutput("/workspace", remoteDisplay("Workspace: "+path), m.commandRegistry))
 		}
 		ctx, c, g, id := m.viewCtx, m.client, m.gen, m.id
-		return func() tea.Msg {
+		return func() tui.Msg {
 			path, err := c.workspace(ctx, id)
 			return remoteStatus{gen: g, command: "/workspace", text: "Workspace: " + path, err: err}
 		}
@@ -570,7 +568,7 @@ func (m *chatModel) command(text string) tea.Cmd {
 			return m.enqueueTranscript(formatChatCommandOutput("/status", remoteDisplay(header+"\nModel: "+model+"\nContext: unknown"), m.commandRegistry))
 		}
 		ctx, c, g, id := m.viewCtx, m.client, m.gen, m.id
-		return func() tea.Msg {
+		return func() tui.Msg {
 			var metadata daemonruntime.TopicMetadata
 			err := c.request(ctx, "GET", "/topic/"+url.PathEscape(id)+"/metadata", nil, &metadata)
 			usage := "unknown"
@@ -634,7 +632,7 @@ type remoteStatus struct {
 	err           error
 }
 
-func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
+func (m *chatModel) updateShared(msg tui.Msg) (tui.Cmd, bool) {
 	if m.updateTopicNavigation(msg) {
 		return nil, true
 	}
@@ -685,7 +683,7 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 			m.tasks[t.ID] = t
 		}
 		m.cursor = r.page.NextCursor
-		return tea.Batch(m.printHistory(true), m.tick(), m.syncStreams()), true
+		return tui.Batch(m.printHistory(true), m.tick(), m.syncStreams()), true
 	case remoteTick:
 		if r.seq != m.tickSeq {
 			return nil, true
@@ -710,13 +708,13 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 				m.closeStreams()
 			}
 			m.delay = min(30*time.Second, m.delay*2)
-			return tea.Batch(m.tick(), m.syncStreams()), true
+			return tui.Batch(m.tick(), m.syncStreams()), true
 		}
 		// Binding the first send to its server topic continues the current chat;
 		// only an explicit topic selection replays history with a heading.
 		created := !m.listing && m.id == "" && m.draft().bound == r.id
 		m.applyLoaded(r)
-		return tea.Batch(m.printHistory(!r.refresh && !created), m.tick(), m.syncStreams(), m.loadSharedMetadata(), m.loadSharedApproval()), true
+		return tui.Batch(m.printHistory(!r.refresh && !created), m.tick(), m.syncStreams(), m.loadSharedMetadata(), m.loadSharedApproval()), true
 	case remoteListed:
 		if r.gen != m.gen || !m.listing {
 			return nil, true
@@ -830,17 +828,17 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 			return m.openList(), true
 		}
 		m.notice = r.kind + " succeeded"
-		var feedback tea.Cmd
+		var feedback tui.Cmd
 		if r.kind == "stop" {
 			m.notice = ""
 			feedback = m.enqueueTranscript(formatChatCommandOutput("/stop", remoteDisplay(strings.TrimSpace(r.stop.Message+"\n"+r.stop.Progress)), m.commandRegistry))
 		}
 		if !m.listing {
 			m.renew()
-			return tea.Batch(feedback, m.load(m.id, true)), true
+			return tui.Batch(feedback, m.load(m.id, true)), true
 		}
 		return feedback, true
-	case tea.KeyPressMsg:
+	case tui.Key:
 		key := r.String()
 		if !m.listing && m.confirm == "" {
 			return nil, false
@@ -854,7 +852,7 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 			m.markDeliberateExit()
 			m.cancel()
 			m.closeStreams()
-			return tea.Quit, true
+			return tui.Quit, true
 		}
 		if m.confirm != "" {
 			id := m.confirm
@@ -878,7 +876,7 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 					m.listing = false
 					m.notice = ""
 					m.textarea.SetValue(m.draft().text)
-					return tea.Batch(m.tick(), m.syncStreams()), true
+					return tui.Batch(m.tick(), m.syncStreams()), true
 				}
 			case "enter":
 				if !m.loading && m.selected >= 0 && m.selected < len(rows) {

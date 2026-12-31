@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func TestSharedSubmissionWaitsForAcknowledgementBeforeResending(t *testing.T) {
@@ -83,11 +83,11 @@ func TestSharedInputHistoryKeepsPasteContentAcrossTopics(t *testing.T) {
 	})
 	m.id, m.hasChat = "existing", true
 	const pasted = "first line\nsecond line"
-	m.Update(tea.PasteMsg{Content: pasted})
+	m.Update(tui.PasteMsg{Content: pasted})
 	cmd := m.submitInput(m.textarea.Value())
 	m.Update(remoteSubmissionResult(t, cmd))
 	m.newDraft()
-	m.Update(keyRemote(tea.KeyUp))
+	m.Update(keyRemote(tui.KeyUp))
 	cmd = m.submitInput(m.textarea.Value())
 	remoteSubmissionResult(t, cmd)
 	if submitted.Task != pasted {

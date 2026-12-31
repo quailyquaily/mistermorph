@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func TestChatInputHighlightRangesCoverCommandAndSkillReferences(t *testing.T) {
@@ -82,12 +82,12 @@ func TestChatModelApprovalAcceptsOnlyApprovalKeys(t *testing.T) {
 	m.textarea.SetValue("draft")
 	m.Update(approvalMsg{record: phase2ApprovalRecord()})
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
+	m.Update(tui.Key{Code: 'x', Text: "x"})
 	if got := m.textarea.Value(); got != "draft" {
 		t.Fatalf("ordinary key changed approval draft to %q", got)
 	}
 
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Text: "y"}))
+	_, cmd := m.Update(tui.Key{Code: 'y', Text: "y"})
 	if cmd != nil {
 		t.Fatal("approval key should not print a user transcript line")
 	}
@@ -105,7 +105,7 @@ func TestChatModelEscDeniesApproval(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 	m.Update(approvalMsg{record: phase2ApprovalRecord()})
 
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
+	_, cmd := m.Update(tui.Key{Code: tui.KeyEsc})
 	if cmd != nil {
 		t.Fatal("Esc should not print a user transcript line")
 	}
@@ -123,7 +123,7 @@ func TestChatModelApprovalSubmitsOnlyFirstDecision(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 	m.Update(approvalMsg{record: phase2ApprovalRecord()})
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Text: "y"}))
+	m.Update(tui.Key{Code: 'y', Text: "y"})
 	select {
 	case got := <-m.submitted:
 		if got != "y" {
@@ -133,7 +133,7 @@ func TestChatModelApprovalSubmitsOnlyFirstDecision(t *testing.T) {
 		t.Fatal("first approval decision was not submitted")
 	}
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: 'n', Text: "n"}))
+	m.Update(tui.Key{Code: 'n', Text: "n"})
 	select {
 	case got := <-m.submitted:
 		t.Fatalf("second approval decision was submitted: %q", got)
@@ -143,7 +143,7 @@ func TestChatModelApprovalSubmitsOnlyFirstDecision(t *testing.T) {
 	// A transient resolution error leaves the same approval pending and must
 	// allow the user to retry without replacing the approval view.
 	m.Update(agentResultMsg{err: errTest})
-	m.Update(tea.KeyPressMsg(tea.Key{Code: 'n', Text: "n"}))
+	m.Update(tui.Key{Code: 'n', Text: "n"})
 	select {
 	case got := <-m.submitted:
 		if got != "n" {
@@ -168,7 +168,7 @@ func TestChatModelApprovalScrollsWithinTerminalHeight(t *testing.T) {
 		}
 	}`)
 	m := newChatModel(newPhase1TestSession(t))
-	m.Update(tea.WindowSizeMsg{Width: 48, Height: 9})
+	m.Update(tui.WindowSizeMsg{Width: 48, Height: 9})
 	m.Update(approvalMsg{record: record})
 
 	initial := ansi.Strip(m.View().Content)
@@ -185,7 +185,7 @@ func TestChatModelApprovalScrollsWithinTerminalHeight(t *testing.T) {
 	}
 
 	for range 32 {
-		m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+		m.Update(tui.Key{Code: tui.KeyDown})
 	}
 	scrolled := ansi.Strip(m.View().Content)
 	if lines := strings.Count(scrolled, "\n") + 1; lines > 9 {
@@ -235,7 +235,6 @@ func TestChatModelCommandPickerUsesRegistryMetadata(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 	m.commandRegistry = reg
 	m.textarea.SetValue("/wo")
-	m.textarea.CursorEnd()
 
 	view := m.View().Content
 	if !strings.Contains(view, "/workspace") || !strings.Contains(view, "show or change workspace") {
@@ -245,7 +244,7 @@ func TestChatModelCommandPickerUsesRegistryMetadata(t *testing.T) {
 		t.Fatalf("picker renders a non-matching command:\n%s", view)
 	}
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	m.Update(tui.Key{Code: tui.KeyTab})
 	if got := m.textarea.Value(); got != "/workspace" {
 		t.Fatalf("Tab completion = %q, want /workspace", got)
 	}
@@ -259,7 +258,7 @@ func TestChatModelCommandPickerCanCloseWithoutLosingDraft(t *testing.T) {
 	m.thinking = true
 	m.textarea.SetValue("/wo")
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
+	m.Update(tui.Key{Code: tui.KeyEsc})
 	if got := m.textarea.Value(); got != "/wo" {
 		t.Fatalf("Esc changed picker draft to %q", got)
 	}
@@ -281,7 +280,7 @@ func TestChatModelCommandPickerLimitsNarrowTerminalToThreeItems(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 	m.commandRegistry = reg
 	m.textarea.SetValue("/")
-	m.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
+	m.Update(tui.WindowSizeMsg{Width: 40, Height: 20})
 
 	view := m.View().Content
 	for _, want := range []string{"/alpha", "/beta", "/charlie"} {
@@ -302,7 +301,7 @@ func TestChatModelCommandPickerFitsRemainingTerminalHeight(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 	m.commandRegistry = reg
 	m.textarea.SetValue("/")
-	m.Update(tea.WindowSizeMsg{Width: 40, Height: 5})
+	m.Update(tui.WindowSizeMsg{Width: 40, Height: 5})
 
 	view := m.View().Content
 	if lines := strings.Count(view, "\n") + 1; lines > 5 {
@@ -326,7 +325,6 @@ func TestChatModelSkillPickerFiltersAndInsertsReference(t *testing.T) {
 	}
 	m := newChatModel(sess)
 	m.textarea.SetValue("Use $ima")
-	m.textarea.CursorEnd()
 
 	view := m.View().Content
 	for _, want := range []string{"❯ ", "$imagegen", "Generate or edit images.", "Enter insert"} {
@@ -338,7 +336,7 @@ func TestChatModelSkillPickerFiltersAndInsertsReference(t *testing.T) {
 		t.Fatalf("skill picker renders a non-matching skill:\n%s", view)
 	}
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	m.Update(tui.Key{Code: tui.KeyEnter})
 	if got := m.textarea.Value(); got != "Use $imagegen " {
 		t.Fatalf("skill completion = %q, want %q", got, "Use $imagegen ")
 	}
@@ -358,7 +356,6 @@ func TestChatModelSkillPickerEscapesTerminalControlCharacters(t *testing.T) {
 	}
 	m := newChatModel(sess)
 	m.textarea.SetValue("$")
-	m.textarea.CursorEnd()
 
 	view := m.View().Content
 	for _, unsafe := range []string{"\x1b[2J", "\x1b]0;title\x07", "\x1b]52;c;clipboard\x07"} {
@@ -385,12 +382,11 @@ func TestChatModelSkillPickerMatchesNameAndUsesID(t *testing.T) {
 	}
 	m := newChatModel(sess)
 	m.textarea.SetValue("Ask $artist")
-	m.textarea.CursorEnd()
 
 	if view := m.View().Content; !strings.Contains(view, "$imagegen") {
 		t.Fatalf("skill picker did not match the display name:\n%s", view)
 	}
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	m.Update(tui.Key{Code: tui.KeyTab})
 	if got := m.textarea.Value(); got != "Ask $imagegen " {
 		t.Fatalf("skill Tab completion = %q, want %q", got, "Ask $imagegen ")
 	}
@@ -403,16 +399,16 @@ func TestChatModelSkillPickerReplacesTokenAtCursor(t *testing.T) {
 	}
 	m := newChatModel(sess)
 	m.textarea.SetValue("Use $ima tomorrow")
-	m.textarea.SetCursorColumn(len([]rune("Use $ima")))
+	m.textarea.pos = len([]rune("Use $ima"))
 
 	if view := m.View().Content; !strings.Contains(view, "$imagegen") {
 		t.Fatalf("skill picker did not follow the cursor:\n%s", view)
 	}
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	m.Update(tui.Key{Code: tui.KeyTab})
 	if got := m.textarea.Value(); got != "Use $imagegen tomorrow" {
 		t.Fatalf("skill completion = %q, want %q", got, "Use $imagegen tomorrow")
 	}
-	m.Update(tea.KeyPressMsg(tea.Key{Code: 'x', Text: "x"}))
+	m.Update(tui.Key{Code: 'x', Text: "x"})
 	if got := m.textarea.Value(); got != "Use $imagegen xtomorrow" {
 		t.Fatalf("cursor after skill completion produced %q", got)
 	}

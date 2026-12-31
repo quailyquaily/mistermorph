@@ -2,6 +2,22 @@
 
 The canonical configuration template is [../assets/config/config.example.yaml](../assets/config/config.example.yaml).
 
+## Interactive setup
+
+Run `morph setup` in a terminal to set your name, the default chat model, optional transcription
+and speech, and the agent’s identity, avatar and soul. The terminal uses your terminal emulator’s
+appearance settings. The Console keeps its theme and font size on each device.
+
+Enter keeps the displayed value. Type `?` at a supported model prompt to list models, or choose
+`test` to check the connection before saving. These actions contact the provider. Credentials
+are hidden during entry. A saved key can be kept for the same provider and API base.
+
+Setup saves completed steps as you go. Use `:back` to revisit a step, `:quit` to leave, or a step
+number on the overview to edit it. Run setup again to change an existing installation.
+Named model routes remain in place. The default config is in `agent.db`. With
+`morph setup --config config.yaml`, the settings go to that YAML file. The agent’s identity and
+soul still belong to the state folder.
+
 ## Sources and Precedence
 
 `morph` uses Viper and reads configuration from CLI flags, environment variables, and either `<file_state_dir>/agent.db` (default) or an explicit `--config` file.
@@ -12,7 +28,7 @@ The canonical configuration template is [../assets/config/config.example.yaml](.
 CLI flag > MISTER_MORPH_* env > agent.db (or --config file) > default
 ```
 
-- **Supported `--config` file formats:** `.yaml`, `.yml`, `.json`, `.toml`, `.ini`.
+- `--config` reads YAML only. Use `.yaml`, `.yml`, or a filename without an extension.
 - **Environment variable mapping:**
   - Prefix: `MISTER_MORPH_`
   - Nested keys: replace `.` and `-` with `_` (for example, `tools.bash.enabled` -> `MISTER_MORPH_TOOLS_BASH_ENABLED=true`).

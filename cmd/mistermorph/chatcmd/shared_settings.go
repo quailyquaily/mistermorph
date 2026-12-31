@@ -3,8 +3,8 @@ package chatcmd
 import (
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 type sharedSettings struct {
@@ -24,13 +24,13 @@ type sharedSettings struct {
 	err error
 }
 
-func (m *chatModel) loadSharedSettings() tea.Cmd {
+func (m *chatModel) loadSharedSettings() tui.Cmd {
 	if m.skillsLoading {
 		return nil
 	}
 	m.skillsLoading = true
 	ctx, client := m.ctx, m.client
-	return func() tea.Msg {
+	return func() tui.Msg {
 		var settings sharedSettings
 		settings.err = client.request(ctx, "GET", "/settings/agent", nil, &settings)
 		return settings

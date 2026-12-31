@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 // chatSteerCommand sends a message to one subagent of the running task: /steer <child-id> <text>.
@@ -113,7 +113,7 @@ func chatChildMessageHistory(children *runtimecontrol.ChildSteering) []string {
 
 // steerChild handles /steer for a shared topic: the Console's runtime queues the message for the
 // subagent of the topic's running task, or refuses it.
-func (m *chatModel) steerChild(args string) tea.Cmd {
+func (m *chatModel) steerChild(args string) tui.Cmd {
 	id, text, err := parseSteerChildArgs(args)
 	if err == nil {
 		id, err = resolveSteerChildID(m.agents.snapshot(), id)
@@ -127,7 +127,7 @@ func (m *chatModel) steerChild(args string) tea.Cmd {
 		return nil
 	}
 	ctx, c, g, topicID := m.viewCtx, m.client, m.gen, m.id
-	return func() tea.Msg {
+	return func() tui.Msg {
 		var resp daemonruntime.SubmitTaskResponse
 		err := c.request(ctx, "POST", "/tasks", daemonruntime.SubmitTaskRequest{Task: text, TopicID: topicID, SteerTargetChildID: id, Trigger: chatTaskTrigger()}, &resp)
 		if err != nil {

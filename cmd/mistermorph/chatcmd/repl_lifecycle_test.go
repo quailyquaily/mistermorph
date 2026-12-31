@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func TestProgramWriterRoutesOutputWhileProgramIsAttached(t *testing.T) {
@@ -20,19 +20,16 @@ func TestProgramWriterRoutesOutputWhileProgramIsAttached(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	outputs := make(chan string, 1)
-	p := tea.NewProgram(newChatModel(&chatSession{}),
-		tea.WithContext(ctx), tea.WithInput(nil), tea.WithOutput(io.Discard),
-		tea.WithoutRenderer(), tea.WithoutSignalHandler(),
-		tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-			if output, ok := msg.(tuiOutputMsg); ok {
-				outputs <- output.output
-				return nil
-			}
-			return msg
-		}),
-	)
+	p := tui.NewProgram(ctx, newChatModel(&chatSession{}), nil, io.Discard)
+	p.Filter = func(msg tui.Msg) tui.Msg {
+		if output, ok := msg.(tuiOutputMsg); ok {
+			outputs <- output.output
+			return nil
+		}
+		return msg
+	}
 	done := make(chan error, 1)
-	go func() { _, err := p.Run(); done <- err }()
+	go func() { done <- p.Run() }()
 	writer.setProgram(p)
 	_, _ = writer.Write([]byte("during "))
 	_, _ = writer.Write([]byte("chat\n"))
@@ -44,7 +41,7 @@ func TestProgramWriterRoutesOutputWhileProgramIsAttached(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("TUI output was not delivered")
 	}
-	p.Quit()
+	p.Send(tui.Quit())
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

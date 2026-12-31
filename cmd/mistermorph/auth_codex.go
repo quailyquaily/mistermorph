@@ -20,6 +20,7 @@ import (
 )
 
 type codexLoginOptions struct {
+	loginOnly  bool
 	SetDefault bool
 }
 
@@ -107,6 +108,9 @@ func runCodexLogin(ctx context.Context, opts codexLoginOptions) error {
 		}
 		if err := codexauth.Login(stateDir, token); err != nil {
 			return err
+		}
+		if opts.loginOnly {
+			return nil
 		}
 		configUpdated, configPath, autoUpdated, err := maybeSetCodexAsDefaultLLM(opts.SetDefault)
 		if err != nil {

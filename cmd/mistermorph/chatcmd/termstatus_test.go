@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/termstatus"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/spf13/cobra"
 )
@@ -101,7 +101,7 @@ func TestBuildChatResumeArgvPreservesExplicitSessionFlags(t *testing.T) {
 	}
 }
 
-func TestChatModelTermStatusLifecycleAndBubbleTeaIsolation(t *testing.T) {
+func TestChatModelTermStatusLifecycleAndViewIsolation(t *testing.T) {
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	var tty lockedBuffer
 	r := termstatus.New(termstatus.Options{
@@ -172,7 +172,7 @@ func TestChatModelTermStatusLifecycleAndBubbleTeaIsolation(t *testing.T) {
 		t.Fatalf("after successful turn = %q, want done", got)
 	}
 	tty.Reset()
-	_, _ = m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	_, _ = m.Update(tui.Key{Code: 'a', Text: "a"})
 	if got := tty.String(); got != "\x1b]7501;state=idle:app=morph\x1b\\" {
 		t.Fatalf("after next keystroke from done = %q, want idle", got)
 	}
@@ -196,19 +196,19 @@ func TestChatModelTermStatusLifecycleAndBubbleTeaIsolation(t *testing.T) {
 		t.Fatalf("after unrecovered error = %q", got)
 	}
 	tty.Reset()
-	_, _ = m.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
+	_, _ = m.Update(tui.Key{Code: 'b', Text: "b"})
 	if got := tty.String(); got != "\x1b]7501;state=idle:app=morph\x1b\\" {
 		t.Fatalf("after next keystroke from error = %q, want idle", got)
 	}
 
-	// Verify Bubble Tea View() and transcript queue never contain OSC 7501/7577 sequences.
+	// Verify the TUI View() and transcript queue never contain OSC 7501/7577 sequences.
 	view := m.View().Content
 	if strings.Contains(view, "\x1b]7501;") || strings.Contains(view, "\x1b]7577;") {
-		t.Fatalf("Bubble Tea View leaked OSC status sequences: %q", view)
+		t.Fatalf("the TUI View leaked OSC status sequences: %q", view)
 	}
 	for _, block := range m.transcriptQueue {
 		if strings.Contains(block, "\x1b]7501;") || strings.Contains(block, "\x1b]7577;") {
-			t.Fatalf("Bubble Tea transcript leaked OSC status sequences: %q", block)
+			t.Fatalf("the TUI transcript leaked OSC status sequences: %q", block)
 		}
 	}
 

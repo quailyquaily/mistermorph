@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
@@ -18,19 +17,20 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
-func promptKeys(text string) []tea.Msg {
-	msgs := make([]tea.Msg, 0, len(text))
+func promptKeys(text string) []tui.Msg {
+	msgs := make([]tui.Msg, 0, len(text))
 	for _, r := range text {
-		msgs = append(msgs, tea.KeyPressMsg{Code: r, Text: string(r)})
+		msgs = append(msgs, tui.Key{Code: r, Text: string(r)})
 	}
 	return msgs
 }
 
-func promptKey(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
+func promptKey(code rune) tui.Key { return tui.Key{Code: code} }
 
 func promptTestModel() *chatModel {
 	m := newChatModel(nil)
@@ -66,7 +66,7 @@ func TestLocalElevationApprover(t *testing.T) {
 	tests := []struct {
 		name         string
 		attempt      int
-		keys         []tea.Msg
+		keys         []tui.Msg
 		expire       bool
 		wantPassword string
 		wantErr      error
@@ -75,27 +75,27 @@ func TestLocalElevationApprover(t *testing.T) {
 	}{
 		{
 			name:         "allow",
-			keys:         append(promptKeys(secret), promptKey(tea.KeyEnter)),
+			keys:         append(promptKeys(secret), promptKey(tui.KeyEnter)),
 			wantPassword: secret,
 			wantOutcome:  "password sent",
 		},
 		{
 			name:         "retry after a wrong password, with an edit and a paste",
 			attempt:      2,
-			keys:         append(append(promptKeys("hunter2x"), promptKey(tea.KeyBackspace), tea.PasteMsg{Content: "-ü\n"}), promptKey(tea.KeyEnter)),
+			keys:         append(append(promptKeys("hunter2x"), promptKey(tui.KeyBackspace), tui.PasteMsg{Content: "-ü\n"}), promptKey(tui.KeyEnter)),
 			wantPassword: secret,
 			wantOutcome:  "password sent",
 			wantView:     "The password was not accepted. Try again.",
 		},
 		{
 			name:        "decline",
-			keys:        append(promptKeys(secret), promptKey(tea.KeyEscape)),
+			keys:        append(promptKeys(secret), promptKey(tui.KeyEsc)),
 			wantErr:     elevate.ErrDeclined,
 			wantOutcome: "declined",
 		},
 		{
 			name:        "empty enter does not allow, then expiry",
-			keys:        append(promptKeys(secret), tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}, promptKey(tea.KeyEnter)),
+			keys:        append(promptKeys(secret), tui.Key{Code: 'u', Mod: tui.ModCtrl}, promptKey(tui.KeyEnter)),
 			expire:      true,
 			wantErr:     elevate.ErrTimedOut,
 			wantOutcome: "no answer in time",
@@ -167,16 +167,16 @@ func TestLocalQuestionPrompt(t *testing.T) {
 	}}
 	tests := []struct {
 		name        string
-		keys        []tea.Msg
+		keys        []tui.Msg
 		expire      bool
 		want        runtimecontrol.Answer
 		wantErr     error
 		wantOutcome string
 	}{
 		{name: "choose by number", keys: promptKeys("2"), want: runtimecontrol.Answer{Text: "SQLite", Option: 1}, wantOutcome: "Answer: SQLite"},
-		{name: "number out of range types", keys: append(promptKeys("9 lives"), promptKey(tea.KeyEnter)), want: runtimecontrol.Answer{Text: "9 lives", Option: -1}, wantOutcome: "Answer: 9 lives"},
-		{name: "typed answer", keys: append(promptKeys("MySQL, please"), promptKey(tea.KeyEnter)), want: runtimecontrol.Answer{Text: "MySQL, please", Option: -1}, wantOutcome: "Answer: MySQL, please"},
-		{name: "esc clears, then dismisses", keys: append(promptKeys("x"), promptKey(tea.KeyEscape), promptKey(tea.KeyEscape)), wantErr: errQuestionDismissed, wantOutcome: "dismissed"},
+		{name: "number out of range types", keys: append(promptKeys("9 lives"), promptKey(tui.KeyEnter)), want: runtimecontrol.Answer{Text: "9 lives", Option: -1}, wantOutcome: "Answer: 9 lives"},
+		{name: "typed answer", keys: append(promptKeys("MySQL, please"), promptKey(tui.KeyEnter)), want: runtimecontrol.Answer{Text: "MySQL, please", Option: -1}, wantOutcome: "Answer: MySQL, please"},
+		{name: "esc clears, then dismisses", keys: append(promptKeys("x"), promptKey(tui.KeyEsc), promptKey(tui.KeyEsc)), wantErr: errQuestionDismissed, wantOutcome: "dismissed"},
 		{name: "expiry", expire: true, wantErr: context.DeadlineExceeded, wantOutcome: "no answer in time"},
 	}
 	for _, tc := range tests {
@@ -235,14 +235,14 @@ func TestLocalPromptsQueueOneAtATime(t *testing.T) {
 	first := newQuestionPrompt("a", taskruntime.UserQuestion{Text: "First?"}, time.Time{})
 	second := newQuestionPrompt("b", taskruntime.UserQuestion{Text: "Second?"}, time.Time{})
 	for _, p := range []*chatPrompt{first, second} {
-		p.respond = func(m *chatModel, p *chatPrompt, _ chatPromptResponse) tea.Cmd { return m.closePrompt(p.key, "") }
+		p.respond = func(m *chatModel, p *chatPrompt, _ chatPromptResponse) tui.Cmd { return m.closePrompt(p.key, "") }
 		m.Update(promptOpenMsg{prompt: p})
 	}
 	m.Update(promptOpenMsg{prompt: first})
 	if len(m.prompts) != 2 || !strings.Contains(viewText(m), "First?") || !strings.Contains(viewText(m), "1 more waiting") {
 		t.Fatalf("queue = %d:\n%s", len(m.prompts), viewText(m))
 	}
-	m.Update(promptKey(tea.KeyEscape))
+	m.Update(promptKey(tui.KeyEsc))
 	if !strings.Contains(viewText(m), "Second?") {
 		t.Fatalf("next card not shown:\n%s", viewText(m))
 	}

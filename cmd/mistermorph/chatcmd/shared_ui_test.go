@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func TestSharedChatLoadsRuntimeSkillsIntoCommonComposer(t *testing.T) {
@@ -44,12 +44,11 @@ func TestSharedChatLoadsRuntimeSkillsIntoCommonComposer(t *testing.T) {
 		t.Fatalf("runtime catalog not applied: skills=%v model=%q", m.skillItems, m.status.model)
 	}
 	m.textarea.SetValue("Use $ima")
-	m.textarea.CursorEnd()
-	m.Update(keyRemote(tea.KeyTab))
+	m.Update(keyRemote(tui.KeyTab))
 	if m.textarea.Value() != "Use $imagegen " {
 		t.Fatalf("runtime skill reference was not inserted: %q", m.textarea.Value())
 	}
-	_, cmd := m.Update(keyRemote(tea.KeyEnter))
+	_, cmd := m.Update(keyRemote(tui.KeyEnter))
 	if cmd == nil {
 		t.Fatal("completed input was not submitted")
 	}
@@ -73,11 +72,11 @@ func TestSharedChatCommonComposerExpandsPasteAndPreservesTopic(t *testing.T) {
 	defer cancel()
 	m := newSharedChatModel(ctx, client)
 	m.id, m.hasChat = "existing", true
-	m.Update(tea.PasteMsg{Content: "first line\nsecond line"})
+	m.Update(tui.PasteMsg{Content: "first line\nsecond line"})
 	if !strings.Contains(m.textarea.Value(), "[Pasted text") {
 		t.Fatalf("shared chat bypassed the common paste handling: %q", m.textarea.Value())
 	}
-	_, cmd := m.Update(keyRemote(tea.KeyEnter))
+	_, cmd := m.Update(keyRemote(tui.KeyEnter))
 	m.Update(remoteSubmissionResult(t, cmd))
 	if submitted.Task != "first line\nsecond line" || submitted.TopicID != "existing" {
 		t.Fatalf("submission lost paste content or topic: %+v", submitted)
@@ -103,7 +102,7 @@ func TestSharedChatDoesNotReloadAnEmptySkillCatalogOnEachKeystroke(t *testing.T)
 	defer cancel()
 	m := newSharedChatModel(ctx, nil)
 	m.applySharedSettings(sharedSettings{})
-	m.Update(tea.KeyPressMsg{Code: '$', Text: "$"})
+	m.Update(tui.Key{Code: '$', Text: "$"})
 	if m.skillsLoading {
 		t.Fatal("an empty runtime catalog triggered another settings request")
 	}

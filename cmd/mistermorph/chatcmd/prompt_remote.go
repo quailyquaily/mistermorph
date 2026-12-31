@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 // chatTaskTrigger marks a task sent from chat, so the Console runtime puts the task's questions
@@ -54,8 +54,8 @@ func remoteElevationKey(taskID, id string) string { return "elevation:" + taskID
 
 // syncRemotePrompts opens the cards a task's frame shows open, and closes the ones it shows ended.
 // A frame carries every question and approval of the task so far.
-func (m *chatModel) syncRemotePrompts(taskID string, f remoteStreamFrame) tea.Cmd {
-	var cmds []tea.Cmd
+func (m *chatModel) syncRemotePrompts(taskID string, f remoteStreamFrame) tui.Cmd {
+	var cmds []tui.Cmd
 	for _, q := range f.Questions {
 		if strings.TrimSpace(q.ID) == "" {
 			continue
@@ -101,7 +101,7 @@ func (m *chatModel) syncRemotePrompts(taskID string, f remoteStreamFrame) tea.Cm
 			cmds = append(cmds, m.closePrompt(key, promptOutcome(p, remoteElevationOutcome(e.Status))))
 		}
 	}
-	return tea.Batch(cmds...)
+	return tui.Batch(cmds...)
 }
 
 func remoteElevationOutcome(status string) string {
@@ -131,7 +131,7 @@ func (m *chatModel) pruneRemotePrompts() {
 }
 
 // remoteQuestionRespond sends the answer to a question to the runtime.
-func remoteQuestionRespond(m *chatModel, p *chatPrompt, resp chatPromptResponse) tea.Cmd {
+func remoteQuestionRespond(m *chatModel, p *chatPrompt, resp chatPromptResponse) tui.Cmd {
 	if resp.decline {
 		return m.closePrompt(p.key, promptOutcome(p, "dismissed here; the task still waits for an answer"))
 	}
@@ -141,7 +141,7 @@ func remoteQuestionRespond(m *chatModel, p *chatPrompt, resp chatPromptResponse)
 	}
 	p.resolving = true
 	ctx, c, key, task, text := m.ctx, m.client, p.key, p.taskID, resp.text
-	return func() tea.Msg {
+	return func() tui.Msg {
 		var out daemonruntime.AnswerQuestionResponse
 		err := c.request(ctx, "POST", "/tasks/"+url.PathEscape(task)+"/answer", req, &out)
 		if out.Answer != "" {
@@ -153,7 +153,7 @@ func remoteQuestionRespond(m *chatModel, p *chatPrompt, resp chatPromptResponse)
 
 // remoteElevationRespond sends the password to the runtime that asked, over chat's connection to
 // it, or sends a decline.
-func remoteElevationRespond(m *chatModel, p *chatPrompt, resp chatPromptResponse) tea.Cmd {
+func remoteElevationRespond(m *chatModel, p *chatPrompt, resp chatPromptResponse) tui.Cmd {
 	defer clear(resp.password)
 	req := daemonruntime.AnswerElevationRequest{ElevationID: p.id, Client: "chat"}
 	if resp.decline {
@@ -166,14 +166,14 @@ func remoteElevationRespond(m *chatModel, p *chatPrompt, resp chatPromptResponse
 	}
 	p.resolving = true
 	ctx, c, key, task, decline := m.ctx, m.client, p.key, p.taskID, req.Decline
-	return func() tea.Msg {
+	return func() tui.Msg {
 		var out daemonruntime.AnswerElevationResponse
 		err := c.request(ctx, "POST", "/tasks/"+url.PathEscape(task)+"/elevation", req, &out)
 		return remotePromptResult{key: key, accepted: out.Accepted, decline: decline, err: err}
 	}
 }
 
-func (m *chatModel) applyRemotePromptResult(r remotePromptResult) tea.Cmd {
+func (m *chatModel) applyRemotePromptResult(r remotePromptResult) tui.Cmd {
 	p := m.findPrompt(r.key)
 	if p == nil {
 		if r.err != nil {

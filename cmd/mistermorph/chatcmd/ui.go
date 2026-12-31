@@ -7,16 +7,35 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 )
+
+// ANSI SGR parameters, combined for the colored prompt on a submitted line.
+type style string
+
+const (
+	chatAccentStyle    style = "1;38;5;75"
+	chatUserLineStyle  style = "48;2;64;68;75"
+	chatSecondaryStyle style = "38;5;250"
+	chatMutedStyle     style = "38;5;245"
+	chatWarningStyle   style = "1;38;5;214"
+	chatSuccessStyle   style = "38;5;77"
+	chatErrorStyle     style = "38;5;203"
+)
+
+func (s style) Render(text string) string {
+	if text == "" {
+		return ""
+	}
+	return "\x1b[" + string(s) + "m" + text + "\x1b[0m"
+}
 
 const chatBanner = `▄▄   ▄▄  ▄▄▄  ▄▄▄▄  ▄▄▄▄  ▄▄ ▄▄
 ██▀▄▀██ ██▀██ ██▄█▄ ██▄█▀ ██▄██
 ██   ██ ▀███▀ ██ ██ ██    ██ ██`
 
-var chatBootLogoStyle = lipgloss.NewStyle().Bold(true)
+const chatBootLogoStyle style = "1"
 
 func printChatSessionHeader(writer io.Writer, provider string, model string, workspaceDir string, version string) {
 	logoLines := strings.Split(chatBanner, "\n")

@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
@@ -21,6 +20,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/viper"
@@ -95,12 +95,15 @@ func TestLocalChatExecutesAndPersistsWithoutConsole(t *testing.T) {
 	done := make(chan error, 1)
 	runErrors := make(chan error, 4)
 	go func() {
-		done <- runREPL(sess, model, tea.WithoutRenderer(), tea.WithInput(nil), tea.WithoutSignalHandler(), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-			if result, ok := msg.(agentResultMsg); ok && result.err != nil {
-				runErrors <- result.err
+		done <- runREPL(sess, model, func(p *tui.Program) {
+			p.Input = nil
+			p.Filter = func(msg tui.Msg) tui.Msg {
+				if result, ok := msg.(agentResultMsg); ok && result.err != nil {
+					runErrors <- result.err
+				}
+				return msg
 			}
-			return msg
-		}))
+		})
 	}()
 	t.Cleanup(func() {
 		cancel()

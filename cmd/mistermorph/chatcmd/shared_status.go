@@ -4,13 +4,13 @@ import (
 	"net/url"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 // HTTP task state drives the common activity indicator, even without a stream.
-func (m *chatModel) syncSharedActivity() tea.Cmd {
+func (m *chatModel) syncSharedActivity() tui.Cmd {
 	if m.listing || m.deleted || m.approval != nil {
 		m.clearThinking()
 		return nil
@@ -83,13 +83,13 @@ type sharedMetadata struct {
 	err      error
 }
 
-func (m *chatModel) loadSharedMetadata() tea.Cmd {
+func (m *chatModel) loadSharedMetadata() tui.Cmd {
 	if m.metadataLoading || m.id == "" {
 		return nil
 	}
 	m.metadataLoading = true
 	ctx, client, gen, id := m.viewCtx, m.client, m.gen, m.id
-	return func() tea.Msg {
+	return func() tui.Msg {
 		result := sharedMetadata{gen: gen, id: id}
 		result.err = client.request(ctx, "GET", "/topic/"+url.PathEscape(id)+"/metadata", nil, &result.metadata)
 		return result

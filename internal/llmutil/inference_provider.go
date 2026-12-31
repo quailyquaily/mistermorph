@@ -89,6 +89,17 @@ var inferenceProviderRegistry = []InferenceProviderInfo{
 	{Label: "Claude AI Compatible", Value: InferenceProviderAnthropicCompatible, Provider: "anthropic", SupportsCustomAPIBase: true, RequiresAPIBase: true},
 }
 
+// ChatInferenceProviders returns the selectable chat providers in display order.
+func ChatInferenceProviders() []InferenceProviderInfo {
+	var providers []InferenceProviderInfo
+	for _, p := range inferenceProviderRegistry {
+		if !p.EvaluateOnly {
+			providers = append(providers, p)
+		}
+	}
+	return providers
+}
+
 func InferenceProviderInfoByValue(value string) (InferenceProviderInfo, bool) {
 	value = normalizeInferenceProvider(value)
 	for _, item := range inferenceProviderRegistry {

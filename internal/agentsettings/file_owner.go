@@ -54,26 +54,24 @@ type FileSettings struct {
 	MCP     MCPSettingsPayload
 }
 
-type agentSettingsTestRequest struct {
-	LLM           LLMSettingsPayload
-	TargetProfile *string
-}
-
 type FileOwnerOptions struct {
-	ConfigPath   string
-	Reader       Reader
-	SecretSource secref.Source
-	OSStore      secref.OSStore
+	// RequireSecretStore prevents a failed keyring write from falling back to cleartext.
+	RequireSecretStore bool
+	ConfigPath         string
+	Reader             Reader
+	SecretSource       secref.Source
+	OSStore            secref.OSStore
 }
 
 type FileOwner struct {
-	mu           sync.RWMutex
-	updateMu     sync.Mutex
-	configPath   string
-	base         *ReaderSnapshot
-	reader       *ReaderSnapshot
-	secretSource secref.Source
-	osStore      secref.OSStore
+	requireSecretStore bool
+	mu                 sync.RWMutex
+	updateMu           sync.Mutex
+	configPath         string
+	base               *ReaderSnapshot
+	reader             *ReaderSnapshot
+	secretSource       secref.Source
+	osStore            secref.OSStore
 }
 
 type StatusError struct {
@@ -107,11 +105,12 @@ func NewFileOwner(opts FileOwnerOptions) *FileOwner {
 		}
 	}
 	return &FileOwner{
-		configPath:   resolveFileOwnerConfigPath(opts.ConfigPath, opts.Reader),
-		base:         reader,
-		reader:       reader,
-		secretSource: secretSource,
-		osStore:      osStore,
+		requireSecretStore: opts.RequireSecretStore,
+		configPath:         resolveFileOwnerConfigPath(opts.ConfigPath, opts.Reader),
+		base:               reader,
+		reader:             reader,
+		secretSource:       secretSource,
+		osStore:            osStore,
 	}
 }
 
@@ -498,6 +497,9 @@ func (o *FileOwner) prepareLLMSecretUpdates(ctx context.Context, update *AgentSe
 	}
 	newSecretIDs, err := o.storeLLMSecretUpdates(ctx, updates)
 	if err != nil {
+		if o.requireSecretStore {
+			return nil, fmt.Errorf("save model credential in system secret store: %w", err)
+		}
 		slog.Warn("os_secret_store_write_failed", "scope", "agent_settings", "error", err)
 		return nil, nil
 	}
@@ -1603,13 +1605,25 @@ func resolveAgentSettingsLLMFromReader(reader Reader, overrides LLMSettingsUpdat
 	return applyLLMSettingsUpdate(values, overrides), nil
 }
 
-func resolveAgentSettingsTestLLMFromReader(reader Reader, req agentSettingsTestRequest) (LLMSettingsPayload, error) {
+func resolveAgentSettingsTestLLMFromReader(reader Reader, req ConnectionTestRequest) (LLMSettingsPayload, error) {
+	values, err := ConnectionTestValues(reader, req)
+	if err != nil {
+		return LLMSettingsPayload{}, err
+	}
+	payload := SettingsPayloadFromRuntimeValues(values)
+	payload.Profiles = nil
+	payload.FallbackProfiles = nil
+	return payload, nil
+}
+
+// ConnectionTestValues merges a setup form with saved credentials for the same provider.
+func ConnectionTestValues(reader Reader, req ConnectionTestRequest) (llmutil.RuntimeValues, error) {
 	targetProfile := agentSettingsTestTargetProfile(req)
 	snapshot := req.LLM
 	if targetProfile == "" || strings.EqualFold(targetProfile, llmutil.RouteProfileDefault) {
 		saved, err := settingsFromRuntimeReader(reader)
 		if err != nil {
-			return LLMSettingsPayload{}, err
+			return llmutil.RuntimeValues{}, err
 		}
 		snapshot = applyLLMSettingsUpdate(saved, LLMSettingsPayloadAsNonEmptyUpdate(req.LLM))
 		// A field the form leaves empty is the saved default's. Not when the form names another
@@ -1631,19 +1645,12 @@ func resolveAgentSettingsTestLLMFromReader(reader Reader, req agentSettingsTestR
 			snapshot.CloudflareAccountID = strings.TrimSpace(form.CloudflareAccountID)
 		}
 	}
-	values, err := ResolveConnectionTestValues(
+	return ResolveConnectionTestValues(
 		reader,
 		snapshot,
 		targetProfile,
 		configutil.SecretRefSourceFromReader(reader),
 	)
-	if err != nil {
-		return LLMSettingsPayload{}, err
-	}
-	payload := SettingsPayloadFromRuntimeValues(values)
-	payload.Profiles = nil
-	payload.FallbackProfiles = nil
-	return payload, nil
 }
 
 // testNamesAnotherProvider reports whether the form of a connection test names an inference
@@ -1667,7 +1674,7 @@ func testNamesAnotherProvider(saved, form LLMConfigFieldsPayload) bool {
 	return formProvider != "" && formProvider != named(saved)
 }
 
-func agentSettingsTestTargetProfile(req agentSettingsTestRequest) string {
+func agentSettingsTestTargetProfile(req ConnectionTestRequest) string {
 	if req.TargetProfile == nil {
 		return ""
 	}

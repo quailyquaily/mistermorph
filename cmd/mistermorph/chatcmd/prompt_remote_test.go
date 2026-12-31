@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
@@ -117,24 +117,24 @@ func remoteElevationModel(t *testing.T, runtime http.Handler) *chatModel {
 
 // runCmd runs cmd and its batches, feeding stream events and answer results back into m, until
 // nothing is left. Commands that wait (cursor blinks, ticks) are skipped.
-func runCmd(m *chatModel, cmd tea.Cmd) {
-	queue := []tea.Cmd{cmd}
+func runCmd(m *chatModel, cmd tui.Cmd) {
+	queue := []tui.Cmd{cmd}
 	for len(queue) > 0 {
 		next := queue[0]
 		queue = queue[1:]
 		if next == nil {
 			continue
 		}
-		result := make(chan tea.Msg, 1)
+		result := make(chan tui.Msg, 1)
 		go func() { result <- next() }()
-		var got tea.Msg
+		var got tui.Msg
 		select {
 		case got = <-result:
 		case <-time.After(300 * time.Millisecond):
 			continue
 		}
 		switch msg := got.(type) {
-		case tea.BatchMsg:
+		case tui.BatchMsg:
 			queue = append(queue, msg...)
 		case remoteStreamEvent, remotePromptResult:
 			_, follow := m.Update(msg)
@@ -159,7 +159,7 @@ func TestRemoteElevationOverTheStreamSendsThePassword(t *testing.T) {
 	for _, key := range promptKeys(secret) {
 		m.Update(key)
 	}
-	_, cmd := m.Update(promptKey(tea.KeyEnter))
+	_, cmd := m.Update(promptKey(tui.KeyEnter))
 	runCmd(m, cmd)
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
@@ -190,7 +190,7 @@ func TestRemoteElevationShowsTheRuntimesRefusal(t *testing.T) {
 	for _, key := range promptKeys("pw") {
 		m.Update(key)
 	}
-	_, cmd := m.Update(promptKey(tea.KeyEnter))
+	_, cmd := m.Update(promptKey(tui.KeyEnter))
 	runCmd(m, cmd)
 	if m.activePrompt() == nil || !strings.Contains(viewText(m), "The runtime refused the answer: the approval request is closed") {
 		t.Fatalf("refusal not shown:\n%s", viewText(m))
@@ -208,12 +208,12 @@ func TestRemoteElevationShowsTheRuntimesRefusal(t *testing.T) {
 func TestRemoteQuestionAnswer(t *testing.T) {
 	tests := []struct {
 		name       string
-		keys       []tea.Msg
+		keys       []tui.Msg
 		wantBody   map[string]any
 		wantClosed string
 	}{
 		{name: "choice", keys: promptKeys("2"), wantBody: map[string]any{"question_id": "q1", "option": float64(1)}, wantClosed: "Answer: production"},
-		{name: "typed", keys: append(promptKeys("tomorrow"), promptKey(tea.KeyEnter)), wantBody: map[string]any{"question_id": "q1", "option": float64(-1), "text": "tomorrow"}, wantClosed: "Answer: tomorrow"},
+		{name: "typed", keys: append(promptKeys("tomorrow"), promptKey(tui.KeyEnter)), wantBody: map[string]any{"question_id": "q1", "option": float64(-1), "text": "tomorrow"}, wantClosed: "Answer: tomorrow"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

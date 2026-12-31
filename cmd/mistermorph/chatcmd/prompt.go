@@ -8,10 +8,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"charm.land/bubbles/v2/textinput"
-	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 // A prompt is a card the running task puts to the person: a question (ask_user) or an approval for
@@ -41,7 +40,7 @@ type chatPrompt struct {
 	// A question.
 	text    string
 	options []taskruntime.UserQuestionOption
-	answer  textinput.Model
+	answer  editor
 
 	// An elevated command.
 	command, dir, host string
@@ -59,7 +58,7 @@ type chatPrompt struct {
 
 	// respond does what the person answered: hands it to the waiting run (local) or sends it to
 	// the runtime (remote). It owns resp.password and must clear it.
-	respond func(m *chatModel, p *chatPrompt, resp chatPromptResponse) tea.Cmd
+	respond func(m *chatModel, p *chatPrompt, resp chatPromptResponse) tui.Cmd
 }
 
 // chatPromptResponse is the person's answer to a card.
@@ -81,17 +80,8 @@ type (
 	promptTickMsg    time.Time
 )
 
-func newChatPromptInput() textinput.Model {
-	input := textinput.New()
-	input.Prompt = ""
-	input.Placeholder = "Type an answer"
-	styles := input.Styles()
-	styles.Focused.Placeholder = chatMutedStyle
-	styles.Blurred.Placeholder = chatMutedStyle
-	input.SetStyles(styles)
-	input.CharLimit = 1500
-	input.Focus()
-	return input
+func newChatPromptInput() editor {
+	return editor{placeholder: "Type an answer", limit: 1500, MaxHeight: 1}
 }
 
 func newQuestionPrompt(key string, q taskruntime.UserQuestion, deadline time.Time) *chatPrompt {
@@ -162,7 +152,7 @@ func (m *chatModel) findPrompt(key string) *chatPrompt {
 
 // openPrompt shows p after the cards already open, unless a card with its key is open or was
 // answered here.
-func (m *chatModel) openPrompt(p *chatPrompt) tea.Cmd {
+func (m *chatModel) openPrompt(p *chatPrompt) tui.Cmd {
 	if p == nil || m.findPrompt(p.key) != nil || m.closedPrompts[p.key] {
 		return nil
 	}
@@ -180,7 +170,7 @@ func (m *chatModel) openPrompt(p *chatPrompt) tea.Cmd {
 
 // closePrompt removes the card with key, remembers it so a later snapshot does not open it again,
 // and prints outcome, when given, to the transcript.
-func (m *chatModel) closePrompt(key, outcome string) tea.Cmd {
+func (m *chatModel) closePrompt(key, outcome string) tui.Cmd {
 	if m.closedPrompts == nil {
 		m.closedPrompts = map[string]bool{}
 	}
@@ -189,7 +179,7 @@ func (m *chatModel) closePrompt(key, outcome string) tea.Cmd {
 }
 
 // dropPrompt removes the card with key without remembering it.
-func (m *chatModel) dropPrompt(key, outcome string) tea.Cmd {
+func (m *chatModel) dropPrompt(key, outcome string) tui.Cmd {
 	for i, p := range m.prompts {
 		if p.key != key {
 			continue
@@ -200,9 +190,7 @@ func (m *chatModel) dropPrompt(key, outcome string) tea.Cmd {
 		if i == 0 {
 			m.promptScroll = 0
 		}
-		if m.agentBrowser == nil {
-			m.textarea.Focus()
-		}
+
 		if outcome == "" {
 			return nil
 		}
@@ -211,12 +199,12 @@ func (m *chatModel) dropPrompt(key, outcome string) tea.Cmd {
 	return nil
 }
 
-func promptTick() tea.Cmd {
-	return tea.Tick(promptTickInterval, func(now time.Time) tea.Msg { return promptTickMsg(now) })
+func promptTick() tui.Cmd {
+	return tui.Tick(promptTickInterval, func(now time.Time) tui.Msg { return promptTickMsg(now) })
 }
 
 // updatePrompt handles the messages of cards, and keys and pastes while one is shown.
-func (m *chatModel) updatePrompt(msg tea.Msg) (tea.Cmd, bool) {
+func (m *chatModel) updatePrompt(msg tui.Msg) (tui.Cmd, bool) {
 	switch msg := msg.(type) {
 	case promptOpenMsg:
 		return m.openPrompt(msg.prompt), true
@@ -241,10 +229,10 @@ func (m *chatModel) updatePrompt(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch msg := msg.(type) {
-	case tea.PasteMsg:
+	case tui.PasteMsg:
 		m.pastePrompt(p, msg.Content)
 		return nil, true
-	case tea.KeyPressMsg:
+	case tui.Key:
 		if msg.String() == "ctrl+g" {
 			return nil, false
 		}
@@ -269,12 +257,11 @@ func (m *chatModel) pastePrompt(p *chatPrompt, content string) {
 	case chatPromptQuestion:
 		if !p.resolving {
 			p.answer.SetValue(p.answer.Value() + strings.Join(strings.Fields(content), " "))
-			p.answer.CursorEnd()
 		}
 	}
 }
 
-func (m *chatModel) promptKey(p *chatPrompt, msg tea.KeyPressMsg) tea.Cmd {
+func (m *chatModel) promptKey(p *chatPrompt, msg tui.Key) tui.Cmd {
 	keyName := msg.String()
 	switch keyName {
 	case "up":
@@ -293,7 +280,7 @@ func (m *chatModel) promptKey(p *chatPrompt, msg tea.KeyPressMsg) tea.Cmd {
 	return m.elevationKey(p, msg)
 }
 
-func (m *chatModel) questionKey(p *chatPrompt, msg tea.KeyPressMsg) tea.Cmd {
+func (m *chatModel) questionKey(p *chatPrompt, msg tui.Key) tui.Cmd {
 	keyName := msg.String()
 	typed := strings.TrimSpace(p.answer.Value())
 	switch keyName {
@@ -314,19 +301,18 @@ func (m *chatModel) questionKey(p *chatPrompt, msg tea.KeyPressMsg) tea.Cmd {
 		p.errText = ""
 		return p.respond(m, p, chatPromptResponse{option: -1, text: typed})
 	}
-	if text := msg.Key().Text; p.answer.Value() == "" && len(text) == 1 && text[0] >= '1' && text[0] <= '9' {
+	if text := msg.Text; p.answer.Value() == "" && len(text) == 1 && text[0] >= '1' && text[0] <= '9' {
 		if index := int(text[0] - '1'); index < len(p.options) {
 			p.errText = ""
 			return p.respond(m, p, chatPromptResponse{option: index, text: p.options[index].Label})
 		}
 	}
 	p.errText = ""
-	var cmd tea.Cmd
-	p.answer, cmd = p.answer.Update(msg)
-	return cmd
+	p.answer.update(msg)
+	return nil
 }
 
-func (m *chatModel) elevationKey(p *chatPrompt, msg tea.KeyPressMsg) tea.Cmd {
+func (m *chatModel) elevationKey(p *chatPrompt, msg tui.Key) tui.Cmd {
 	keyName := msg.String()
 	if keyName == "esc" || keyName == "ctrl+c" {
 		p.clearPassword()
@@ -353,7 +339,7 @@ func (m *chatModel) elevationKey(p *chatPrompt, msg tea.KeyPressMsg) tea.Cmd {
 		p.clearPassword()
 		return nil
 	}
-	if text := msg.Key().Text; text != "" {
+	if text := msg.Text; text != "" {
 		for _, r := range text {
 			if !unicode.IsControl(r) {
 				p.password = append(p.password, r)

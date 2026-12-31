@@ -2,22 +2,42 @@
 
 ## 2026-12-31 复测
 
-在 uniai v0.2.0 上统一 YAML 和 WebSocket，移除 AWS Go SDK。根模块和两个 Go 嵌入示例都已更新依赖。以下数字只统计 Linux amd64 CLI，使用相同的 Console 静态资源、`CGO_ENABLED=0` 和 `-ldflags="-s -w"`。实际模块数来自 `go version -m`。
+在 uniai v0.2.0 上统一 YAML 和 WebSocket，移除 AWS Go SDK。根模块和两个 Go 嵌入示例都已更新依赖。下表只统计 Linux amd64 CLI，使用同一份 Console 网页构建、`CGO_ENABLED=0` 和 `-ldflags="-s -w"`。实际模块数来自 `go version -m`。
 
 | 构建 | 外部模块 | 产物字节 |
 | --- | ---: | ---: |
 | 升级 uniai v0.2.0 后 | 85 | 90,923,168 |
 | 统一 YAML、WebSocket 并移除 AWS Go SDK 后 | 68 | 86,589,600 |
 | 在上一版基础上用轻量词法着色替换 Chroma | 66 | 82,509,984 |
-| 保留 Chroma，用空实现替换 MCP SDK，仅作对照 | 62 | 84,914,336 |
+| 轻量高亮版的内嵌资源只保留 gzip 和没有压缩副本的文件 | 66 | 57,049,248 |
+| 在 gzip 版基础上只支持 YAML 配置文件 | 64 | 56,971,424 |
+| 在 YAML 版基础上移除 Bubble Tea、Bubbles 和 Lip Gloss | 51 | 54,661,280 |
+| 保留 Chroma 和原有静态资源，用空实现替换 MCP SDK，仅作对照 | 62 | 84,914,336 |
 
-根 go.mod 声明从 92 项减到 72 项，现有 34 项直接依赖和 38 项间接依赖。
+根 go.mod 声明从 92 项减到 56 项，现有 30 项直接依赖和 26 项间接依赖。
 
 - YAML 统一为 `go.yaml.in/yaml/v3`，WebSocket 统一为 `github.com/coder/websocket`。明文 WebSocket 经 HTTP 代理时使用带完整 URL 的 GET，TLS 连接仍使用 CONNECT。
 - Bedrock 支持直接读取配置和环境变量中的密钥。命名配置、角色凭据及 Secrets Manager 需要 [AWS CLI v2](../configuration.md)。上述体积不含外部程序。
-- [INI 解码器](../../internal/configutil/expand.go) 用于读取配置并展开密钥引用。[go-diff](../../internal/clifmt/diff.go) 用于显示本地和远程文件修改。[Goldmark](../../internal/clifmt/markdown.go) 解析终端聊天中的 Markdown。三项均保留。
+- [配置文件](../configuration.md) 只支持 YAML，移除了 INI 解码器及其间接依赖。Viper 内部仍引用 `go-toml/v2`。
+- [go-diff](../../internal/clifmt/diff.go) 用于显示本地和远程文件修改。[Goldmark](../../internal/clifmt/markdown.go) 解析终端聊天中的 Markdown，也用于 [Telegram 消息转换](../../internal/telegramapi/html.go)。两项均保留。
+- 本地和远程聊天共用[终端事件循环](../../internal/tui/program.go)和[输入编辑器](../../cmd/mistermorph/chatcmd/editor.go)。移除 Bubble Tea、Bubbles 和 Lip Gloss 后，CLI 少链接 13 个模块，体积减少 2.20 MiB。聊天和 Markdown 排版仍用 `x/ansi` 计算显示宽度和换行。
 - [终端代码高亮](../../internal/clifmt/syntax.go) 使用 Go 标准库识别常见关键字、字符串、数字和注释。移除 Chroma 和 regexp2 后减少 3.89 MiB。复杂语法的着色精度有所下降。
 - MCP 对照构建保留 Morph 的宿主代码，用临时 Go overlay 替换 SDK 类型和方法。减少的六个模块为 SDK、segmentio/asm、segmentio/encoding、uritemplate、x/oauth2 和 x/time。1.60 MiB 是尚未实现替代协议时的差值。[连接管理](../../internal/mcphost/session_handle.go) 涉及协议版本、会话恢复和工具调用重试。自行实现还要支持 stdio、Streamable HTTP 和流式响应。
+
+### 内嵌 Console 资源
+
+[构建脚本](../../scripts/stage-console-assets.sh) 在复制网页后去掉 Brotli 文件和已有 gzip 副本的原文件。`index.html` 保留原文，供服务端替换路径。[静态文件服务](../../cmd/mistermorph/consolecmd/static_assets.go) 按请求直接发送 gzip 或解压后返回原文。此次构建减少 24.28 MiB，具体数值随网页版本变化。外置目录仍可提供 Brotli 和 gzip。
+
+### JS 引擎体积对照
+
+在 Linux amd64 上用 `noembedconsole` 和临时 Go overlay 把插件宿主与 Code Mode 入口换成空实现，以 42,598,560 字节为基线。分别编入创建运行时并加载同一个简单 ES 模块所需的代码，只测链接体积。
+
+| 引擎 | 产物字节 | 相对基线增加 |
+| --- | ---: | ---: |
+| moejs v0.1.1，纯 Go | 48,894,112 | 6.00 MiB |
+| QuickJS 2025-09-13，cgo | 43,387,024 | 0.75 MiB |
+
+QuickJS 取自 `feat/c-kernel` 锁定的源码，用 GCC 的 `-O1` 编译，静态链接引擎，动态链接系统 libc 和 libm。两者相差 5.25 MiB。这个差值不含完整宿主的 Go/C 数据转换、异步回调和模块加载适配，不能直接当作迁移后的节省量。
 
 ## 2026-12-30 原始审计
 

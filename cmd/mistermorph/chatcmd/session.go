@@ -80,7 +80,7 @@ type chatSession struct {
 	onToolCallDone         func(*agent.Context, agent.ToolCall, string, error)
 	timeout                time.Duration
 	writer                 io.Writer
-	sendMsg                func(msg any) // set in bubbletea mode to send messages to the TUI
+	sendMsg                func(msg any) // set in interactive mode to send messages to the TUI
 	termStatus             *termstatus.Reporter
 	uiMu                   sync.Mutex
 	foregroundCancel       context.CancelFunc

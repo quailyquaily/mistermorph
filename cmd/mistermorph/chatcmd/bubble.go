@@ -12,11 +12,6 @@ import (
 	"time"
 	"unicode"
 
-	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/textarea"
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	lipglosscompat "charm.land/lipgloss/v2/compat"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/caprefs"
@@ -24,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/termstatus"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 // Messages sent from the agent goroutine back into the TUI.
@@ -72,11 +68,11 @@ type chatPicker struct {
 }
 
 // chatModel owns only the fixed bottom surface. Conversation history is
-// printed with tea.Println so it remains in the terminal's native scrollback.
+// printed above the view so it remains in the terminal's native scrollback.
 type chatModel struct {
 	topicView
 	*sharedChat
-	textarea      textarea.Model
+	textarea      editor
 	sess          *chatSession
 	skillItems    []skillsutil.SkillStatusItem
 	skillsLoading bool
@@ -120,15 +116,13 @@ type chatModel struct {
 	pickerIndex     int
 	pickerClosed    bool
 
-	initialHistoryPending      bool
-	transcriptQueue            []string
-	transcriptPrinting         bool
-	transcriptResuming         bool
-	transcriptResumeGeneration uint64
-	quitAfterTranscript        bool
-	agents                     chatAgentStore
-	agentBrowser               *chatAgentBrowser
-	pendingAgentInspect        *agentInspectMsg
+	initialHistoryPending bool
+	transcriptQueue       []string
+	transcriptPrinting    bool
+	quitAfterTranscript   bool
+	agents                chatAgentStore
+	agentBrowser          *chatAgentBrowser
+	pendingAgentInspect   *agentInspectMsg
 
 	// pastedTexts stores the original text behind each paste placeholder,
 	// keyed by the exact placeholder string.
@@ -150,59 +144,10 @@ const (
 // paste to be folded into a compact placeholder.
 const pastePlaceholderLineThreshold = 2
 
-var (
-	chatAccentStyle = lipgloss.NewStyle().
-			Foreground(lipglosscompat.AdaptiveColor{Light: lipgloss.Color("25"), Dark: lipgloss.Color("75")}).
-			Bold(true)
-	chatUserLineStyle = lipgloss.NewStyle().
-				Background(lipglosscompat.AdaptiveColor{Light: lipgloss.Color("254"), Dark: lipgloss.Color("#40444B")})
-	chatSecondaryStyle = lipgloss.NewStyle().
-				Foreground(lipglosscompat.AdaptiveColor{Light: lipgloss.Color("239"), Dark: lipgloss.Color("250")})
-	chatMutedStyle = lipgloss.NewStyle().
-			Foreground(lipglosscompat.AdaptiveColor{Light: lipgloss.Color("242"), Dark: lipgloss.Color("245")})
-	chatInputFrameStyle = lipgloss.NewStyle().
-				Border(lipgloss.NormalBorder(), true, false, true, false).
-				BorderForeground(lipglosscompat.AdaptiveColor{Light: lipgloss.Color("242"), Dark: lipgloss.Color("245")})
-	chatWarningStyle = lipgloss.NewStyle().
-				Foreground(lipglosscompat.AdaptiveColor{Light: lipgloss.Color("130"), Dark: lipgloss.Color("214")}).
-				Bold(true)
-	chatSuccessStyle = lipgloss.NewStyle().
-				Foreground(lipglosscompat.AdaptiveColor{Light: lipgloss.Color("28"), Dark: lipgloss.Color("77")})
-	chatErrorStyle = lipgloss.NewStyle().
-			Foreground(lipglosscompat.AdaptiveColor{Light: lipgloss.Color("160"), Dark: lipgloss.Color("203")})
-	chatSpinnerFrames = [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-)
+var chatSpinnerFrames = [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-func newChatTextarea() textarea.Model {
-	ta := textarea.New()
-	ta.ShowLineNumbers = false
-	ta.Placeholder = "Ask a question or describe a task"
-	ta.Prompt = ""
-	ta.SetPromptFunc(inputMarkerWidth, func(info textarea.PromptInfo) string {
-		if info.LineNumber == 0 {
-			return "❯ "
-		}
-		return "  "
-	})
-	styles := ta.Styles()
-	styles.Focused.Prompt = chatAccentStyle
-	styles.Blurred.Prompt = chatAccentStyle
-	styles.Focused.Placeholder = chatMutedStyle
-	styles.Blurred.Placeholder = chatMutedStyle
-	styles.Focused.CursorLine = lipgloss.NewStyle()
-	styles.Blurred.CursorLine = lipgloss.NewStyle()
-	ta.SetStyles(styles)
-	ta.Focus()
-	ta.DynamicHeight = true
-	ta.MinHeight = 1
-	ta.MaxHeight = maxInputHeight
-	// Keep MaxHeight as a viewport cap rather than an input-length limit.
-	ta.MaxContentHeight = 10_000
-	ta.SetWidth(79)
-
-	// Enter submits. Modified Enter and Ctrl+J remain composer newlines.
-	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "alt+enter", "ctrl+j"))
-	return ta
+func newChatTextarea() editor {
+	return editor{placeholder: "Ask a question or describe a task", marker: true, width: 79 - inputMarkerWidth, MaxHeight: maxInputHeight}
 }
 
 func newChatModel(sess *chatSession) *chatModel {
@@ -223,22 +168,21 @@ func newChatModel(sess *chatSession) *chatModel {
 	return m
 }
 
-func (m *chatModel) Init() tea.Cmd {
+func (m *chatModel) Init() tui.Cmd {
 	defer m.syncTermStatus()
 	if m.sharedChat != nil {
 		return m.initShared()
 	}
 	if m.topic.ID != "" {
 		m.initialHistoryPending = true
-		return textarea.Blink
 	}
-	return textarea.Blink
+	return nil
 }
 
-func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
+func (m *chatModel) Update(msg tui.Msg) (model tui.Model, command tui.Cmd) {
 	defer m.syncTermStatus()
 	switch msg.(type) {
-	case tea.KeyPressMsg, tea.PasteMsg:
+	case tui.Key, tui.PasteMsg:
 		m.turnErr = ""
 		m.turnDone = false
 	}
@@ -246,7 +190,7 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 		defer func() {
 			m.save()
 			if tick := m.syncSharedActivity(); tick != nil {
-				command = tea.Batch(command, tick)
+				command = tui.Batch(command, tick)
 			}
 		}()
 	}
@@ -263,10 +207,9 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 			return m, cmd
 		}
 	}
-	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
+	case tui.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
 		m.textarea.MaxHeight = maxInputHeight
@@ -284,7 +227,7 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.PasteMsg:
+	case tui.PasteMsg:
 		if m.approval != nil || m.agentBrowser != nil {
 			return m, nil
 		}
@@ -295,7 +238,7 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 			return m, nil
 		}
 
-	case tea.KeyPressMsg:
+	case tui.Key:
 		keyName := msg.String()
 		if m.agentBrowser != nil {
 			return m, m.updateAgentBrowser(keyName)
@@ -314,9 +257,9 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 			case "ctrl+c", "esc":
 				decision = "n"
 			default:
-				if strings.EqualFold(msg.Key().Text, "y") {
+				if strings.EqualFold(msg.Text, "y") {
 					decision = "y"
-				} else if strings.EqualFold(msg.Key().Text, "n") {
+				} else if strings.EqualFold(msg.Text, "n") {
 					decision = "n"
 				}
 			}
@@ -362,24 +305,6 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 			m.quitConfirmation = false
 		}
 
-		// Some tmux and SSH combinations do not preserve bracketed paste, so
-		// retain the multi-character newline fallback.
-		if text := msg.Key().Text; (strings.Contains(text, "\n") || strings.Contains(text, "\r")) && len(text) > 10 {
-			lines := countPasteLines(text)
-			if lines >= pastePlaceholderLineThreshold {
-				placeholder := fmt.Sprintf("[Pasted text #%d +%d lines]", len(m.pastedTexts)+1, lines)
-				m.pastedTexts[placeholder] = text
-				m.textarea.InsertString(placeholder)
-				return m, nil
-			}
-		}
-
-		if key.Matches(msg, m.textarea.KeyMap.InsertNewline) {
-			var cmd tea.Cmd
-			m.textarea, cmd = m.textarea.Update(msg)
-			return m, cmd
-		}
-
 		switch keyName {
 		case "ctrl+c", "esc":
 			if m.sess != nil && m.sess.cancelForegroundCommand() {
@@ -402,17 +327,17 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 			}
 			if m.quitConfirmation {
 				m.markDeliberateExit()
-				return m, tea.Quit
+				return m, tui.Quit
 			}
 			m.quitConfirmation = true
-			return m, tea.Tick(quitConfirmWindow, func(time.Time) tea.Msg {
+			return m, tui.Tick(quitConfirmWindow, func(time.Time) tui.Msg {
 				return quitConfirmExpiredMsg{}
 			})
 
 		case "ctrl+d":
 			if m.textarea.Value() == "" {
 				m.markDeliberateExit()
-				return m, tea.Quit
+				return m, tui.Quit
 			}
 
 		case "enter":
@@ -423,7 +348,6 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 				if m.historyIdx > 0 {
 					m.historyIdx--
 					m.textarea.SetValue(m.inputHistory[m.historyIdx])
-					m.textarea.CursorEnd()
 				}
 				return m, nil
 			}
@@ -433,7 +357,6 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 				if m.historyIdx < len(m.inputHistory)-1 {
 					m.historyIdx++
 					m.textarea.SetValue(m.inputHistory[m.historyIdx])
-					m.textarea.CursorEnd()
 				} else if m.historyIdx == len(m.inputHistory)-1 {
 					m.historyIdx = len(m.inputHistory)
 					m.textarea.Reset()
@@ -458,14 +381,12 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 			if msg.progress != nil {
 				m.thinkingProgress = msg.progress
 			}
-			m.textarea.Focus()
 			if !wasThinking {
 				return m, activityTick()
 			}
 			return m, nil
 		}
 		m.clearThinking()
-		m.textarea.Focus()
 		return m, nil
 
 	case activityTickMsg:
@@ -493,7 +414,6 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 		m.approval = nil
 		m.approvalResolving = false
 		m.approvalScroll = 0
-		m.textarea.Focus()
 		return m, nil
 
 	case quitConfirmExpiredMsg:
@@ -509,7 +429,7 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 			m.transcriptQueue = m.transcriptQueue[1:]
 		}
 		if len(m.transcriptQueue) == 0 && m.quitAfterTranscript {
-			return m, tea.Quit
+			return m, tui.Quit
 		}
 		if pending := m.pendingAgentInspect; pending != nil {
 			m.pendingAgentInspect = nil
@@ -523,13 +443,6 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 	case agentInspectTickMsg:
 		if m.agentBrowser != nil {
 			return m, agentInspectTick()
-		}
-		return m, nil
-
-	case agentInspectClosedMsg:
-		if msg.generation == m.transcriptResumeGeneration {
-			m.transcriptResuming = false
-			return m, m.startTranscriptPrint()
 		}
 		return m, nil
 
@@ -566,22 +479,20 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 	}
 
 	before := m.textarea.Value()
-	var cmd tea.Cmd
-	m.textarea, cmd = m.textarea.Update(msg)
+	m.textarea.update(msg)
 	if m.textarea.Value() != before {
 		m.pickerClosed = false
 		m.pickerIndex = 0
 		if m.sharedChat != nil && m.skillsError != "" && !m.skillsLoading && strings.Contains(m.textarea.Value(), "$") {
-			cmds = append(cmds, m.loadSharedSettings())
+			return m, m.loadSharedSettings()
 		}
 	}
-	cmds = append(cmds, cmd)
-	return m, tea.Batch(cmds...)
+	return m, nil
 }
 
 // View renders only the fixed bottom surface. At normal heights, the leading
 // blank row separates it from transcript content printed into scrollback.
-func (m *chatModel) View() tea.View {
+func (m *chatModel) View() tui.View {
 	if m.listing {
 		return m.viewTopics()
 	}
@@ -593,7 +504,7 @@ func (m *chatModel) View() tea.View {
 	}
 	if m.approval != nil {
 		lines := []string{""}
-		return tea.NewView(strings.Join(append(lines, m.renderApproval()...), "\n"))
+		return tui.View{Content: strings.Join(append(lines, m.renderApproval()...), "\n")}
 	}
 	composer := strings.Split(renderChatTextarea(m.textarea), "\n")
 	if m.height > 0 && (m.height < 4 || (m.thinking && len(composer)+2 > m.height)) {
@@ -644,14 +555,14 @@ func (m *chatModel) View() tea.View {
 }
 
 // fitView clips by terminal cells, not bytes, without breaking ANSI sequences.
-func (m *chatModel) fitView(lines []string) tea.View {
+func (m *chatModel) fitView(lines []string) tui.View {
 	if len(lines) > m.height {
 		lines = lines[:m.height]
 	}
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, m.width, "…")
 	}
-	return tea.NewView(strings.Join(lines, "\n"))
+	return tui.View{Content: strings.Join(lines, "\n")}
 }
 func (m *chatModel) contentWidth() int {
 	if m.width <= 1 {
@@ -660,31 +571,14 @@ func (m *chatModel) contentWidth() int {
 	return max(10, m.width-1)
 }
 
-func renderChatTextarea(input textarea.Model) string {
-	view := input.View()
-	ranges := chatInputHighlightRanges(view, input.Value())
-	if len(ranges) > 0 {
-		cursorStart, cursorEnd, cursorVisible := chatInputCursorRange(view)
-		visible := make([]lipgloss.Range, 0, len(ranges)+1)
-		for _, highlight := range ranges {
-			if !cursorVisible || cursorEnd <= highlight.Start || cursorStart >= highlight.End {
-				visible = append(visible, highlight)
-				continue
-			}
-			if highlight.Start < cursorStart {
-				visible = append(visible, lipgloss.NewRange(highlight.Start, cursorStart, highlight.Style))
-			}
-			if cursorEnd < highlight.End {
-				visible = append(visible, lipgloss.NewRange(cursorEnd, highlight.End, highlight.Style))
-			}
-		}
-		ranges = visible
-		view = lipgloss.StyleRanges(view, ranges...)
-	}
-	return chatInputFrameStyle.Render(view)
+func renderChatTextarea(input editor) string {
+	border := chatMutedStyle.Render(strings.Repeat("─", input.Width()+inputMarkerWidth))
+	return border + "\n" + input.View() + "\n" + border
 }
 
-func chatInputHighlightRanges(view string, input string) []lipgloss.Range {
+type highlightRange struct{ Start, End int }
+
+func chatInputHighlightRanges(view string, input string) []highlightRange {
 	plain := ansi.Strip(view)
 	referenceNames := caprefs.Names(input)
 	tokens := make([]string, 0, 1+len(referenceNames))
@@ -696,7 +590,7 @@ func chatInputHighlightRanges(view string, input string) []lipgloss.Range {
 	}
 	sort.SliceStable(tokens, func(i, j int) bool { return len(tokens[i]) > len(tokens[j]) })
 
-	ranges := make([]lipgloss.Range, 0, len(tokens))
+	ranges := make([]highlightRange, 0, len(tokens))
 	for _, token := range tokens {
 		searchFrom := 0
 		for searchFrom < len(plain) {
@@ -715,7 +609,7 @@ func chatInputHighlightRanges(view string, input string) []lipgloss.Range {
 				}
 			}
 			if !overlaps {
-				ranges = append(ranges, lipgloss.NewRange(start, end, chatAccentStyle))
+				ranges = append(ranges, highlightRange{start, end})
 			}
 			searchFrom = match + len(token)
 			if strings.HasPrefix(token, "/") {
@@ -727,26 +621,6 @@ func chatInputHighlightRanges(view string, input string) []lipgloss.Range {
 	return ranges
 }
 
-func chatInputCursorRange(view string) (int, int, bool) {
-	const reverseVideo = "\x1b[7m"
-	startByte := strings.Index(view, reverseVideo)
-	if startByte < 0 {
-		return 0, 0, false
-	}
-	contentStart := startByte + len(reverseVideo)
-	contentEnd := strings.Index(view[contentStart:], "\x1b[0m")
-	if contentEnd < 0 {
-		return 0, 0, false
-	}
-	contentEnd += contentStart
-	width := ansi.StringWidth(view[contentStart:contentEnd])
-	if width == 0 {
-		return 0, 0, false
-	}
-	start := ansi.StringWidth(view[:startByte])
-	return start, start + width, true
-}
-
 func wrapChatTranscript(text string, terminalWidth int) string {
 	if terminalWidth <= 1 {
 		return text
@@ -754,31 +628,18 @@ func wrapChatTranscript(text string, terminalWidth int) string {
 	return ansi.Hardwrap(text, terminalWidth-1, false)
 }
 
-func (m *chatModel) enqueueTranscript(text string) tea.Cmd {
+func (m *chatModel) enqueueTranscript(text string) tui.Cmd {
 	m.transcriptQueue = append(m.transcriptQueue, text)
 	return m.startTranscriptPrint()
 }
 
-func (m *chatModel) startTranscriptPrint() tea.Cmd {
-	if len(m.transcriptQueue) == 0 || m.transcriptPrinting || m.transcriptResuming || m.agentBrowser != nil {
+func (m *chatModel) startTranscriptPrint() tui.Cmd {
+	if len(m.transcriptQueue) == 0 || m.transcriptPrinting || m.agentBrowser != nil {
 		return nil
 	}
 	m.transcriptPrinting = true
 	text := wrapChatTranscript(m.transcriptQueue[0], m.width)
-	// Bubble Tea inserts transcript output by moving within the visible screen.
-	// A block taller than the terminal clamps that cursor movement and displaces
-	// the live view. Insert one physical line at a time, keeping the block queued
-	// until every line has been printed.
-	lines := strings.Split(text, "\n")
-	cmds := make([]tea.Cmd, 0, len(lines)+1)
-	for _, line := range lines {
-		if line == "" {
-			line = " " // Bubble Tea skips empty strings rather than inserting a row.
-		}
-		cmds = append(cmds, tea.Println(line))
-	}
-	cmds = append(cmds, func() tea.Msg { return transcriptPrintedMsg{} })
-	return tea.Sequence(cmds...)
+	return func() tui.Msg { return tui.Print{Text: text, Done: transcriptPrintedMsg{}} }
 }
 
 func (m *chatModel) clearThinking() {
@@ -875,17 +736,17 @@ func (m *chatModel) historyBrowsable() bool {
 }
 
 func (m *chatModel) atTextareaTop() bool {
-	info := m.textarea.LineInfo()
-	return m.textarea.Line() == 0 && info.RowOffset == 0
+	_, row := m.textarea.layout()
+	return row == 0
 }
 
 func (m *chatModel) atTextareaBottom() bool {
-	info := m.textarea.LineInfo()
-	return m.textarea.Line() == m.textarea.LineCount()-1 && info.RowOffset >= info.Height-1
+	rows, row := m.textarea.layout()
+	return row == len(rows)-1
 }
 
-func activityTick() tea.Cmd {
-	return tea.Tick(activityRefresh, func(now time.Time) tea.Msg {
+func activityTick() tui.Cmd {
+	return tui.Tick(activityRefresh, func(now time.Time) tui.Msg {
 		return activityTickMsg(now)
 	})
 }
@@ -972,7 +833,7 @@ func formatSubmittedInput(input string, width int) string {
 	out := make([]string, 0, strings.Count(input, "\n")+3)
 	blank := chatUserLineStyle.Render(strings.Repeat(" ", max(1, width)))
 	out = append(out, blank)
-	markerStyle := chatAccentStyle.Background(chatUserLineStyle.GetBackground())
+	markerStyle := style(chatAccentStyle + ";" + chatUserLineStyle)
 	contentWidth := width - inputMarkerWidth
 	for i, line := range strings.Split(input, "\n") {
 		prefix := "  "
@@ -1003,7 +864,7 @@ func formatSubmittedInput(input string, width int) string {
 	return strings.Join(out, "\n") + "\n"
 }
 
-func (m *chatModel) submitInput(value string) tea.Cmd {
+func (m *chatModel) submitInput(value string) tui.Cmd {
 	raw := strings.TrimSpace(value)
 	if raw == "" {
 		m.textarea.Reset()
@@ -1013,7 +874,7 @@ func (m *chatModel) submitInput(value string) tea.Cmd {
 	if m.sharedChat != nil {
 		m.pickerClosed = false
 		m.pickerIndex = 0
-		var cmd tea.Cmd
+		var cmd tui.Cmd
 		localCommand := false
 		if strings.HasPrefix(raw, "/") {
 			name, _ := chatcommands.ParseCommand(expanded)
@@ -1075,7 +936,7 @@ func (m *chatModel) picker() chatPicker {
 		picker.submitOnEnter = true
 	} else if len(m.skillItems) > 0 {
 		runes := []rune(input)
-		cursor := min(len(runes), textareaCursorOffset(m.textarea))
+		cursor := min(len(runes), m.textarea.pos)
 		start := cursor
 		for start > 0 && !unicode.IsSpace(runes[start-1]) {
 			start--
@@ -1114,18 +975,6 @@ func (m *chatModel) picker() chatPicker {
 	return picker
 }
 
-func textareaCursorOffset(ta textarea.Model) int {
-	lines := strings.Split(ta.Value(), "\n")
-	row := min(max(0, ta.Line()), len(lines)-1)
-	offset := 0
-	for i := 0; i < row; i++ {
-		offset += len([]rune(lines[i])) + 1
-	}
-	lineInfo := ta.LineInfo()
-	column := min(len([]rune(lines[row])), lineInfo.StartColumn+lineInfo.ColumnOffset)
-	return offset + column
-}
-
 func (m *chatModel) applyPickerItem(picker chatPicker) {
 	if m.pickerIndex < 0 || m.pickerIndex >= len(picker.items) {
 		return
@@ -1148,23 +997,7 @@ func (m *chatModel) applyPickerItem(picker chatPicker) {
 	next = append(next, runes[end:]...)
 	m.textarea.SetValue(string(next))
 
-	targetRow := 0
-	targetColumn := 0
-	for _, r := range next[:cursor] {
-		if r == '\n' {
-			targetRow++
-			targetColumn = 0
-		} else {
-			targetColumn++
-		}
-	}
-	for m.textarea.Line() > targetRow {
-		m.textarea.CursorUp()
-	}
-	for m.textarea.Line() < targetRow {
-		m.textarea.CursorDown()
-	}
-	m.textarea.SetCursorColumn(targetColumn)
+	m.textarea.pos = cursor
 	m.pickerIndex = 0
 }
 

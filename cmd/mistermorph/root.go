@@ -81,7 +81,7 @@ func newRootRuntime() *rootRuntime {
 		PersistentPreRunE: runRootPreflight,
 	}
 
-	cmd.PersistentFlags().String("config", "", "Config file path (optional). Without it, the config is in agent.db in the state folder.")
+	cmd.PersistentFlags().String("config", "", "YAML config file path (optional). Without it, the config is in agent.db in the state folder.")
 	_ = viper.BindPFlag("config", cmd.PersistentFlags().Lookup("config"))
 	cmd.PersistentFlags().String("state-dir", "", "State folder (default $MISTER_MORPH_FILE_STATE_DIR, else ~/.morph).")
 	_ = viper.BindPFlag("file_state_dir", cmd.PersistentFlags().Lookup("state-dir"))
@@ -219,6 +219,7 @@ func newRootRuntime() *rootRuntime {
 	cmd.AddCommand(consolecmd.New(version))
 	cmd.AddCommand(relaycmd.New())
 	cmd.AddCommand(newInstallCmd())
+	cmd.AddCommand(newSetupCmd())
 	cmd.AddCommand(statecmd.New())
 	cmd.AddCommand(configcmd.New())
 	cmd.AddCommand(newVersionCmd())
@@ -317,7 +318,10 @@ func loadRootConfig(cmd *cobra.Command) error {
 			rootConfigSecretOverrides(cmd),
 			warnf,
 		); err != nil {
-			if !explicit && os.IsNotExist(err) {
+			if (!explicit || cmd != nil && cmd.CommandPath() == "morph setup") && os.IsNotExist(err) {
+				if err := configutil.ValidateConfigPath(cfgFile); err != nil {
+					return err
+				}
 				viper.Set("config", cfgFile)
 				return validateWorkspaceDir()
 			}

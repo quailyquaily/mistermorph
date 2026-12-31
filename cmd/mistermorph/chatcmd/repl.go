@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/guard"
 	runtimecore "github.com/quailyquaily/mistermorph/internal/channelruntime/core"
@@ -25,20 +24,21 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/solo"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
 // programWriter keeps partial lines between writes and forwards each complete
-// block to Bubble Tea. Keeping the block intact prevents a multi-line tool
+// block to the TUI. Keeping the block intact prevents a multi-line tool
 // record from being interleaved with other transcript output.
 type programWriter struct {
-	p        *tea.Program
+	p        *tui.Program
 	fallback io.Writer
 	mu       sync.Mutex
 	buffer   strings.Builder
 }
 
-func (w *programWriter) setProgram(p *tea.Program) {
+func (w *programWriter) setProgram(p *tui.Program) {
 	w.mu.Lock()
 	w.p = p
 	w.mu.Unlock()
@@ -58,20 +58,15 @@ func (w *programWriter) Write(p []byte) (int, error) {
 	data := w.buffer.String()
 
 	if idx := strings.LastIndexByte(data, '\n'); idx >= 0 {
-		// Exclude the final newline because tea.Println supplies it. Any earlier
+		// Exclude the final newline because transcript output supplies it. Any earlier
 		// newlines remain part of the same atomic transcript block.
-		safeSend(w.p, tuiOutputMsg{output: data[:idx]})
+		w.p.Send(tuiOutputMsg{output: data[:idx]})
 		data = data[idx+1:]
 	}
 
 	w.buffer.Reset()
 	w.buffer.WriteString(data)
 	return len(p), nil
-}
-
-func safeSend(p *tea.Program, msg tea.Msg) {
-	defer func() { recover() }()
-	p.Send(msg)
 }
 
 type activeChatTurn struct {
@@ -233,7 +228,7 @@ func startChatTurn(
 	}()
 }
 
-func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) error {
+func runREPL(sess *chatSession, model *chatModel, options ...func(*tui.Program)) error {
 	if sess.sharedTopics != nil && sess.topicID != "" {
 		view, err := sess.localHistory("")
 		if err != nil {
@@ -249,12 +244,14 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 	if rootCtx == nil {
 		rootCtx = context.Background()
 	}
-	options = append([]tea.ProgramOption{tea.WithInput(sess.cmd.InOrStdin()), tea.WithOutput(sess.cmd.OutOrStdout()), tea.WithContext(rootCtx)}, options...)
-	p := tea.NewProgram(model, options...)
+	p := tui.NewProgram(rootCtx, model, sess.cmd.InOrStdin(), sess.cmd.OutOrStdout())
+	for _, opt := range options {
+		opt(p)
+	}
 
 	printChatSessionHeader(sess.cmd.OutOrStdout(), strings.TrimSpace(sess.mainCfg.Provider), strings.TrimSpace(sess.mainCfg.Model), sess.workspaceDir, sess.version)
 
-	sess.sendMsg = func(msg any) { safeSend(p, msg) }
+	sess.sendMsg = p.Send
 	prompter := newLocalPrompter(sess.sendMsg)
 	sess.setWriter(&programWriter{p: p})
 	if sess.logWriter != nil {
@@ -280,7 +277,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 		if model.agents.HandleRetry(retryCtx, event) {
 			return
 		}
-		safeSend(p, tuiOutputMsg{output: chatSecondaryStyle.Render("↻ " + event.StatusText())})
+		p.Send(tuiOutputMsg{output: chatSecondaryStyle.Render("↻ " + event.StatusText())})
 	})
 	processorDone := make(chan struct{})
 
@@ -297,10 +294,10 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 			}
 			cleanupPreparedChatTurn(sess, approval.turn)
 			if err := sess.recordLocalResult(chatTurnResult{turn: approval.turn, final: &agent.Final{Output: output}, err: context.Canceled}); err != nil {
-				safeSend(p, agentResultMsg{err: err})
+				p.Send(agentResultMsg{err: err})
 			}
-			safeSend(p, approvalClearedMsg{})
-			safeSend(p, agentResultMsg{output: output})
+			p.Send(approvalClearedMsg{})
+			p.Send(agentResultMsg{output: output})
 			if approval.turn != nil && !approval.turn.contextCompactionOnly {
 				history = append(history,
 					llm.Message{Role: "user", Content: approval.turn.runInput},
@@ -345,12 +342,12 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 				return
 			case result := <-resultCh:
 				if err := sess.recordLocalResult(result); err != nil {
-					safeSend(p, agentResultMsg{err: fmt.Errorf("save shared history: %w", err)})
+					p.Send(agentResultMsg{err: fmt.Errorf("save shared history: %w", err)})
 				}
 				if active == result.turn {
 					active = nil
 				}
-				safeSend(p, sessionStatusMsg{status: chatSessionStatusFromSession(sess)})
+				p.Send(sessionStatusMsg{status: chatSessionStatusFromSession(sess)})
 				if result.turn != nil {
 					if result.turn.timeoutCancel != nil {
 						result.turn.timeoutCancel()
@@ -377,21 +374,21 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					if errors.Is(result.cause, runtimecontrol.ErrStoppedByUser) ||
 						(result.turn != nil && result.turn.stopAcknowledged && errors.Is(result.err, context.Canceled)) {
 						if shouldSendChatStopFeedback(result) {
-							safeSend(p, agentResultMsg{output: runtimecontrol.StopFeedback(true)})
+							p.Send(agentResultMsg{output: runtimecontrol.StopFeedback(true)})
 						} else {
-							safeSend(p, thinkingMsg{on: false})
+							p.Send(thinkingMsg{on: false})
 						}
 						continue
 					}
 					if errors.Is(result.err, context.Canceled) {
-						safeSend(p, agentResultMsg{err: result.err})
+						p.Send(agentResultMsg{err: result.err})
 						continue
 					}
 					displayErr := strings.TrimSpace(outputfmt.FormatErrorForDisplay(result.err))
 					if displayErr == "" {
 						displayErr = strings.TrimSpace(result.err.Error())
 					}
-					safeSend(p, agentResultMsg{err: errors.New(displayErr)})
+					p.Send(agentResultMsg{err: errors.New(displayErr)})
 					continue
 				}
 
@@ -400,17 +397,17 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					if approvalErr != nil {
 						cleanupPreparedChatTurn(sess, result.turn)
 						approvalErr = errors.Join(approvalErr, sess.recordLocalResult(chatTurnResult{turn: result.turn, err: approvalErr, runCtx: result.runCtx}))
-						safeSend(p, agentResultMsg{err: approvalErr})
+						p.Send(agentResultMsg{err: approvalErr})
 						continue
 					}
 					pending = &pendingChatApproval{id: approvalID, record: record, turn: result.turn}
-					safeSend(p, approvalMsg{record: record})
+					p.Send(approvalMsg{record: record})
 					continue
 				}
 
 				rawOutput := formatRawChatHistoryOutput(result.final)
 				displayOutput := formatChatOutput(result.final)
-				safeSend(p, agentResultMsg{output: displayOutput, turnDone: true})
+				p.Send(agentResultMsg{output: displayOutput, turnDone: true})
 
 				runInput := ""
 				contextCompactionOnly := false
@@ -475,7 +472,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 				// main agent, an approval or a new turn.
 				if command == chatSteerCommand {
 					text, err := sess.steerChildCommand(active, args, model.agents.snapshot())
-					safeSend(p, agentResultMsg{output: text, err: err, keepThinking: active != nil})
+					p.Send(agentResultMsg{output: text, err: err, keepThinking: active != nil})
 					continue
 				}
 				// Inspection remains available during execution and approvals; it
@@ -488,7 +485,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 				case "/exit", "/quit":
 					// Quit the UI first. Its return cancels the session, and the
 					// ctx.Done branch joins the active turn and clears approvals.
-					safeSend(p, quitMsg{})
+					p.Send(quitMsg{})
 					continue
 				}
 				if active != nil || pending != nil {
@@ -496,15 +493,15 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					if readOnly {
 						result, _, err := reg.Dispatch(ctx, input)
 						if err != nil {
-							safeSend(p, agentResultMsg{err: err, keepThinking: active != nil})
+							p.Send(agentResultMsg{err: err, keepThinking: active != nil})
 						} else if result != nil && result.Reply != "" {
-							safeSend(p, agentResultMsg{output: formatChatCommandOutput(input, result.Reply, reg), keepThinking: active != nil})
+							p.Send(agentResultMsg{output: formatChatCommandOutput(input, result.Reply, reg), keepThinking: active != nil})
 						}
 						continue
 					}
 					switch command {
 					case "/topic", "/workspace", chatcommands.CommandClear, chatcommands.CommandReset, "/models", "/init", "/update", "/ctx":
-						safeSend(p, agentResultMsg{err: fmt.Errorf("wait for the current turn or approval to finish before using %s", command), keepThinking: active != nil})
+						p.Send(agentResultMsg{err: fmt.Errorf("wait for the current turn or approval to finish before using %s", command), keepThinking: active != nil})
 						continue
 					}
 				}
@@ -522,7 +519,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 						time.Now().UTC(),
 					)
 					if decision == chatApprovalUndecided {
-						safeSend(p, agentResultMsg{output: "An approval is pending. Enter /approve or y to continue; /deny or n to cancel."})
+						p.Send(agentResultMsg{output: "An approval is pending. Enter /approve or y to continue; /deny or n to cancel."})
 						continue
 					}
 					if approvalErr != nil {
@@ -530,9 +527,9 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 							cleanupPreparedChatTurn(sess, pending.turn)
 							approvalErr = errors.Join(approvalErr, sess.recordLocalResult(chatTurnResult{turn: pending.turn, err: approvalErr}))
 							pending = nil
-							safeSend(p, approvalClearedMsg{})
+							p.Send(approvalClearedMsg{})
 						}
-						safeSend(p, agentResultMsg{err: approvalErr})
+						p.Send(agentResultMsg{err: approvalErr})
 						continue
 					}
 					if decision == chatApprovalExpired {
@@ -552,9 +549,9 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					currentTurn := approval.turn
 					if currentTurn == nil || currentTurn.prepared == nil || currentTurn.prepared.Engine == nil {
 						cleanupPreparedChatTurn(sess, currentTurn)
-						safeSend(p, approvalClearedMsg{})
+						p.Send(approvalClearedMsg{})
 						err := errors.New("approval resume state is unavailable")
-						safeSend(p, agentResultMsg{err: errors.Join(err, sess.recordLocalResult(chatTurnResult{turn: currentTurn, err: err}))})
+						p.Send(agentResultMsg{err: errors.Join(err, sess.recordLocalResult(chatTurnResult{turn: currentTurn, err: err}))})
 						continue
 					}
 					if currentTurn.sharedTask != nil {
@@ -565,8 +562,8 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 						})
 						if err != nil {
 							cleanupPreparedChatTurn(sess, currentTurn)
-							safeSend(p, approvalClearedMsg{})
-							safeSend(p, agentResultMsg{err: errors.Join(err, sess.recordLocalResult(chatTurnResult{turn: currentTurn, err: err}))})
+							p.Send(approvalClearedMsg{})
+							p.Send(agentResultMsg{err: errors.Join(err, sess.recordLocalResult(chatTurnResult{turn: currentTurn, err: err}))})
 							continue
 						}
 					}
@@ -581,7 +578,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					})
 					resumeCtx = withLocalPrompts(resumeCtx, prompter)
 					resumeCtx = taskruntime.WithContextCompactionNotification(resumeCtx, sess.logger, func(_ context.Context, _ agent.Event, text string) error {
-						safeSend(p, agentResultMsg{output: text, keepThinking: true})
+						p.Send(agentResultMsg{output: text, keepThinking: true})
 						return nil
 					})
 					steerQueue := runtimecontrol.NewSteerQueue(0)
@@ -593,9 +590,9 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 						sess.attachTurnSteering(ctx, currentTurn, steerQueue, stopCancel, nil, currentTurn.prepared.Route, currentTurn.prepared.Model)
 					}
 					active = currentTurn
-					safeSend(p, thinkingMsg{on: true})
-					safeSend(p, approvalClearedMsg{})
-					safeSend(p, agentResultMsg{output: formatChatApprovalOutcome("Approved", approval.record) + ". Resuming task.", keepThinking: true})
+					p.Send(thinkingMsg{on: true})
+					p.Send(approvalClearedMsg{})
+					p.Send(agentResultMsg{output: formatChatApprovalOutcome("Approved", approval.record) + ". Resuming task.", keepThinking: true})
 
 					startChatTurn(sess, currentTurn, resumeCtx, resultCh, func(resumeCtx context.Context) (*agent.Final, *agent.Context, error) {
 						prepared := currentTurn.prepared
@@ -615,17 +612,17 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					cmdWord, _ := chatcommands.ParseCommand(input)
 					if chatcommands.NormalizeCommand(cmdWord) == "/stop" {
 						active.requestStop()
-						safeSend(p, agentResultMsg{output: runtimecontrol.StopFeedback(true), keepThinking: true})
+						p.Send(agentResultMsg{output: runtimecontrol.StopFeedback(true), keepThinking: true})
 						continue
 					}
 					if contextCompactionOnly {
-						safeSend(p, agentResultMsg{output: "Wait for the current turn to finish before running /ctx compact.", keepThinking: true})
+						p.Send(agentResultMsg{output: "Wait for the current turn to finish before running /ctx compact.", keepThinking: true})
 						continue
 					}
 					if err := sess.steerActiveTurn(active, input, func(text string) {
-						safeSend(p, agentResultMsg{output: text, keepThinking: true})
+						p.Send(agentResultMsg{output: text, keepThinking: true})
 					}); err != nil {
-						safeSend(p, agentResultMsg{err: err, keepThinking: true})
+						p.Send(agentResultMsg{err: err, keepThinking: true})
 					}
 					continue
 				}
@@ -635,18 +632,18 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 				if cmd != "" && !contextCompactionOnly {
 					result, handled, err := reg.Dispatch(ctx, input)
 					if err != nil {
-						safeSend(p, agentResultMsg{err: err, commandError: true})
+						p.Send(agentResultMsg{err: err, commandError: true})
 						continue
 					}
 					if handled {
 						if result != nil && result.Quit {
-							safeSend(p, quitMsg{})
+							p.Send(quitMsg{})
 							return
 						}
 						if result != nil && result.Reply != "" {
-							safeSend(p, agentResultMsg{output: formatChatCommandOutput(input, result.Reply, reg)})
+							p.Send(agentResultMsg{output: formatChatCommandOutput(input, result.Reply, reg)})
 						}
-						safeSend(p, sessionStatusMsg{status: chatSessionStatusFromSession(sess)})
+						p.Send(sessionStatusMsg{status: chatSessionStatusFromSession(sess)})
 						continue
 					}
 				}
@@ -660,7 +657,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					routePurpose = llmutil.RoutePurposeThink
 					reasoningEffort = llmutil.ReasoningEffortXHigh
 					if runInput == "" {
-						safeSend(p, agentResultMsg{err: errors.New("empty task")})
+						p.Send(agentResultMsg{err: errors.New("empty task")})
 						continue
 					}
 				}
@@ -668,17 +665,17 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 				currentTurn := &activeChatTurn{runInput: runInput, runID: runID, contextCompactionOnly: contextCompactionOnly}
 				failTurn := func(err error) {
 					err = errors.Join(err, sess.recordLocalResult(chatTurnResult{turn: currentTurn, err: err}))
-					safeSend(p, agentResultMsg{err: err})
+					p.Send(agentResultMsg{err: err})
 				}
 				userBoundary := "chat:v1:" + runID + ":user"
 				if sess.sharedTopics != nil {
 					task, err := sess.startLocalTask(runID, input)
 					if err != nil {
-						safeSend(p, agentResultMsg{err: err})
+						p.Send(agentResultMsg{err: err})
 						continue
 					}
 					currentTurn.sharedTask = &task
-					safeSend(p, sessionStatusMsg{status: chatSessionStatusFromSession(sess)})
+					p.Send(sessionStatusMsg{status: chatSessionStatusFromSession(sess)})
 					history, historyBoundaries, userBoundary, err = sess.localTopicHistory(task)
 					if err != nil {
 						failTurn(err)
@@ -724,7 +721,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 				// Before the engine is prepared: ask_user is registered from this context.
 				turnCtx = withLocalPrompts(turnCtx, prompter)
 				turnCtx = taskruntime.WithContextCompactionNotification(turnCtx, sess.logger, func(_ context.Context, _ agent.Event, text string) error {
-					safeSend(p, agentResultMsg{output: text, keepThinking: true})
+					p.Send(agentResultMsg{output: text, keepThinking: true})
 					return nil
 				})
 				prepared, err := sess.prepareRuntimeForTaskRoute(turnCtx, runInput, routePurpose, reasoningEffort, runID)
@@ -734,7 +731,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					failTurn(err)
 					continue
 				}
-				safeSend(p, thinkingMsg{on: true})
+				p.Send(thinkingMsg{on: true})
 
 				steerQueue := runtimecontrol.NewSteerQueue(0)
 				currentTurn.cancel, currentTurn.timeoutCancel = stopCancel, timeoutCancel
@@ -763,7 +760,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 		}
 	}()
 
-	_, err := p.Run()
+	err := p.Run()
 	cancel()
 	<-processorDone
 	return err

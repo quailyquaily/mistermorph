@@ -304,7 +304,7 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 			writeSettingsError(w, settingsErrorStatus(err), err.Error())
 			return
 		}
-		withLastModels(r.Context(), &view)
+		FillLastModels(r.Context(), &view)
 		writeSettingsJSON(w, http.StatusOK, view)
 	case http.MethodPut:
 		current, err := h.owner.View(r.Context())
@@ -336,7 +336,7 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view.OK = true
-		withLastModels(r.Context(), &view)
+		FillLastModels(r.Context(), &view)
 		writeSettingsJSON(w, http.StatusOK, view)
 	default:
 		w.Header().Set("Allow", "GET, PUT")
@@ -344,9 +344,9 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// withLastModels adds the models and API bases last set per provider to a view. They are a
+// FillLastModels adds the models and API bases last set per provider to a view. They are a
 // convenience of the form: a read that fails leaves them out.
-func withLastModels(ctx context.Context, view *AgentSettingsView) {
+func FillLastModels(ctx context.Context, view *AgentSettingsView) {
 	path := strings.TrimSpace(view.ConfigPath)
 	if path == "" {
 		return
@@ -465,10 +465,7 @@ func (h *Handler) Test(w http.ResponseWriter, r *http.Request) {
 		writeSettingsError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	settings, err := resolveAgentSettingsTestLLMFromReader(reader, agentSettingsTestRequest{
-		LLM:           req.LLM,
-		TargetProfile: req.TargetProfile,
-	})
+	settings, err := resolveAgentSettingsTestLLMFromReader(reader, req)
 	if err != nil {
 		writeSettingsError(w, http.StatusBadRequest, err.Error())
 		return

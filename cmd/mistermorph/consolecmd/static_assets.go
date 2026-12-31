@@ -2,8 +2,10 @@ package consolecmd
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"io/fs"
 	"mime"
@@ -23,9 +25,8 @@ import (
 // nsh: name.<10 hex>.ext and the browser.<10 hex>/ folder), so those are cached for a year and
 // never revalidated. The rest (index.html, favicons, the manifest) are revalidated on every use:
 // Last-Modified from disk, or an ETag of the content for embedded files, whose modification time
-// is zero. A file with a precompressed sibling (name.br, name.gz, which nsh writes and
-// scripts/stage-console-assets.sh adds for the Vue build) is sent compressed to browsers that
-// accept it: the nsh Console's wasm is 9.5 MB as it is and 2 MB in Brotli.
+// is zero. Embedded assets can be gzip-only. External directories can also
+// provide Brotli or gzip variants alongside the original files.
 
 const staticImmutableCacheControl = "public, max-age=31536000, immutable"
 
@@ -111,16 +112,7 @@ func (s *server) openStatic(rel string) (*staticFile, bool) {
 		}
 		return &staticFile{body: file, modTime: info.ModTime(), close: file.Close}, true
 	}
-	if s.cfg.staticFS == nil {
-		return nil, false
-	}
-	file, _, err := openStaticFSFile(s.cfg.staticFS, rel)
-	if err != nil {
-		return nil, false
-	}
-	defer file.Close()
-	// Embedded files are in memory already; reading one gives a seekable body and its ETag.
-	body, err := io.ReadAll(file)
+	body, err := s.readStaticAsset(rel)
 	if err != nil {
 		return nil, false
 	}
@@ -144,12 +136,26 @@ func (s *server) serveStaticAsset(w http.ResponseWriter, r *http.Request, rel st
 		return false
 	}
 	rel = cleanStaticRel(rel)
-	file, ok := s.openStatic(rel)
-	if !ok {
+	if rel == "" {
 		return false
 	}
+	var file *staticFile
+	var encoding string
+	// Check encoded files first so a gzip client never needs decompression.
+	for _, enc := range staticEncodings(r) {
+		if encoded, ok := s.openStatic(rel + enc.suffix); ok {
+			file, encoding = encoded, enc.name
+			break
+		}
+	}
+	if file == nil {
+		var ok bool
+		file, ok = s.openStatic(rel)
+		if !ok {
+			return false
+		}
+	}
 	defer file.close()
-
 	h := w.Header()
 	ctype := mime.TypeByExtension(path.Ext(rel))
 	if ctype != "" {
@@ -157,25 +163,12 @@ func (s *server) serveStaticAsset(w http.ResponseWriter, r *http.Request, rel st
 	}
 	h.Set("Cache-Control", staticCacheControl(rel))
 	h.Add("Vary", "Accept-Encoding")
-
-	for _, enc := range staticEncodings(r) {
-		encoded, ok := s.openStatic(rel + enc.suffix)
-		if !ok {
-			continue
-		}
-		defer encoded.close()
+	if encoding != "" {
 		if ctype == "" {
-			// Never let ServeContent sniff the compressed bytes.
 			h.Set("Content-Type", "application/octet-stream")
 		}
-		h.Set("Content-Encoding", enc.name)
-		if encoded.etag != "" {
-			h.Set("ETag", encoded.etag)
-		}
-		http.ServeContent(w, r, "", encoded.modTime, encoded.body)
-		return true
+		h.Set("Content-Encoding", encoding)
 	}
-
 	if file.etag != "" {
 		h.Set("ETag", file.etag)
 	}
@@ -197,26 +190,20 @@ func (s *server) readStaticAsset(rel string) ([]byte, error) {
 	if s.cfg.staticFS == nil {
 		return nil, fs.ErrNotExist
 	}
-	return fs.ReadFile(s.cfg.staticFS, rel)
-}
-
-func openStaticFSFile(staticFS fs.FS, rel string) (fs.File, fs.FileInfo, error) {
-	clean := cleanStaticRel(rel)
-	if clean == "" {
-		return nil, nil, fs.ErrNotExist
+	body, err := fs.ReadFile(s.cfg.staticFS, rel)
+	if !errors.Is(err, fs.ErrNotExist) || strings.HasSuffix(rel, ".gz") || strings.HasSuffix(rel, ".br") {
+		return body, err
 	}
-	file, err := staticFS.Open(clean)
+	// Identity clients and internal callers (e.g. PWA icons) need the original bytes.
+	file, err := s.cfg.staticFS.Open(rel + ".gz")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	info, err := file.Stat()
+	defer file.Close()
+	reader, err := gzip.NewReader(file)
 	if err != nil {
-		_ = file.Close()
-		return nil, nil, err
+		return nil, err
 	}
-	if info.IsDir() {
-		_ = file.Close()
-		return nil, nil, fs.ErrNotExist
-	}
-	return file, info, nil
+	defer reader.Close()
+	return io.ReadAll(reader)
 }

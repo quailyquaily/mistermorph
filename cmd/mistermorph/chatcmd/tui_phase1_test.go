@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
@@ -50,7 +50,7 @@ func llmconfigForTUITest() llmconfig.ClientConfig {
 
 func TestChatModelIdleLayoutShowsSessionContext(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(tui.WindowSizeMsg{Width: 80, Height: 24})
 
 	view := m.View().Content
 	for _, want := range []string{"❯ ", "gpt-5.2", "mistermorph", "ctx 18%", "Ctrl+J newline", "/ commands"} {
@@ -65,7 +65,7 @@ func TestChatModelIdleLayoutShowsSessionContext(t *testing.T) {
 
 func TestChatModelRunningLayoutExplainsInputSemantics(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(tui.WindowSizeMsg{Width: 80, Height: 24})
 	m.Update(thinkingMsg{on: true, message: "bash · go test ./..."})
 
 	view := m.View().Content
@@ -81,11 +81,11 @@ func TestChatModelRunningLayoutExplainsInputSemantics(t *testing.T) {
 
 func TestChatModelBottomRowsFitNarrowTerminal(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
-	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	m.Update(tui.WindowSizeMsg{Width: 40, Height: 10})
 	m.Update(thinkingMsg{on: true, message: "bash · a-command-with-a-very-long-target-name"})
 
 	for _, line := range strings.Split(m.View().Content, "\n") {
-		if width := lipgloss.Width(line); width > 39 {
+		if width := ansi.StringWidth(line); width > 39 {
 			t.Fatalf("line width = %d, want <= 39: %q", width, line)
 		}
 	}
@@ -102,19 +102,19 @@ func TestChatModelMultilineArrowsMoveCursorBeforeHistory(t *testing.T) {
 	m.historyIdx = len(m.inputHistory)
 	m.textarea.SetValue("first\nsecond")
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "first\nsecond" {
 		t.Fatalf("Up inside multiline changed value to history entry %q", got)
 	}
-	if got := m.textarea.Line(); got != 0 {
+	if _, got := m.textarea.layout(); got != 0 {
 		t.Fatalf("textarea line after Up = %d, want 0", got)
 	}
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "first\nsecond" {
 		t.Fatalf("Up at top boundary clobbered draft value = %q", got)
 	}
-	if got := m.textarea.Line(); got != 0 {
+	if _, got := m.textarea.layout(); got != 0 {
 		t.Fatalf("textarea line after Up at top = %d, want 0", got)
 	}
 }
@@ -125,7 +125,7 @@ func TestChatModelUpArrowPreservesSingleLineDraft(t *testing.T) {
 	m.historyIdx = len(m.inputHistory)
 	m.textarea.SetValue("draft")
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "draft" {
 		t.Fatalf("Up with single-line draft value = %q, want draft preserved", got)
 	}
@@ -134,7 +134,7 @@ func TestChatModelUpArrowPreservesSingleLineDraft(t *testing.T) {
 	}
 
 	m.textarea.Reset()
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "older" {
 		t.Fatalf("Up with empty buffer value = %q, want older history", got)
 	}
@@ -146,13 +146,13 @@ func TestChatModelHistoryBrowsingStopsAfterEdit(t *testing.T) {
 	m.historyIdx = len(m.inputHistory)
 	m.textarea.Reset()
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "second" {
 		t.Fatalf("Up value = %q, want second", got)
 	}
 	m.textarea.SetValue("second edited")
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "second edited" {
 		t.Fatalf("Up after edit value = %q, want edited buffer preserved", got)
 	}
@@ -161,7 +161,7 @@ func TestChatModelHistoryBrowsingStopsAfterEdit(t *testing.T) {
 	}
 
 	m.textarea.SetValue("second")
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "first" {
 		t.Fatalf("Up after restoring entry value = %q, want first", got)
 	}
@@ -173,24 +173,24 @@ func TestChatModelHistoryBrowsingContinuesAfterClearingRecalledEntry(t *testing.
 	m.historyIdx = len(m.inputHistory)
 	m.textarea.Reset()
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "second" {
 		t.Fatalf("Up value = %q, want second", got)
 	}
 
 	// The user deletes the recalled entry entirely; browsing must continue.
 	m.textarea.Reset()
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	m.Update(tui.Key{Code: tui.KeyUp})
 	if got := m.textarea.Value(); got != "first" {
 		t.Fatalf("Up after clearing value = %q, want first", got)
 	}
 
 	// Down walks back to the empty end of history.
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m.Update(tui.Key{Code: tui.KeyDown})
 	if got := m.textarea.Value(); got != "second" {
 		t.Fatalf("Down value = %q, want second", got)
 	}
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m.Update(tui.Key{Code: tui.KeyDown})
 	if got := m.textarea.Value(); got != "" {
 		t.Fatalf("Down at end value = %q, want empty buffer", got)
 	}
@@ -202,7 +202,7 @@ func TestChatModelHistoryBrowsingContinuesAfterClearingRecalledEntry(t *testing.
 func TestChatModelCtrlJInsertsNewline(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 	m.textarea.SetValue("first")
-	m.Update(tea.KeyPressMsg(tea.Key{Code: 'j', Mod: tea.ModCtrl}))
+	m.Update(tui.Key{Code: 'j', Mod: tui.ModCtrl})
 	if got := m.textarea.Value(); got != "first\n" {
 		t.Fatalf("Ctrl+J value = %q, want newline", got)
 	}
@@ -211,7 +211,7 @@ func TestChatModelCtrlJInsertsNewline(t *testing.T) {
 func TestChatModelShiftEnterInsertsNewline(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 	m.textarea.SetValue("first")
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter, Mod: tea.ModShift}))
+	m.Update(tui.Key{Code: tui.KeyEnter, Mod: tui.ModShift})
 	if got := m.textarea.Value(); got != "first\n" {
 		t.Fatalf("Shift+Enter value = %q, want newline", got)
 	}
@@ -221,7 +221,7 @@ func TestChatModelCtrlCClearsDraftBeforeExit(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 	m.textarea.SetValue("draft")
 
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}))
+	_, cmd := m.Update(tui.Key{Code: 'c', Mod: tui.ModCtrl})
 	if cmd != nil {
 		t.Fatalf("Ctrl+C with draft returned quit command")
 	}
@@ -233,7 +233,7 @@ func TestChatModelCtrlCClearsDraftBeforeExit(t *testing.T) {
 func TestChatModelEmptyCtrlCRequiresConfirmation(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
 
-	_, first := m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}))
+	_, first := m.Update(tui.Key{Code: 'c', Mod: tui.ModCtrl})
 	if first == nil {
 		t.Fatal("first empty Ctrl+C should schedule confirmation expiry")
 	}
@@ -241,23 +241,23 @@ func TestChatModelEmptyCtrlCRequiresConfirmation(t *testing.T) {
 		t.Fatalf("first empty Ctrl+C did not show confirmation:\n%s", view)
 	}
 
-	_, second := m.Update(tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl}))
+	_, second := m.Update(tui.Key{Code: 'c', Mod: tui.ModCtrl})
 	if second == nil {
 		t.Fatal("second empty Ctrl+C should quit")
 	}
-	if _, ok := second().(tea.QuitMsg); !ok {
-		t.Fatalf("second empty Ctrl+C command did not return tea.QuitMsg")
+	if _, ok := second().(tui.QuitMsg); !ok {
+		t.Fatalf("second empty Ctrl+C command did not return tui.QuitMsg")
 	}
 }
 
 func TestChatModelEmptyCtrlDExits(t *testing.T) {
 	m := newChatModel(newPhase1TestSession(t))
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: 'd', Mod: tea.ModCtrl}))
+	_, cmd := m.Update(tui.Key{Code: 'd', Mod: tui.ModCtrl})
 	if cmd == nil {
 		t.Fatal("empty Ctrl+D should quit")
 	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Fatalf("empty Ctrl+D command did not return tea.QuitMsg")
+	if _, ok := cmd().(tui.QuitMsg); !ok {
+		t.Fatalf("empty Ctrl+D command did not return tui.QuitMsg")
 	}
 }
 

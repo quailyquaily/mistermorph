@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 // errQuestionDismissed is what ask_user gets when the person closed the card without answering.
@@ -41,8 +41,8 @@ func (l *localPrompter) nextKey() string {
 }
 
 // localRespond hands the answer to the waiting ask and closes the card.
-func localRespond(reply chan<- chatPromptResponse) func(*chatModel, *chatPrompt, chatPromptResponse) tea.Cmd {
-	return func(m *chatModel, p *chatPrompt, resp chatPromptResponse) tea.Cmd {
+func localRespond(reply chan<- chatPromptResponse) func(*chatModel, *chatPrompt, chatPromptResponse) tui.Cmd {
+	return func(m *chatModel, p *chatPrompt, resp chatPromptResponse) tui.Cmd {
 		outcome := localOutcome(p, resp)
 		select {
 		case reply <- resp:

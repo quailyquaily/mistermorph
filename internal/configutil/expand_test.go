@@ -181,33 +181,17 @@ func TestReadExpandedConfigWithSource_OSSecretRef(t *testing.T) {
 	}
 }
 
-func TestReadExpandedConfigWithSource_OSSecretRefInNonYAMLConfig(t *testing.T) {
-	const id = "b_LsX7HLzAR3OShG7YjRcw"
-	tests := []struct {
-		name    string
-		ext     string
-		content string
-	}{
-		{name: "json", ext: "json", content: `{"llm":{"api_key":"${secret:` + id + `}"}}`},
-		{name: "toml", ext: "toml", content: "[llm]\napi_key = \"${secret:" + id + "}\"\n"},
-		{name: "ini", ext: "ini", content: "[llm]\napi_key = ${secret:" + id + "}\n"},
+func TestConfigFileFormats(t *testing.T) {
+	for _, name := range []string{"config", "config.yaml", "config.yml", "config.YAML"} {
+		v := viper.New()
+		if err := readExpandedConfigRaw(v, name, []byte("model: example"), fakeSecretRefSource{}, nil, nil); err != nil || v.GetString("model") != "example" {
+			t.Errorf("%s: model=%q err=%v", name, v.GetString("model"), err)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config."+tt.ext)
-			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
-				t.Fatal(err)
-			}
-
-			v := viper.New()
-			src := fakeSecretRefSource{os: map[string]string{id: "keyring-api-key"}}
-			if err := ReadExpandedConfigWithSource(v, path, src, nil); err != nil {
-				t.Fatalf("readExpandedConfigWithSource() error = %v", err)
-			}
-			if got := v.GetString("llm.api_key"); got != "keyring-api-key" {
-				t.Fatalf("llm.api_key = %q, want keyring-api-key", got)
-			}
-		})
+	for _, name := range []string{"config.json", "config.toml", "config.ini"} {
+		if err := readExpandedConfigRaw(viper.New(), name, []byte("{}"), fakeSecretRefSource{}, nil, nil); err == nil || !strings.Contains(err.Error(), "use YAML") {
+			t.Errorf("%s: expected YAML format guidance, got %v", name, err)
+		}
 	}
 }
 

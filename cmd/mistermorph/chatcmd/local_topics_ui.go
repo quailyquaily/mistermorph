@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 func (m *chatModel) applyLocalHistory(r localHistoryMsg) {
@@ -21,7 +21,7 @@ func (m *chatModel) applyLocalHistory(r localHistoryMsg) {
 	}
 }
 
-func (m *chatModel) updateLocalTopics(msg tea.Msg) (tea.Cmd, bool) {
+func (m *chatModel) updateLocalTopics(msg tui.Msg) (tui.Cmd, bool) {
 	if m.updateTopicNavigation(msg) {
 		return nil, true
 	}
@@ -60,7 +60,7 @@ func (m *chatModel) updateLocalTopics(msg tea.Msg) (tea.Cmd, bool) {
 		if r.err != nil && m.listing {
 			m.notice = r.err.Error()
 		}
-	case tea.KeyPressMsg:
+	case tui.Key:
 		key := r.String()
 		if m.confirm != "" {
 			id := m.confirm
@@ -84,7 +84,7 @@ func (m *chatModel) updateLocalTopics(msg tea.Msg) (tea.Cmd, bool) {
 				m.selected = 0
 			} else {
 				m.markDeliberateExit()
-				return tea.Quit, true
+				return tui.Quit, true
 			}
 		case "enter":
 			if !m.loading && m.selected >= 0 && m.selected < len(rows) {
@@ -118,7 +118,7 @@ func (m *chatModel) updateLocalTopics(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 // Selector actions use the same serialized processor as typed commands.
-func (m *chatModel) submitLocalTopicCommand(input string) tea.Cmd {
+func (m *chatModel) submitLocalTopicCommand(input string) tui.Cmd {
 	if m.loading {
 		return nil
 	}

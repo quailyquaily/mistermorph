@@ -103,7 +103,7 @@ func TestConnectionTestKeepsAbilities(t *testing.T) {
 	snapshot := LLMSettingsPayload{Profiles: []LLMProfileSettingsPayload{{Name: "judge", LLMConfigFieldsPayload: LLMConfigFieldsPayload{
 		Abilities: []string{"decision"}, InferenceProvider: "openai", Model: "gpt-6-luna", APIKey: "judge-key",
 	}}}}
-	settings, err := resolveAgentSettingsTestLLMFromReader(reader, agentSettingsTestRequest{LLM: snapshot, TargetProfile: &target})
+	settings, err := resolveAgentSettingsTestLLMFromReader(reader, ConnectionTestRequest{LLM: snapshot, TargetProfile: &target})
 	if err != nil {
 		t.Fatal(err)
 	}

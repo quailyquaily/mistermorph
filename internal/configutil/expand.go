@@ -3,14 +3,12 @@ package configutil
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/go-viper/encoding/ini"
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 
 	"github.com/quailyquaily/mistermorph/internal/secref"
@@ -91,7 +89,7 @@ func secretResolverFromContext(ctx context.Context) *secref.Resolver {
 	return r
 }
 
-// ReadExpandedConfig reads a config file, expands ${ENV_VAR} and secret
+// ReadExpandedConfig reads a YAML config file, expands ${ENV_VAR} and secret
 // references in scalar values, then feeds the result into the provided viper
 // instance.
 //
@@ -191,6 +189,16 @@ func readExpandedConfigRaw(
 	return readExpandedConfigRawWithResolver(context.Background(), v, path, raw, secref.NewResolver(source), overrides, warn)
 }
 
+// ValidateConfigPath checks the format even before setup creates a new file.
+func ValidateConfigPath(path string) error {
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case "", ".yaml", ".yml":
+		return nil
+	default:
+		return fmt.Errorf("unsupported config extension %q: use YAML (.yaml or .yml)", ext)
+	}
+}
+
 func readExpandedConfigRawWithResolver(
 	ctx context.Context,
 	v *viper.Viper,
@@ -203,22 +211,13 @@ func readExpandedConfigRawWithResolver(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ext := strings.TrimPrefix(filepath.Ext(path), ".")
-	if ext == "" {
-		ext = "yaml"
+	if err := ValidateConfigPath(path); err != nil {
+		return err
 	}
-
 	if resolver == nil {
 		resolver = secref.NewResolver(nil)
 	}
-	var result secref.Result
-	var err error
-	override := configValueOverride(overrides)
-	if isYAMLConfigType(ext) {
-		result, err = expandYAMLScalarRefsWithOverride(ctx, string(raw), resolver, override)
-	} else {
-		result, err = expandStructuredConfigScalarRefs(ctx, ext, raw, resolver, override)
-	}
+	result, err := expandYAMLScalarRefsWithOverride(ctx, string(raw), resolver, configValueOverride(overrides))
 	if err != nil {
 		return err
 	}
@@ -232,11 +231,7 @@ func readExpandedConfigRawWithResolver(
 			warn("config %s: %s; replaced with empty string", filepath.Base(path), warning.String())
 		}
 	}
-	if !isYAMLConfigType(ext) {
-		v.SetConfigType("json")
-	} else {
-		v.SetConfigType(ext)
-	}
+	v.SetConfigType("yaml")
 	if err := v.ReadConfig(strings.NewReader(result.Value)); err != nil {
 		return err
 	}
@@ -274,75 +269,6 @@ func warnRemovedConfigKeys(v *viper.Viper, name string, warn func(format string,
 		name, strings.Join(found, ", "), verb)
 }
 
-func expandStructuredConfigScalarRefs(
-	ctx context.Context,
-	configType string,
-	raw []byte,
-	resolver *secref.Resolver,
-	override func([]string) (string, bool),
-) (secref.Result, error) {
-	codecs := viper.NewCodecRegistry()
-	_ = codecs.RegisterCodec("ini", ini.Codec{})
-	parsed := viper.NewWithOptions(viper.WithCodecRegistry(codecs))
-	parsed.SetConfigType(configType)
-	if err := parsed.ReadConfig(bytes.NewReader(raw)); err != nil {
-		return secref.Result{}, err
-	}
-	values := parsed.AllSettings()
-	var out secref.Result
-	if err := expandStructuredConfigValue(ctx, values, nil, resolver, override, &out); err != nil {
-		return out, err
-	}
-	encoded, err := json.Marshal(values)
-	if err != nil {
-		return out, err
-	}
-	out.Value = string(encoded)
-	return out, nil
-}
-
-func expandStructuredConfigValue(
-	ctx context.Context,
-	value any,
-	path []string,
-	resolver *secref.Resolver,
-	override func([]string) (string, bool),
-	out *secref.Result,
-) error {
-	switch current := value.(type) {
-	case map[string]any:
-		for key, child := range current {
-			childPath := append(append([]string(nil), path...), key)
-			if text, ok := child.(string); ok {
-				resolved, err := resolveConfigScalar(ctx, text, childPath, resolver, override, out)
-				if err != nil {
-					return err
-				}
-				current[key] = resolved
-				continue
-			}
-			if err := expandStructuredConfigValue(ctx, child, childPath, resolver, override, out); err != nil {
-				return err
-			}
-		}
-	case []any:
-		for i, child := range current {
-			if text, ok := child.(string); ok {
-				resolved, err := resolveConfigScalar(ctx, text, path, resolver, nil, out)
-				if err != nil {
-					return err
-				}
-				current[i] = resolved
-				continue
-			}
-			if err := expandStructuredConfigValue(ctx, child, path, resolver, nil, out); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 func resolveConfigScalar(
 	ctx context.Context,
 	value string,
@@ -368,15 +294,6 @@ func resolveConfigScalar(
 	out.MissingEnv = append(out.MissingEnv, result.MissingEnv...)
 	out.Warnings = append(out.Warnings, result.Warnings...)
 	return result.Value, nil
-}
-
-func isYAMLConfigType(ext string) bool {
-	switch strings.ToLower(strings.TrimSpace(ext)) {
-	case "yaml", "yml":
-		return true
-	default:
-		return false
-	}
 }
 
 func expandYAMLScalarRefs(ctx context.Context, raw string, resolver *secref.Resolver) (secref.Result, error) {

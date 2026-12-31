@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	tea "charm.land/bubbletea/v2"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 
 	"fmt"
 	"net/http"
@@ -377,7 +377,7 @@ func TestRemoteStreamKeepsComposerVisible(t *testing.T) {
 	s.history = []string{"tool one", "tool two", "tool three", "tool four"}
 	s.activity = "running tool"
 	s.text = strings.Repeat("response\n", 20)
-	for _, size := range []tea.WindowSizeMsg{{Width: 40, Height: 12}, {Width: 24, Height: 8}, {Width: 24, Height: 4}} {
+	for _, size := range []tui.WindowSizeMsg{{Width: 40, Height: 12}, {Width: 24, Height: 8}, {Width: 24, Height: 4}} {
 		m.Update(size)
 		view := m.View().Content
 		if !strings.Contains(view, "draft-visible") {

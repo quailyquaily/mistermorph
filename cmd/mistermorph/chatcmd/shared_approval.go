@@ -4,10 +4,10 @@ import (
 	"net/url"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/tui"
 )
 
 type sharedApproval struct {
@@ -23,7 +23,7 @@ type sharedApprovalDecision struct {
 	err       error
 }
 
-func (m *chatModel) loadSharedApproval() tea.Cmd {
+func (m *chatModel) loadSharedApproval() tui.Cmd {
 	if m.listing || m.deleted || m.approvalLoading {
 		return nil
 	}
@@ -40,14 +40,14 @@ func (m *chatModel) loadSharedApproval() tea.Cmd {
 	}
 	m.approvalLoading = true
 	ctx, c, g, topic := m.viewCtx, m.client, m.gen, m.id
-	return func() tea.Msg {
+	return func() tui.Msg {
 		out := sharedApproval{gen: g, topic: topic, id: id}
 		out.err = c.request(ctx, "GET", "/approvals/"+url.PathEscape(id), nil, &out.info)
 		return out
 	}
 }
 
-func (m *chatModel) decideSharedApproval(approve bool) tea.Cmd {
+func (m *chatModel) decideSharedApproval(approve bool) tui.Cmd {
 	if m.approval == nil {
 		return m.enqueueTranscript(formatChatCommandOutput("/approve", "No approval is pending.", m.commandRegistry))
 	}
@@ -60,7 +60,7 @@ func (m *chatModel) decideSharedApproval(approve bool) tea.Cmd {
 		action = "approve"
 	}
 	ctx, c, g, topic, id := m.ctx, m.client, m.gen, m.id, m.approval.ID
-	return func() tea.Msg {
+	return func() tui.Msg {
 		out := sharedApprovalDecision{gen: g, topic: topic, id: id}
 		out.err = c.request(ctx, "POST", "/approvals/"+url.PathEscape(id)+"/"+action, daemonruntime.ApprovalDecisionRequest{Actor: "chat:user"}, &out.response)
 		return out
@@ -100,7 +100,7 @@ func (m *chatModel) applySharedApproval(r sharedApproval) {
 	m.clearThinking()
 }
 
-func (m *chatModel) applySharedApprovalDecision(r sharedApprovalDecision) tea.Cmd {
+func (m *chatModel) applySharedApprovalDecision(r sharedApprovalDecision) tui.Cmd {
 	if r.err == nil {
 		if m.resolvedApprovals == nil {
 			m.resolvedApprovals = map[string]bool{}
@@ -127,5 +127,5 @@ func (m *chatModel) applySharedApprovalDecision(r sharedApprovalDecision) tea.Cm
 	if r.response.Error != "" {
 		text += " — " + strings.TrimSpace(r.response.Error)
 	}
-	return tea.Batch(m.enqueueTranscript(formatChatCommandOutput("/approve", text, m.commandRegistry)), m.load(m.id, true))
+	return tui.Batch(m.enqueueTranscript(formatChatCommandOutput("/approve", text, m.commandRegistry)), m.load(m.id, true))
 }
