@@ -88,3 +88,6 @@ notes:
 - [P3] docs/channels/mixin.md:96: Missing credentials cause CLI validation to exit immediately. Only the directly invoked plugin waits in `not_configured`. Document both startup paths.
 - [P3] web/console-nsh/lib/core/config-field-groups.test.mjs:28: The `console.away_recap.quiet_minutes` assertion fails identically on HEAD and origin/master. This is a pre-existing failure.
 - [P3] web/console-nsh/tests/plugin-canvas.test.tsx:308: The workspace-read assertion failed once during parallel execution, passed on automatic retry, and passed separately on origin/master. No causal link to this diff was found.
+
+## factory · 2026-12-31 09:14
+Shipped to master in merge 1ff599d258fef55824aead14ef4ee8b4a98ed7eb, tagged v0.3.227 and pushed. No linked issue or PR to close. Branch left in place (ship has no clean step).
