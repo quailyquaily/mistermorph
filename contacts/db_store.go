@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/agentdb"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 const maxActiveContacts = 150

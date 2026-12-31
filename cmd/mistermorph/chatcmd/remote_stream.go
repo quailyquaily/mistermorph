@@ -14,10 +14,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/chattrace"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/termstatus"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const remoteStreamLimit = 4
@@ -72,6 +72,7 @@ func (c *remoteClient) openStream(ctx context.Context, id string) (*websocket.Co
 	u.RawQuery = url.Values{"task_id": {id}}.Encode()
 	d := *websocket.DefaultDialer
 	d.HandshakeTimeout = 10 * time.Second
+	d.PingWait = 90 * time.Second
 	conn, resp, err := d.DialContext(ctx, u.String(), http.Header{"Authorization": {"Bearer " + c.token}})
 	if err != nil {
 		if resp != nil {
@@ -177,11 +178,6 @@ func (m *chatModel) syncStreams() tea.Cmd {
 				}
 				defer conn.Close()
 				// Console pings every 25s. A missing ping bounds silent broken connections.
-				conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-				conn.SetPingHandler(func(data string) error {
-					conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-					return conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(10*time.Second))
-				})
 				for {
 					var f remoteStreamFrame
 					err := conn.ReadJSON(&f)

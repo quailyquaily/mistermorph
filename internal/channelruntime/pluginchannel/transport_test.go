@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const transportManifest = `{
@@ -67,7 +67,7 @@ func TestJSHostWebSocketSubprotocolsAndBinaryFrames(t *testing.T) {
 		mu.Lock()
 		offered = append(offered, r.Header.Get("Sec-WebSocket-Protocol"))
 		mu.Unlock()
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}
@@ -233,7 +233,7 @@ export default {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(offered) != 3 || offered[0] != "" || offered[1] != "x-unknown, Mixin-Blaze-1" || offered[2] != "Mixin-Blaze-1" {
+	if len(offered) != 3 || offered[0] != "" || strings.ReplaceAll(offered[1], ", ", ",") != "x-unknown,Mixin-Blaze-1" || offered[2] != "Mixin-Blaze-1" {
 		t.Errorf("Sec-WebSocket-Protocol of the dials = %q", offered)
 	}
 	wantFrames := []received{

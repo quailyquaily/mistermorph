@@ -119,15 +119,14 @@ llm:
   azure:
     deployment: "" # Azure OpenAI deployment name
   # Provider-specific settings for AWS Bedrock.
-  # Authentication methods (in order of precedence when multiple are set):
-  #   1. Named profile: set aws_profile to use ~/.aws/config
-  #   2. Static credentials: set aws_key + aws_secret (+ optional aws_session_token)
-  #   3. Default chain: leave all credential fields empty to use env vars / instance metadata
+  # Set a static key pair here, or leave both empty. With no explicit profile,
+  # Morph reads AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN.
+  # Profiles and role credentials require AWS CLI v2 (configure export-credentials).
   bedrock:
-    aws_key: "${AWS_ACCESS_KEY_ID}"
-    aws_secret: "${AWS_SECRET_ACCESS_KEY}"
-    aws_session_token: "" # Optional: for STS temporary credentials / SSO
-    aws_profile: ""       # Optional: named AWS profile from ~/.aws/config
+    aws_key: ""
+    aws_secret: ""
+    aws_session_token: "" # Optional for static temporary credentials.
+    aws_profile: ""
     region: ""
     model_arn: ""
   # Provider-specific settings for Cloudflare Workers AI.
@@ -294,10 +293,10 @@ secrets:
   # Allowlisted profile ids. Default empty means no profiles can be used.
   allow_profiles: []
   # Optional AWS Secrets Manager source for ${aws-sm:...} config refs.
-  # Credentials still come from the AWS SDK default credential chain.
+  # Requires AWS CLI v2 on PATH.
   aws_secrets_manager:
-    region: ""  # Optional; empty uses AWS_REGION / shared config / SDK defaults.
-    profile: "" # Optional; empty uses AWS_PROFILE / shared config / SDK defaults.
+    region: ""  # Optional; empty uses AWS_REGION / shared config / CLI defaults.
+    profile: "" # Optional; empty uses AWS_PROFILE / shared config / CLI defaults.
 
 # Auth profiles are referenced by tools via `auth_profile: "<id>"`.
 #

@@ -113,9 +113,7 @@ impl Explicit {
         format!("{} {}", self.kind.label(), host_port(&self.host, self.port))
     }
 
-    /// The proxy URL for the backend (`socks5://`: Go resolves names at the proxy for it, and
-    /// gorilla/websocket rejects `socks5h://`) or for this process (`socks5h://`, so that ureq
-    /// resolves names at the proxy too).
+    /// Go uses `socks5://` and ureq uses `socks5h://` to resolve names at the proxy.
     fn url(&self, for_backend: bool) -> String {
         let scheme = match (self.kind, for_backend) {
             (Kind::Http, _) => "http",

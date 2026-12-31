@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // contactVersion is a complete replacement of tg:123 whose nickname and private chat id agree, so a

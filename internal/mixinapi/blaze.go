@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const (
@@ -217,12 +217,8 @@ func (c *BlazeClient) runConnection(ctx context.Context, handler MessageHandler)
 		defer c.onConnectionChange(false)
 	}
 	defer conn.Close()
-	if err := conn.SetReadDeadline(time.Now().Add(c.pongWait)); err != nil {
-		return fmt.Errorf("set mixin blaze read deadline: %w", err)
-	}
-	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(c.pongWait))
-	})
+	conn.SetPongWait(c.pongWait)
+	conn.SetReadLimit(maxBlazeFrameBytes)
 	connectionCtx, cancelConnection := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer func() {
@@ -237,7 +233,7 @@ func (c *BlazeClient) runConnection(ctx context.Context, handler MessageHandler)
 			case <-connectionCtx.Done():
 				return
 			case <-ticker.C:
-				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(defaultBlazeWriteTimeout)); err != nil {
+				if err := conn.PingWithin(defaultBlazeWriteTimeout); err != nil {
 					_ = conn.Close()
 					return
 				}
@@ -374,14 +370,14 @@ func readBlazeEnvelope(conn *websocket.Conn, target *BlazeEnvelope) error {
 	if conn == nil || target == nil {
 		return fmt.Errorf("mixin blaze connection and target are required")
 	}
-	messageType, reader, err := conn.NextReader()
+	messageType, frame, err := conn.ReadMessage()
 	if err != nil {
 		return err
 	}
 	if messageType != websocket.BinaryMessage {
 		return fmt.Errorf("mixin blaze frame must be binary")
 	}
-	gzipReader, err := gzip.NewReader(reader)
+	gzipReader, err := gzip.NewReader(bytes.NewReader(frame))
 	if err != nil {
 		return fmt.Errorf("open mixin blaze gzip frame: %w", err)
 	}

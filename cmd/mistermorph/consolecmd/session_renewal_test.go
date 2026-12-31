@@ -1,6 +1,7 @@
 package consolecmd
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 type controlledClock struct {
@@ -625,7 +626,7 @@ func TestAuthRenewPassivePollingAndWebSocketsDoNotExtendSession(t *testing.T) {
 			t.Fatalf("stream ticket status=%d ticket=%q", tResp.StatusCode, tp.Ticket)
 		}
 		wsURL := "ws" + strings.TrimPrefix(httpServer.URL, "http") + wsPath + tp.Ticket
-		conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		conn, _, err := websocket.DefaultDialer.DialContext(context.Background(), wsURL, nil)
 		if err != nil {
 			t.Fatalf("dial %s: %v", wsPath, err)
 		}

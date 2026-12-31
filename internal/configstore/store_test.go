@@ -12,7 +12,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/agentdb"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // realConfig has every collection in each of its shapes, values a column cannot hold, empty

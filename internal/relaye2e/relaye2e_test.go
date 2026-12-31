@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 type sharedTestVectors struct {
@@ -634,7 +634,7 @@ func TestMuxConcurrentHTTPStreamingCreditsAndInnerWebSockets(t *testing.T) {
 			http.Error(w, "missing e2ee context", http.StatusForbidden)
 			return
 		}
-		ws, err := upgrader.Upgrade(w, r, nil)
+		ws, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}
@@ -820,7 +820,7 @@ func TestLANServerPlaintextRejectFallbackAndCandidateFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	ws, _, err := websocket.DefaultDialer.DialContext(context.Background(), wsURL, nil)
 	if err != nil {
 		t.Fatalf("dial LAN E2EE WS: %v", err)
 	}

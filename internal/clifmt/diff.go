@@ -287,25 +287,10 @@ func RenderDiff(path, oldContent, newContent string) string {
 
 	// Syntax highlighting by language (only when color is enabled).
 	lang := extToLang(filepath.Ext(path))
-	oldHL := make(map[int]string)
-	newHL := make(map[int]string)
+	var oldHL, newHL []string
 	if color && lang != "" {
-		if oldContent != "" {
-			if highlighted, err := highlightCode(oldContent, lang); err == nil {
-				hlLines := strings.Split(strings.TrimRight(highlighted, "\n"), "\n")
-				for i, line := range hlLines {
-					oldHL[i+1] = line
-				}
-			}
-		}
-		if newContent != "" {
-			if highlighted, err := highlightCode(newContent, lang); err == nil {
-				hlLines := strings.Split(strings.TrimRight(highlighted, "\n"), "\n")
-				for i, line := range hlLines {
-					newHL[i+1] = line
-				}
-			}
-		}
+		oldHL = strings.Split(highlightCode(oldContent, lang), "\n")
+		newHL = strings.Split(highlightCode(newContent, lang), "\n")
 	}
 
 	var b strings.Builder
@@ -330,30 +315,13 @@ func RenderDiff(path, oldContent, newContent string) string {
 		}
 
 		// Determine line number and highlighted text.
-		var lineNum int
-		var text string
-		switch dl.kind {
-		case '-':
-			lineNum = dl.oldNum
-			if hl, ok := oldHL[dl.oldNum]; ok {
-				text = hl
-			} else {
-				text = dl.text
-			}
-		case '+':
-			lineNum = dl.newNum
-			if hl, ok := newHL[dl.newNum]; ok {
-				text = hl
-			} else {
-				text = dl.text
-			}
-		default:
-			lineNum = dl.newNum
-			if hl, ok := newHL[dl.newNum]; ok {
-				text = hl
-			} else {
-				text = dl.text
-			}
+		lineNum, lines := dl.newNum, newHL
+		if dl.kind == '-' {
+			lineNum, lines = dl.oldNum, oldHL
+		}
+		text := dl.text
+		if lineNum > 0 && lineNum <= len(lines) {
+			text = lines[lineNum-1]
 		}
 
 		switch dl.kind {

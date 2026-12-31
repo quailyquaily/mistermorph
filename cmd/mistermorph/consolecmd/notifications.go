@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	awarenessloop "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 // Topic events carry identifiers and status only, never task text or output.
@@ -190,7 +190,7 @@ func (s *server) handleNotificationWebSocket(w http.ResponseWriter, r *http.Requ
 			return sameOriginRequest(r)
 		},
 	}
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := upgrader.Upgrade(w, r)
 	if err != nil {
 		return
 	}
@@ -199,10 +199,7 @@ func (s *server) handleNotificationWebSocket(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-	})
+	conn.SetPongWait(90 * time.Second)
 
 	readDone := make(chan struct{})
 	go func() {
@@ -232,8 +229,7 @@ func (s *server) handleNotificationWebSocket(w http.ResponseWriter, r *http.Requ
 				return
 			}
 		case <-pingTicker.C:
-			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+			if err := conn.PingWithin(10 * time.Second); err != nil {
 				return
 			}
 		case <-readDone:

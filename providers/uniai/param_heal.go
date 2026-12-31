@@ -9,8 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
-	"github.com/aws/smithy-go"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 	uniaichat "github.com/quailyquaily/uniai/chat"
@@ -230,36 +228,6 @@ func inspectProviderHTTPError(err error) (meta llm.HTTPErrorMeta, extraBody stri
 			meta.BodyEmpty = llm.IsBareStatusBody(meta.StatusCode, "")
 		}
 		return meta, extraBody, true
-	}
-	var awsErr *awshttp.ResponseError
-	if errors.As(err, &awsErr) && awsErr != nil && awsErr.Response != nil {
-		meta.StatusCode = awsErr.HTTPStatusCode()
-		if awsErr.Response.Header != nil {
-			meta.RetryAfter = strings.TrimSpace(awsErr.Response.Header.Get("Retry-After"))
-			meta.RetryAfterMS = strings.TrimSpace(awsErr.Response.Header.Get("Retry-After-Ms"))
-		}
-		var apiErr smithy.APIError
-		if errors.As(awsErr.Err, &apiErr) && apiErr != nil {
-			code := strings.TrimSpace(apiErr.ErrorCode())
-			msg := strings.TrimSpace(apiErr.ErrorMessage())
-			_, isGeneric := apiErr.(*smithy.GenericAPIError)
-			if isGeneric && (code == "" || strings.EqualFold(code, "UnknownError")) && llm.IsBareStatusBody(meta.StatusCode, msg) {
-				meta.BodyKnown = true
-				meta.BodyEmpty = true
-				meta.Body = msg
-			} else if code != "" || msg != "" {
-				meta.BodyKnown = true
-				meta.BodyEmpty = false
-				if code != "" && msg != "" {
-					meta.Body = code + ": " + msg
-				} else if msg != "" {
-					meta.Body = msg
-				} else {
-					meta.Body = code
-				}
-			}
-		}
-		return meta, "", true
 	}
 	var evalErr *evaluate.APIError
 	if errors.As(err, &evalErr) && evalErr != nil {

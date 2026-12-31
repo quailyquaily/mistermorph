@@ -30,6 +30,8 @@ Mister Morph supports two configuration modes:
 
 Scalar string values in config expand `${ENV_VAR}`, AWS Secrets Manager references (`${aws-sm:<secret-id>}` / `${aws-sm:<secret-id>#<field>}`), and OS keyring references (`${secret:<opaque-id>}`).
 
+Install AWS CLI v2 on the host running Morph for Secrets Manager references and Bedrock profile or role credentials. Bedrock can also use a static key pair or AWS credential environment variables directly.
+
 ## Minimal Declarative `config.yaml`
 
 ```yaml

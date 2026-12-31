@@ -9,7 +9,7 @@ import (
 	"time"
 
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 type busInboxFile struct {

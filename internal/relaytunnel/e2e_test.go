@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/relaye2e"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *testing.T) {
@@ -65,7 +65,7 @@ func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsOff, respOff, dialErr := websocket.DefaultDialer.Dial(clientURL, nil)
+	wsOff, respOff, dialErr := websocket.DefaultDialer.DialContext(context.Background(), clientURL, nil)
 	if wsOff != nil {
 		_ = wsOff.Close()
 		t.Fatal("expected offline E2EE client dial to fail")
@@ -99,7 +99,7 @@ func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *te
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			ws, _, err := websocket.DefaultDialer.Dial(clientURL, nil) // NO relay_token!
+			ws, _, err := websocket.DefaultDialer.DialContext(context.Background(), clientURL, nil) // NO relay_token!
 			if err != nil {
 				errCh <- fmt.Errorf("client %d dial: %w", idx, err)
 				return
@@ -139,7 +139,7 @@ func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *te
 	var retiredDialWS *websocket.Conn
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		ws, resp, dErr := websocket.DefaultDialer.Dial(retiredClientURL, nil)
+		ws, resp, dErr := websocket.DefaultDialer.DialContext(context.Background(), retiredClientURL, nil)
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}

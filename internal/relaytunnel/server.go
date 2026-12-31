@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/hashicorp/yamux"
 	serverpolicy "github.com/quailyquaily/mistermorph/internal/httpserver"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 // ServerOptions configures a stateless Relay server.
@@ -171,7 +171,7 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	upgrader := websocket.Upgrader{
 		CheckOrigin: func(*http.Request) bool { return true },
 	}
-	ws, err := upgrader.Upgrade(w, r, nil)
+	ws, err := upgrader.Upgrade(w, r)
 	if err != nil {
 		return
 	}

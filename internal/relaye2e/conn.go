@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const (
@@ -52,7 +52,7 @@ type FrameConn interface {
 	RemoteAddr() string
 }
 
-// WSOptions configures a gorilla/websocket FrameConn wrapper.
+// WSOptions configures a WebSocket FrameConn wrapper.
 type WSOptions struct {
 	PingInterval time.Duration
 	PongWait     time.Duration
@@ -89,10 +89,7 @@ func NewWSFrameConn(ws *websocket.Conn, opts WSOptions) *WSFrameConn {
 		stopPing:     make(chan struct{}),
 	}
 	if pongWait > 0 {
-		_ = ws.SetReadDeadline(time.Now().Add(pongWait))
-		ws.SetPongHandler(func(string) error {
-			return ws.SetReadDeadline(time.Now().Add(pongWait))
-		})
+		ws.SetPongWait(pongWait)
 	}
 	if opts.PingInterval > 0 {
 		go fc.pingLoop(opts.PingInterval)
@@ -109,7 +106,7 @@ func (c *WSFrameConn) pingLoop(interval time.Duration) {
 			return
 		case <-ticker.C:
 			c.writeMu.Lock()
-			err := c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(c.writeTimeout))
+			err := c.ws.PingWithin(c.writeTimeout)
 			c.writeMu.Unlock()
 			if err != nil {
 				_ = c.Close()
@@ -159,22 +156,17 @@ func (c *WSFrameConn) CloseWithCode(code int, reason string) error {
 	c.closeOnce.Do(func() {
 		close(c.stopPing)
 		c.writeMu.Lock()
-		_ = c.ws.WriteControl(
-			websocket.CloseMessage,
-			websocket.FormatCloseMessage(code, reason),
-			time.Now().Add(time.Second),
-		)
+		c.closeErr = c.ws.CloseWithCode(code, reason)
 		c.writeMu.Unlock()
-		c.closeErr = c.ws.Close()
 	})
 	return c.closeErr
 }
 
 func (c *WSFrameConn) RemoteAddr() string {
-	if c.ws == nil || c.ws.RemoteAddr() == nil {
+	if c.ws == nil || c.ws.RemoteAddr == nil {
 		return ""
 	}
-	return c.ws.RemoteAddr().String()
+	return c.ws.RemoteAddr.String()
 }
 
 type handshakeClientHi struct {

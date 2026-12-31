@@ -19,7 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/testhttp"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 type llmConfigFieldsPayload = agentsettings.LLMConfigFieldsPayload

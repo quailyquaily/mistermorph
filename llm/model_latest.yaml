@@ -7,7 +7,7 @@
 # (uniai.DefaultPricingCatalog); llm/model_latest_catalog_test.go and
 # internal/modelslibrary check that each one is priced.
 version: 1
-checked_at: "2026-12-25"
+checked_at: "2026-12-31"
 providers:
   openai:
     - gpt-6.3-astra

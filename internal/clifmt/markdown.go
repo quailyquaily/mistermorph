@@ -336,11 +336,7 @@ func (r *terminalRenderer) renderFencedCodeBlock(w util.BufWriter, source []byte
 	if n.Info != nil {
 		lang = strings.TrimSpace(string(n.Info.Text(source)))
 	}
-	highlighted, err := highlightCode(code, lang)
-	if err != nil {
-		_, _ = w.WriteString(code)
-		return ast.WalkSkipChildren, nil
-	}
+	highlighted := highlightCode(code, lang)
 	_, _ = w.WriteString(wrapInBox(highlighted, lang))
 	return ast.WalkSkipChildren, nil
 }
@@ -366,11 +362,7 @@ func (r *terminalRenderer) renderCodeBlock(w util.BufWriter, source []byte, node
 		return ast.WalkSkipChildren, nil
 	}
 
-	highlighted, err := highlightCode(code, "")
-	if err != nil {
-		_, _ = w.WriteString(code)
-		return ast.WalkSkipChildren, nil
-	}
+	highlighted := highlightCode(code, "")
 	_, _ = w.WriteString(wrapInBox(highlighted, ""))
 	return ast.WalkSkipChildren, nil
 }

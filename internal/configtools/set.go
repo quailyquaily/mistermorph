@@ -24,7 +24,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/secretkeys"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // writeMu keeps this process's config_set read-modify-writes apart.

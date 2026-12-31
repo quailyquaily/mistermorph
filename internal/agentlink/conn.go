@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const (
@@ -117,10 +117,8 @@ func (c *wsConn) Close() error {
 	var err error
 	c.closeOnce.Do(func() {
 		c.writeMu.Lock()
-		_ = c.conn.SetWriteDeadline(time.Now().Add(time.Second))
-		_ = c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+		err = c.conn.CloseWithCode(websocket.CloseNormalClosure, "")
 		c.writeMu.Unlock()
-		err = c.conn.Close()
 	})
 	return err
 }

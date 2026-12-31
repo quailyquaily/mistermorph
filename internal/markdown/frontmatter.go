@@ -3,7 +3,7 @@ package markdown
 import (
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // ParseFrontmatter parses YAML frontmatter into a typed object and returns the markdown body.

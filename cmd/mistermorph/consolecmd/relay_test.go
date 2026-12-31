@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/agentlink"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 	"github.com/spf13/viper"
 )
 
@@ -285,7 +285,7 @@ func TestTwoConsolesConnectEndToEndAcrossRelay(t *testing.T) {
 		t.Fatalf("create stream ticket: %v", err)
 	}
 	streamWSURL := "ws" + strings.TrimPrefix(consoleAHTTP.URL, "http") + "/api/stream/ws?ticket=" + ticket + "&endpoint=" + epRef + "&task_id=" + taskID
-	streamConn, _, err := websocket.DefaultDialer.Dial(streamWSURL, http.Header{"Origin": []string{consoleAHTTP.URL}})
+	streamConn, _, err := websocket.DefaultDialer.DialContext(context.Background(), streamWSURL, http.Header{"Origin": []string{consoleAHTTP.URL}})
 	if err != nil {
 		t.Fatalf("dial Console A stream proxy: %v", err)
 	}

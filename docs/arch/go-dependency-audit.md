@@ -1,12 +1,27 @@
 # Morph Go 依赖精简审计
 
-2026-12-30，基于 `master` 的 `a32b51c12`。只评估根模块的依赖用途和替换成本。未扫描漏洞，未修改发布功能。
+## 2026-12-31 复测
 
-> 更新（2026-12-31）：Lark / Feishu 的 Go 运行时（`internal/channelruntime/lark`）已由内置 `channel-lark` 插件取代，`github.com/larksuite/oapi-sdk-go/v3` 及其间接依赖 `github.com/gogo/protobuf` 已从 go.mod 移除。下文关于 Lark 的条目和数字描述的是审计时的 `a32b51c12`，所引文件已不存在。
+在 uniai v0.2.0 上统一 YAML 和 WebSocket，移除 AWS Go SDK。根模块和两个 Go 嵌入示例都已更新依赖。以下数字只统计 Linux amd64 CLI，使用相同的 Console 静态资源、`CGO_ENABLED=0` 和 `-ldflags="-s -w"`。实际模块数来自 `go version -m`。
 
-> 更新（2026-12-31）：uniai 升到 v0.1.95 后，[参数自愈](../../providers/uniai/param_heal.go) 和 [xAI OAuth](../../providers/xaioauth/client.go) 只通过 `chat.HTTPError` 读取上游 HTTP 错误，生产代码不再导入 `github.com/openai/openai-go/v3`（只剩 `providers/uniai/client_test.go` 用它的流式分块类型）。uniai 的 Bedrock 路径不再使用 AWS SDK，`aws/protocol/eventstream` 和 `service/bedrockruntime` 两个间接依赖已从 go.mod 移除。下文相关条目描述的是审计时的状态。
+| 构建 | 外部模块 | 产物字节 |
+| --- | ---: | ---: |
+| 升级 uniai v0.2.0 后 | 85 | 90,923,168 |
+| 统一 YAML、WebSocket 并移除 AWS Go SDK 后 | 68 | 86,589,600 |
+| 在上一版基础上用轻量词法着色替换 Chroma | 66 | 82,509,984 |
+| 保留 Chroma，用空实现替换 MCP SDK，仅作对照 | 62 | 84,914,336 |
 
-**建议先合并 Telegram 的两条 WebP 编码路径，再确认外部调用方是否还传入 `structs.JSONMap`。** 两项合并试编后，Linux 产物中的外部模块从 99 个降至 95 个，减少 140 KiB，约占 0.14%。主要收益是减少重复实现和类型分支。如果目标是缩小服务端产物，语法高亮和 Lark 长连接更值得单独评估。
+根 go.mod 声明从 92 项减到 72 项，现有 34 项直接依赖和 38 项间接依赖。
+
+- YAML 统一为 `go.yaml.in/yaml/v3`，WebSocket 统一为 `github.com/coder/websocket`。明文 WebSocket 经 HTTP 代理时使用带完整 URL 的 GET，TLS 连接仍使用 CONNECT。
+- Bedrock 支持直接读取配置和环境变量中的密钥。命名配置、角色凭据及 Secrets Manager 需要 [AWS CLI v2](../configuration.md)。上述体积不含外部程序。
+- [INI 解码器](../../internal/configutil/expand.go) 用于读取配置并展开密钥引用。[go-diff](../../internal/clifmt/diff.go) 用于显示本地和远程文件修改。[Goldmark](../../internal/clifmt/markdown.go) 解析终端聊天中的 Markdown。三项均保留。
+- [终端代码高亮](../../internal/clifmt/syntax.go) 使用 Go 标准库识别常见关键字、字符串、数字和注释。移除 Chroma 和 regexp2 后减少 3.89 MiB。复杂语法的着色精度有所下降。
+- MCP 对照构建保留 Morph 的宿主代码，用临时 Go overlay 替换 SDK 类型和方法。减少的六个模块为 SDK、segmentio/asm、segmentio/encoding、uritemplate、x/oauth2 和 x/time。1.60 MiB 是尚未实现替代协议时的差值。[连接管理](../../internal/mcphost/session_handle.go) 涉及协议版本、会话恢复和工具调用重试。自行实现还要支持 stdio、Streamable HTTP 和流式响应。
+
+## 2026-12-30 原始审计
+
+下文记录 `master` 的 `a32b51c12`，只评估根模块的依赖用途和替换成本。此后 Lark 已迁移到内置插件，WebP、goutils 和 OpenAI Go SDK 相关依赖已移除，部分旧文件链接已失效。
 
 ## 统计范围
 

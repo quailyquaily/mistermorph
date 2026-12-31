@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/pluginjs/jsvm"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 // MaxCanvasStateBytes caps the size of a plugin's Canvas state.json (1 MB).

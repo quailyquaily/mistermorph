@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const (
@@ -428,7 +428,7 @@ func StartLANServer(opts LANServerOptions) (*LANServer, error) {
 			writeLANJSONError(w, http.StatusServiceUnavailable, "too many concurrent connections")
 			return
 		}
-		ws, upErr := upgrader.Upgrade(w, r, nil)
+		ws, upErr := upgrader.Upgrade(w, r)
 		if upErr != nil {
 			s.activeConns.Add(-1)
 			return

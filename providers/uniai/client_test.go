@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/mistermorph/internal/testhttp"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
@@ -643,16 +642,9 @@ func TestEnrichUsageFromOpenAICompatibleRawReadsOpenAIStreamChunks(t *testing.T)
 		OutputTokens: 38,
 		TotalTokens:  2686,
 	}
-	chunks := make([]openai.ChatCompletionChunk, 0, 2)
-	for _, raw := range []string{
-		`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"anthropic/claude-sonnet-4-6","choices":[{"index":0,"delta":{"content":"hello"}}]}`,
-		`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"anthropic/claude-sonnet-4-6","choices":[],"usage":{"prompt_tokens":2648,"completion_tokens":38,"total_tokens":2686,"prompt_tokens_details":{"cached_tokens":2390,"cache_read_input_tokens":2390,"cache_creation_input_tokens":255}}}`,
-	} {
-		var chunk openai.ChatCompletionChunk
-		if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
-			t.Fatalf("unmarshal chunk: %v", err)
-		}
-		chunks = append(chunks, chunk)
+	chunks := []json.RawMessage{
+		json.RawMessage(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"anthropic/claude-sonnet-4-6","choices":[{"index":0,"delta":{"content":"hello"}}]}`),
+		json.RawMessage(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"anthropic/claude-sonnet-4-6","choices":[],"usage":{"prompt_tokens":2648,"completion_tokens":38,"total_tokens":2686,"prompt_tokens_details":{"cached_tokens":2390,"cache_read_input_tokens":2390,"cache_creation_input_tokens":255}}}`),
 	}
 
 	got, changed := enrichUsageFromOpenAICompatibleRaw(usage, chunks)

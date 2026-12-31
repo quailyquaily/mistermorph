@@ -1,15 +1,9 @@
 package clifmt
 
 import (
-	"bytes"
 	"fmt"
 	"regexp"
 	"strings"
-
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/formatters"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
 )
 
 var codeBlockRe = regexp.MustCompile("(?s)```(\\w*)\\n(.*?)```")
@@ -32,72 +26,105 @@ func HighlightCodeBlocks(text string) string {
 			}
 			lang := strings.TrimSpace(matches[1])
 			code := matches[2]
-			highlighted, err := highlightCode(code, lang)
-			if err != nil {
-				return block
-			}
+			highlighted := highlightCode(code, lang)
 			return "\n" + wrapInBox(highlighted, lang) + "\n"
 		})
 	}
 
 	// No markdown code blocks found - check if the entire text looks like code
 	if looksLikeCode(text) {
-		highlighted, err := highlightCode(text, "")
-		if err != nil {
-			return text
-		}
+		highlighted := highlightCode(text, "")
 		return "\n" + wrapInBox(highlighted, "") + "\n"
 	}
 
 	return text
 }
 
-func highlightCode(src, language string) (string, error) {
-	// Expand tabs before tokenising so the formatter never emits raw tab
-	// characters, which terminals render as a jump to the next tab stop and
-	// can misalign indented code inside boxed or guttered output.
+// Match strings before interpreting comment markers inside them. Each pattern
+// is compiled once, with the comment syntax of its language family.
+const codeTokens = `"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|` + "`[^`]*`" +
+	`|\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)\b` +
+	`|[\pL_][\pL\pN_]*`
+
+var (
+	cTokens     = regexp.MustCompile(`//[^\n]*|(?s:/\*.*?(?:\*/|\z))|` + codeTokens)
+	hashTokens  = regexp.MustCompile(`#[^\n]*|` + codeTokens)
+	sqlTokens   = regexp.MustCompile(`--[^\n]*|(?s:/\*.*?(?:\*/|\z))|` + codeTokens)
+	plainTokens = regexp.MustCompile(codeTokens)
+	patchLines  = regexp.MustCompile(`(?m)^(?:[+-]|@@).*`)
+)
+
+func highlightCode(src, language string) string {
+	// Keep the code aligned with the gutter, including in diff output.
 	src = strings.ReplaceAll(src, "\t", "    ")
-
-	var lexer chroma.Lexer
-	if language != "" {
-		lexer = lexers.Get(language)
+	const (
+		keyword = "\x1b[38;2;249;38;114m"
+		literal = "\x1b[38;2;174;129;255m"
+		quoted  = "\x1b[38;2;230;219;116m"
+		comment = "\x1b[38;5;245m"
+		reset   = "\x1b[0m"
+	)
+	tokens := cTokens
+	lang := strings.ToLower(strings.TrimSpace(language))
+	switch lang {
+	case "diff", "udiff", "patch":
+		return patchLines.ReplaceAllStringFunc(src, func(line string) string {
+			switch line[0] {
+			case '+':
+				return "\x1b[38;5;108m" + line + reset
+			case '-':
+				return "\x1b[38;5;174m" + line + reset
+			default:
+				return "\x1b[38;5;110m" + line + reset
+			}
+		})
+	case "sh", "shell", "bash", "zsh", "python", "py", "ruby", "rb", "r", "yaml", "yml", "toml", "dockerfile", "powershell":
+		tokens = hashTokens
+	case "sql", "lua":
+		tokens = sqlTokens
+	case "json", "html", "markdown", "md":
+		tokens = plainTokens
+	case "text", "txt", "plaintext":
+		return src
 	}
-	if lexer == nil {
-		lexer = lexers.Analyse(src)
-	}
-	if lexer == nil {
-		lexer = lexers.Fallback
-	}
-	lexer = chroma.Coalesce(lexer)
-
-	style := styles.Get("monokai")
-	if style == nil {
-		style = styles.Fallback
-	}
-	style, err := style.Builder().Transform(func(entry chroma.StyleEntry) chroma.StyleEntry {
-		entry.Background = 0
-		entry.NoInherit = true
-		return entry
-	}).Build()
-	if err != nil {
-		return "", err
-	}
-
-	formatter := formatters.Get("terminal16m")
-	if formatter == nil {
-		formatter = formatters.Fallback
-	}
-
-	iterator, err := lexer.Tokenise(nil, src)
-	if err != nil {
-		return "", err
-	}
-
-	var buf bytes.Buffer
-	if err := formatter.Format(&buf, style, iterator); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
+	return tokens.ReplaceAllStringFunc(src, func(token string) string {
+		var color string
+		switch token[0] {
+		case '/', '#', '-':
+			color = comment
+		case '"', '\'', '`':
+			color = quoted
+		default:
+			word := token
+			if lang == "sql" {
+				word = strings.ToLower(word)
+			}
+			switch word {
+			case "true", "false", "True", "False", "None", "nil", "null", "undefined":
+				color = literal
+			case "as", "async", "await", "break", "case", "catch", "chan", "class", "const", "continue", "def", "default",
+				"defer", "do", "done", "elif", "else", "end", "enum", "except", "export", "extends", "fi", "finally",
+				"fn", "for", "from", "func", "function", "go", "if", "impl", "import", "in",
+				"interface", "let", "map", "match", "mod", "mut", "new", "package", "private", "pub", "public", "range",
+				"return", "select", "static", "struct", "switch", "then", "throw", "try",
+				"type", "use", "var", "while", "with", "yield":
+				color = keyword
+			case "and", "by", "create", "delete", "group", "insert", "into",
+				"join", "limit", "on", "or", "order", "set", "table", "update", "values", "where":
+				if lang != "sql" {
+					return token
+				}
+				color = keyword
+			default:
+				if token[0] < '0' || token[0] > '9' {
+					return token
+				}
+				color = literal
+			}
+		}
+		// Diff lines can be folded or displayed separately.
+		return color + strings.ReplaceAll(token, "\n", reset+"\n"+color) + reset
+	})
 }
 
 func wrapInBox(highlighted string, lang string) string {

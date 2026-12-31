@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/hashicorp/yamux"
 	serverpolicy "github.com/quailyquaily/mistermorph/internal/httpserver"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 // Tunnel client connection states reported to the Console UI.

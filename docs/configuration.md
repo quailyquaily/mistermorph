@@ -257,6 +257,7 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 
 - **Core & LLM:** `MISTER_MORPH_CONFIG`, `MISTER_MORPH_LLM_PROVIDER`, `MISTER_MORPH_LLM_ENDPOINT`, `MISTER_MORPH_LLM_MODEL`, `MISTER_MORPH_LLM_API_KEY`, `MISTER_MORPH_LLM_SUPPORTS_IMAGE_PARTS`, `MISTER_MORPH_LLM_CACHE_KEY_PREFIX`, `MISTER_MORPH_LLM_REQUEST_TIMEOUT`
 - **Provider-specific examples:** `MISTER_MORPH_LLM_AZURE_DEPLOYMENT` (`llm.azure.deployment`), `MISTER_MORPH_LLM_BEDROCK_MODEL_ARN` (`llm.bedrock.model_arn`), `MISTER_MORPH_LLM_BEDROCK_AWS_PROFILE` (`llm.bedrock.aws_profile`), `MISTER_MORPH_LLM_BEDROCK_AWS_SESSION_TOKEN` (`llm.bedrock.aws_session_token`)
+- **Bedrock credentials** — Set both `llm.bedrock.aws_key` and `aws_secret` with an optional `aws_session_token`, or leave them blank. With no explicit `aws_profile`, Morph reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` directly. Named profiles, SSO and role credentials require [AWS CLI v2 with configure export-credentials](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html). Set `llm.bedrock.region`, `AWS_REGION` or `AWS_DEFAULT_REGION` to avoid a profile lookup.
 - **Logging:** `MISTER_MORPH_LOGGING_LEVEL`, `MISTER_MORPH_LOGGING_FORMAT`
 - **Console, Server & Relay:** `MISTER_MORPH_SERVER_AUTH_TOKEN`, `MISTER_MORPH_CONSOLE_PASSWORD`, `MISTER_MORPH_CONSOLE_PASSWORD_HASH`, `MISTER_MORPH_RELAY_TOKEN`
 - **Channels:** `MISTER_MORPH_TELEGRAM_BOT_TOKEN` (or `TELEGRAM_BOT_TOKEN`, the name the `channel-telegram` plugin reads), `MISTER_MORPH_SLACK_BOT_TOKEN`, `MISTER_MORPH_SLACK_APP_TOKEN`
@@ -329,7 +330,7 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 ### Auth Profiles and Secrets
 
 - `secrets.allow_profiles` — runtime allowlist of active auth profile IDs.
-- `secrets.aws_secrets_manager.region` and `secrets.aws_secrets_manager.profile` — AWS region and shared config profile for `${aws-sm:...}` references (empty uses AWS SDK defaults).
+- `secrets.aws_secrets_manager.region` and `secrets.aws_secrets_manager.profile` — AWS region and shared config profile for `${aws-sm:...}` references (empty uses AWS CLI defaults). These references require AWS CLI v2 on PATH and support SecretString only.
 - `auth_profiles.<id>.credential.secret` — credential scalar (`${ENV_VAR}`, `${aws-sm:<secret-id>}`, or `${secret:<opaque-id>}`).
 - When at least one allowlisted auth profile is configured, `bash` remains available if enabled, but `curl` invocations inside `bash` are denied by default; use `url_fetch` with `auth_profile` for authenticated HTTP.
 

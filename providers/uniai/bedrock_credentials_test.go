@@ -142,3 +142,18 @@ func randomSuffix() string {
 	}
 	return string(b)
 }
+
+func TestBedrockEnvironmentCredentials(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("AWS_ACCESS_KEY_ID", "env-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "env-secret")
+	t.Setenv("AWS_SESSION_TOKEN", "env-token")
+	t.Setenv("AWS_REGION", "eu-west-1")
+	var cfg Config
+	if err := ResolveBedrockCredentials(t.Context(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AwsKey != "env-key" || cfg.AwsSecret != "env-secret" || cfg.AwsSessionToken != "env-token" || cfg.AwsRegion != "eu-west-1" {
+		t.Fatal("incomplete environment credentials")
+	}
+}

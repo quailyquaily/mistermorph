@@ -2,11 +2,12 @@ package uniai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	awscredentials "github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/quailyquaily/mistermorph/internal/awscli"
 )
 
 func ResolveBedrockCredentials(ctx context.Context, cfg *Config) error {
@@ -14,43 +15,33 @@ func ResolveBedrockCredentials(ctx context.Context, cfg *Config) error {
 		return fmt.Errorf("bedrock config is nil")
 	}
 
-	opts := []func(*awsconfig.LoadOptions) error{}
-	if region := strings.TrimSpace(cfg.AwsRegion); region != "" {
-		opts = append(opts, awsconfig.WithRegion(region))
+	profile := strings.TrimSpace(cfg.AwsProfile)
+	key, secret, token := strings.TrimSpace(cfg.AwsKey), strings.TrimSpace(cfg.AwsSecret), strings.TrimSpace(cfg.AwsSessionToken)
+	if key == "" && secret == "" && token == "" && profile == "" {
+		key = strings.TrimSpace(os.Getenv("AWS_ACCESS_KEY_ID"))
+		secret = strings.TrimSpace(os.Getenv("AWS_SECRET_ACCESS_KEY"))
+		token = strings.TrimSpace(os.Getenv("AWS_SESSION_TOKEN"))
 	}
-	if profile := strings.TrimSpace(cfg.AwsProfile); profile != "" {
-		opts = append(opts, awsconfig.WithSharedConfigProfile(profile))
-	}
-
-	accessKey := strings.TrimSpace(cfg.AwsKey)
-	secretKey := strings.TrimSpace(cfg.AwsSecret)
-	sessionToken := strings.TrimSpace(cfg.AwsSessionToken)
-	hasAccessKey := accessKey != ""
-	hasSecretKey := secretKey != ""
-	hasSessionToken := sessionToken != ""
-
-	if hasAccessKey && hasSecretKey {
-		opts = append(opts, awsconfig.WithCredentialsProvider(
-			awscredentials.NewStaticCredentialsProvider(accessKey, secretKey, sessionToken),
-		))
-	} else if hasAccessKey || hasSecretKey || hasSessionToken {
+	if key == "" && secret == "" && token == "" {
+		data, err := awscli.Run(ctx, profile, "configure", "export-credentials", "--format=process")
+		if err != nil {
+			return fmt.Errorf("resolve bedrock credentials: %w", err)
+		}
+		var creds struct{ AccessKeyID, SecretAccessKey, SessionToken string }
+		if json.Unmarshal(data, &creds) != nil || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
+			return fmt.Errorf("invalid AWS CLI credential response")
+		}
+		key, secret, token = creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken
+	} else if key == "" || secret == "" {
 		return fmt.Errorf("bedrock static credentials incomplete: aws_key and aws_secret must both be set when either is provided (aws_session_token is optional)")
 	}
-
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
-	if err != nil {
-		return fmt.Errorf("resolve bedrock aws config: %w", err)
+	region := strings.TrimSpace(firstNonEmpty(cfg.AwsRegion, os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION")))
+	if region == "" {
+		// Leave the region empty for the provider default if the CLI has none.
+		if raw, err := awscli.Run(ctx, profile, "configure", "get", "region"); err == nil {
+			region = strings.TrimSpace(string(raw))
+		}
 	}
-	creds, err := awsCfg.Credentials.Retrieve(ctx)
-	if err != nil {
-		return fmt.Errorf("retrieve bedrock aws credentials: %w", err)
-	}
-
-	cfg.AwsKey = strings.TrimSpace(creds.AccessKeyID)
-	cfg.AwsSecret = strings.TrimSpace(creds.SecretAccessKey)
-	cfg.AwsSessionToken = strings.TrimSpace(creds.SessionToken)
-	if strings.TrimSpace(cfg.AwsRegion) == "" {
-		cfg.AwsRegion = strings.TrimSpace(awsCfg.Region)
-	}
+	cfg.AwsKey, cfg.AwsSecret, cfg.AwsSessionToken, cfg.AwsRegion = key, secret, token, region
 	return nil
 }

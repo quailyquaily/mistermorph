@@ -15,8 +15,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 func TestRemoteStreamWireAndCancellation(t *testing.T) {
@@ -25,7 +25,7 @@ func TestRemoteStreamWireAndCancellation(t *testing.T) {
 		if r.URL.Path != "/nested/runtime/stream/ws" || r.URL.Query().Get("task_id") != "task & one" || r.Header.Get("Authorization") != "Bearer secret" || strings.Contains(r.URL.String(), "secret") {
 			t.Error("wrong stream request", r.URL)
 		}
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r)
 		if err != nil {
 			t.Error(err)
 			return
@@ -193,7 +193,7 @@ func TestRemoteLiveStreamViewChangeClosesWithoutStop(t *testing.T) {
 					http.NotFound(w, r)
 					return
 				}
-				conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				conn, err := (&websocket.Upgrader{}).Upgrade(w, r)
 				if err != nil {
 					t.Error(err)
 					return

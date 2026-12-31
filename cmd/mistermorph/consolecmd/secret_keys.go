@@ -14,7 +14,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/secretkeys"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The secret picker: the keys already in config.yaml, so a field can reuse one instead of the

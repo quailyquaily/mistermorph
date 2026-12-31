@@ -10,10 +10,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 func TestRemoteStreamFrameParsesQuestionsAndElevations(t *testing.T) {
@@ -73,7 +73,7 @@ func (f *fakeElevationRuntime) frame() remoteStreamFrame {
 func (f *fakeElevationRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/runtime/stream/ws":
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r)
 		if err != nil {
 			f.t.Error(err)
 			return

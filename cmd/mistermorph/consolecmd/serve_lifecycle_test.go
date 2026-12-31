@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	serverpolicy "github.com/quailyquaily/mistermorph/internal/httpserver"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 func TestNewConsoleHTTPServerHasLifecycleTimeouts(t *testing.T) {
@@ -117,7 +117,7 @@ func TestConsoleServeClosesActiveWebSocketsBeforeReturning(t *testing.T) {
 
 			wsURL := "ws://" + listener.Addr().String() + test.path(ticket)
 			header := http.Header{"Origin": []string{"http://" + listener.Addr().String()}}
-			conn, _, err := websocket.DefaultDialer.Dial(wsURL, header)
+			conn, _, err := websocket.DefaultDialer.DialContext(context.Background(), wsURL, header)
 			if err != nil {
 				cancel()
 				<-serveDone

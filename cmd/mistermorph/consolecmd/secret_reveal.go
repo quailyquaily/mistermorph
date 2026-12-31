@@ -16,7 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/secretkeys"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Revealing a stored secret: the settings APIs never send a secret to the browser, so a person who

@@ -35,7 +35,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/stateimport"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // DBConfigName is the name of the agent.db config, as a file in the state folder.

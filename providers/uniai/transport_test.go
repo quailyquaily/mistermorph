@@ -17,10 +17,7 @@ import (
 	"testing"
 	"time"
 
-	awsretry "github.com/aws/aws-sdk-go-v2/aws/retry"
-	smithy "github.com/aws/smithy-go"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
@@ -79,8 +76,6 @@ func throttledBedrock(calls *atomic.Int64) http.Handler {
 	})
 }
 
-// Importing the package, New and Chat (Bedrock too) leave the process's HTTP transport and the
-// AWS SDK's retry rules as they were.
 func TestClientLeavesProcessGlobalsAlone(t *testing.T) {
 	// What importing the package left behind (other tests put back what they replace).
 	if std, ok := http.DefaultTransport.(*http.Transport); !ok {
@@ -88,12 +83,6 @@ func TestClientLeavesProcessGlobalsAlone(t *testing.T) {
 	} else if std.DialTLSContext != nil || std.DialTLS != nil {
 		t.Fatal("http.DefaultTransport has a TLS dial hook after import")
 	}
-	for _, r := range awsretry.DefaultRetryables {
-		if rt := reflect.TypeOf(r); rt != nil && strings.Contains(rt.String(), "uniai") {
-			t.Fatalf("awsretry.DefaultRetryables holds %s", rt)
-		}
-	}
-
 	var chatCalls, bedrockCalls atomic.Int64
 	throttled := throttledBedrock(&bedrockCalls)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +100,6 @@ func TestClientLeavesProcessGlobalsAlone(t *testing.T) {
 
 	tr := redirectTransport(t, srv)
 	useDefaultTransport(t, tr)
-	wantRetryables := len(awsretry.DefaultRetryables)
 	check := func(step string) {
 		t.Helper()
 		if http.DefaultTransport != http.RoundTripper(tr) {
@@ -119,9 +107,6 @@ func TestClientLeavesProcessGlobalsAlone(t *testing.T) {
 		}
 		if tr.DialTLSContext != nil || tr.DialTLS != nil {
 			t.Fatalf("%s: http.DefaultTransport got a TLS dial hook", step)
-		}
-		if got := len(awsretry.DefaultRetryables); got != wantRetryables {
-			t.Fatalf("%s: len(awsretry.DefaultRetryables) = %d, want %d", step, got, wantRetryables)
 		}
 	}
 
@@ -147,9 +132,7 @@ func TestClientLeavesProcessGlobalsAlone(t *testing.T) {
 	}
 }
 
-// A throttled Bedrock Chat is one request (the outer loop owns retries), while the AWS SDK's
-// own retry rules still apply to every other AWS client in the process.
-func TestBedrockChatSingleAttemptKeepsOtherAWSClientRetries(t *testing.T) {
+func TestBedrockChatSingleAttempt(t *testing.T) {
 	var calls atomic.Int64
 	srv := httptest.NewTLSServer(throttledBedrock(&calls))
 	t.Cleanup(srv.Close)
@@ -165,28 +148,6 @@ func TestBedrockChatSingleAttemptKeepsOtherAWSClientRetries(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "Too many requests") {
 		t.Fatalf("Chat() error = %v, want the upstream message", err)
-	}
-
-	standard := awsretry.NewStandard()
-	throttle := func(ctx context.Context, rawURL string) error {
-		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, nil)
-		if reqErr != nil {
-			t.Fatal(reqErr)
-		}
-		return &smithyhttp.ResponseError{
-			Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusTooManyRequests, Request: req}},
-			Err:      &smithy.GenericAPIError{Code: "ThrottlingException", Message: "Rate exceeded"},
-		}
-	}
-	if !standard.IsErrorRetryable(throttle(context.Background(), "https://secretsmanager.us-east-1.amazonaws.com/")) {
-		t.Fatal("a ThrottlingException of another AWS client is no longer retryable")
-	}
-	// Nothing global looks at the Chat attempt any more: single attempts come from the Bedrock
-	// client's own retryer.
-	attemptCtx, release, _ := withChatAttemptState(context.Background(), "bedrock", nil)
-	defer release()
-	if !standard.IsErrorRetryable(throttle(attemptCtx, "https://bedrock-runtime.us-east-1.amazonaws.com/model/claude/invoke")) {
-		t.Fatal("the AWS SDK's default retry rules changed for requests of a Chat attempt")
 	}
 }
 
@@ -228,7 +189,7 @@ func newH2Server(t *testing.T, audio [][]byte) *h2Server {
 		if got := r.Header.Get("Authorization"); got != "Bearer test-key" {
 			t.Errorf("realtime authorization = %q", got)
 		}
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			t.Errorf("websocket upgrade: %v", err)
 			return

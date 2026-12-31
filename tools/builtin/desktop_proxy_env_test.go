@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 
 	"github.com/quailyquaily/mistermorph/guard"
 )
@@ -83,7 +83,7 @@ func childGet(rawURL string) string {
 func childDial(rawURL string) string {
 	dialer := *websocket.DefaultDialer
 	dialer.HandshakeTimeout = 5 * time.Second
-	conn, _, err := dialer.Dial(rawURL, nil)
+	conn, _, err := dialer.DialContext(context.Background(), rawURL, nil)
 	if err != nil {
 		return "error: " + err.Error()
 	}
@@ -162,7 +162,7 @@ func TestDesktopProxyEnv_HTTPProxy(t *testing.T) {
 		// The absolute form: the name goes to the proxy unresolved.
 		"GET http://plain.invalid/page",
 		"CONNECT secure.invalid:443",
-		"CONNECT socket.invalid:80",
+		"GET http://socket.invalid/ws",
 		"CONNECT secure-socket.invalid:443",
 		"GET http://plain.invalid/fetch",
 	} {

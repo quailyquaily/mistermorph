@@ -16,7 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/sqlitedb"
 	"github.com/quailyquaily/mistermorph/internal/stateimport"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The job list (the TODO list) is the jobs table of agent.db, in the state folder. The scheduler,

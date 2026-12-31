@@ -1,13 +1,14 @@
 package consolecmd
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 func TestConsoleTaskStreamProxiesRemoteConsoleEndpoint(t *testing.T) {
@@ -25,7 +26,7 @@ func TestConsoleTaskStreamProxiesRemoteConsoleEndpoint(t *testing.T) {
 	remoteRuntimeURL := remoteHTTP.URL + "/morph/runtime"
 
 	unauthorizedURL := "ws" + remoteHTTP.URL[len("http"):] + "/morph/runtime/stream/ws?task_id=" + taskID
-	unauthorized, resp, err := websocket.DefaultDialer.Dial(unauthorizedURL, nil)
+	unauthorized, resp, err := websocket.DefaultDialer.DialContext(context.Background(), unauthorizedURL, nil)
 	if unauthorized != nil {
 		_ = unauthorized.Close()
 		t.Fatal("runtime stream accepted a connection without a bearer token")
@@ -65,7 +66,7 @@ func TestConsoleTaskStreamProxiesRemoteConsoleEndpoint(t *testing.T) {
 		"ticket":   {ticket},
 	}.Encode()
 	header := http.Header{"Origin": []string{consoleHTTP.URL}}
-	conn, _, err := websocket.DefaultDialer.Dial(streamURL, header)
+	conn, _, err := websocket.DefaultDialer.DialContext(context.Background(), streamURL, header)
 	if err != nil {
 		t.Fatalf("dial console task stream: %v", err)
 	}

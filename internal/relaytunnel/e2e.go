@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const (
@@ -77,13 +77,8 @@ func (e *e2eHostEntry) closeWithCode(code int, reason string) {
 		}
 
 		e.writeMu.Lock()
-		_ = e.controlWS.WriteControl(
-			websocket.CloseMessage,
-			websocket.FormatCloseMessage(code, reason),
-			time.Now().Add(time.Second),
-		)
+		_ = e.controlWS.CloseWithCode(code, reason)
 		e.writeMu.Unlock()
-		_ = e.controlWS.Close()
 	})
 }
 
@@ -206,7 +201,7 @@ func (s *Server) handleE2EHost(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "host not registered")
 			return
 		}
-		ws, err := upgrader.Upgrade(w, r, nil)
+		ws, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}
@@ -218,7 +213,7 @@ func (s *Server) handleE2EHost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Parked host control WebSocket for rid.
-	ws, err := upgrader.Upgrade(w, r, nil)
+	ws, err := upgrader.Upgrade(w, r)
 	if err != nil {
 		return
 	}
@@ -254,10 +249,7 @@ func (s *Server) handleE2EHost(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	_ = ws.SetReadDeadline(time.Now().Add(e2eControlPingWait * 3))
-	ws.SetPongHandler(func(string) error {
-		return ws.SetReadDeadline(time.Now().Add(e2eControlPingWait * 3))
-	})
+	ws.SetPongWait(e2eControlPingWait * 3)
 
 	pingDone := make(chan struct{})
 	defer close(pingDone)
@@ -275,7 +267,7 @@ func (s *Server) handleE2EHost(w http.ResponseWriter, r *http.Request) {
 				return
 			case <-ticker.C:
 				entry.writeMu.Lock()
-				pingErr := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second))
+				pingErr := ws.PingWithin(10 * time.Second)
 				entry.writeMu.Unlock()
 				if pingErr != nil {
 					entry.closeWithCode(websocket.CloseGoingAway, "")
@@ -325,7 +317,7 @@ func (s *Server) handleE2EClient(w http.ResponseWriter, r *http.Request) {
 	upgrader := websocket.Upgrader{
 		CheckOrigin: func(*http.Request) bool { return true },
 	}
-	clientWS, err := upgrader.Upgrade(w, r, nil)
+	clientWS, err := upgrader.Upgrade(w, r)
 	if err != nil {
 		_ = hostStreamWS.Close()
 		return
@@ -347,19 +339,15 @@ func spliceRawWebSockets(a, b *websocket.Conn) {
 			if err != nil {
 				code := websocket.CloseNormalClosure
 				reason := ""
-				var closeErr *websocket.CloseError
+				var closeErr websocket.CloseError
 				if errors.As(err, &closeErr) {
-					if isForwardableCloseCode(closeErr.Code) {
-						code = closeErr.Code
-						reason = closeErr.Text
+					if isForwardableCloseCode(int(closeErr.Code)) {
+						code = int(closeErr.Code)
+						reason = closeErr.Reason
 					}
 				}
-				_ = dst.WriteControl(
-					websocket.CloseMessage,
-					websocket.FormatCloseMessage(code, reason),
-					time.Now().Add(time.Second),
-				)
-				_ = dst.Close()
+
+				_ = dst.CloseWithCode(code, reason)
 				return
 			}
 			if mt != websocket.TextMessage && mt != websocket.BinaryMessage {
@@ -742,7 +730,7 @@ func (s *E2EHostSupervisor) parkAndAccept(ctx context.Context, normalizedURL, re
 			if websocket.IsCloseError(readErr, CloseCodeReplaced) {
 				return errTunnelReplaced
 			}
-			var closeErr *websocket.CloseError
+			var closeErr websocket.CloseError
 			if errors.As(readErr, &closeErr) && closeErr.Code == CloseCodeReplaced {
 				return errTunnelReplaced
 			}

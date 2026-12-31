@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 type daemonTaskClient struct {
@@ -256,6 +256,7 @@ func (c *daemonTaskClient) OpenTaskStream(ctx context.Context, taskID string) (*
 	header := http.Header{"Authorization": []string{"Bearer " + c.authToken}}
 	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, target.String(), header)
 	if err == nil {
+		conn.SetReadLimit(1 << 20)
 		return conn, nil
 	}
 	if resp == nil {

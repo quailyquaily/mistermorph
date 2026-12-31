@@ -7,7 +7,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/configutil"
 	"github.com/quailyquaily/mistermorph/internal/secref"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Mask stands in for a secret in everything config_get and config_set return. config_set refuses

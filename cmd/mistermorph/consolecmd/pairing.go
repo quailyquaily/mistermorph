@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/configrevision"
 	"github.com/quailyquaily/mistermorph/internal/configsettings"
 	"github.com/quailyquaily/mistermorph/internal/relaye2e"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const (

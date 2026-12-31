@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/relaye2e"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 	"github.com/spf13/viper"
 )
 
@@ -167,7 +167,7 @@ func TestConsolePairingDisabledDefaultLANUpgradeDeviceRevokeRotateAnd4000Reconne
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsRelay, _, err := websocket.DefaultDialer.Dial(relayClientURL, nil)
+	wsRelay, _, err := websocket.DefaultDialer.DialContext(context.Background(), relayClientURL, nil)
 	if err != nil {
 		t.Fatalf("phone dial relay E2EE: %v", err)
 	}
@@ -281,7 +281,7 @@ func TestConsolePairingDisabledDefaultLANUpgradeDeviceRevokeRotateAnd4000Reconne
 	}
 
 	// Re-dialing with the same revoked device client_id under the unrotated code is refused on login AND cannot reach protected handlers with or without Bearer!
-	wsLanRev, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/__morph_e2e__?rid=%s", st.LANPort, rid), nil)
+	wsLanRev, _, err := websocket.DefaultDialer.DialContext(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d/__morph_e2e__?rid=%s", st.LANPort, rid), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestConsolePairingDisabledDefaultLANUpgradeDeviceRevokeRotateAnd4000Reconne
 		t.Fatal("rotating pairing code did not terminate active E2EE session")
 	}
 
-	wsOldLAN, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/__morph_e2e__?rid=%s", st.LANPort, oldRID), nil)
+	wsOldLAN, _, err := websocket.DefaultDialer.DialContext(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d/__morph_e2e__?rid=%s", st.LANPort, oldRID), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +563,7 @@ func TestLegacyRuntimeRedactsPairingSecretsAndBasePathAndLANDisable(t *testing.T
 
 	// 3. Paired client over LAN E2EE works seamlessly even with console.base_path = "/console",
 	// and disabling console.pairing.lan_direct immediately closes the open LAN E2EE WebSocket!
-	wsLAN, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/__morph_e2e__?rid=%s", st.LANPort, rid), nil)
+	wsLAN, _, err := websocket.DefaultDialer.DialContext(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d/__morph_e2e__?rid=%s", st.LANPort, rid), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

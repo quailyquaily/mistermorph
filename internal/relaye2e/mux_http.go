@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 type connContextKey struct{}
@@ -74,7 +74,7 @@ func (w *InnerWS) ReadMessage(ctx context.Context) (bool, []byte, error) {
 		}
 		if f.closed {
 			if f.code != 0 && f.code != websocket.CloseNormalClosure {
-				return false, nil, &websocket.CloseError{Code: f.code, Text: f.reason}
+				return false, nil, websocket.CloseError{Code: websocket.StatusCode(f.code), Reason: f.reason}
 			}
 			return false, nil, io.EOF
 		}
@@ -1105,10 +1105,10 @@ func (s *Session) handleWOpen(hdr MuxHeader) {
 			if readErr != nil {
 				code := websocket.CloseNormalClosure
 				reason := ""
-				var closeErr *websocket.CloseError
+				var closeErr websocket.CloseError
 				if errors.As(readErr, &closeErr) {
-					code = closeErr.Code
-					reason = closeErr.Text
+					code = int(closeErr.Code)
+					reason = closeErr.Reason
 				}
 				_ = s.sendFrame(MuxHeader{
 					T:      "wclose",
@@ -1187,11 +1187,7 @@ func (s *Session) handleWClose(hdr MuxHeader) {
 			code = websocket.CloseNormalClosure
 		}
 		srvSt.writeMu.Lock()
-		_ = srvSt.ws.WriteControl(
-			websocket.CloseMessage,
-			websocket.FormatCloseMessage(code, hdr.Reason),
-			time.Now().Add(time.Second),
-		)
+		_ = srvSt.ws.CloseWithCode(code, hdr.Reason)
 		srvSt.writeMu.Unlock()
 		srvSt.shutdown()
 	}

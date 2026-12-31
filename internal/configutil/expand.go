@@ -15,7 +15,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // envVarRe matches only the ${NAME} form (not bare $NAME).

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/internal/secref"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestBashEnvRefUnmarshalNameValue(t *testing.T) {

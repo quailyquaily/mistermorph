@@ -6,7 +6,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/personastore"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 const IdentityFilename = statepaths.IdentityFilename

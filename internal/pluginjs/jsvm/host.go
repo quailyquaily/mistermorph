@@ -31,8 +31,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/MoeForge/moejs"
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/filecache"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const (
@@ -436,14 +436,8 @@ type wsFrame struct {
 func (w *wsSession) close(code int, reason string) {
 	w.closeOnce.Do(func() {
 		w.writeMu.Lock()
-		_ = w.conn.SetWriteDeadline(time.Now().Add(time.Second))
-		_ = w.conn.WriteControl(
-			websocket.CloseMessage,
-			websocket.FormatCloseMessage(code, reason),
-			time.Now().Add(time.Second),
-		)
+		_ = w.conn.CloseWithCode(code, reason)
 		w.writeMu.Unlock()
-		_ = w.conn.Close()
 	})
 }
 

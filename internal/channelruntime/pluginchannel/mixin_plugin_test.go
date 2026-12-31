@@ -27,7 +27,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
@@ -38,6 +37,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/viper"
@@ -471,8 +471,13 @@ func (m *mixinMock) writeFrame(v any) {
 }
 
 func (m *mixinMock) serveBlaze(w http.ResponseWriter, r *http.Request) {
-	requested := websocket.Subprotocols(r)
-	conn, err := m.upgrader.Upgrade(w, r, nil)
+	var requested []string
+	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for name := range strings.SplitSeq(line, ",") {
+			requested = append(requested, strings.TrimSpace(name))
+		}
+	}
+	conn, err := m.upgrader.Upgrade(w, r)
 	if err != nil {
 		return
 	}

@@ -191,3 +191,19 @@ func TestRenderMarkdownBlockquoteMultiParagraph(t *testing.T) {
 		}
 	}
 }
+
+func TestHighlightCodePreservesLineContent(t *testing.T) {
+	for _, tc := range []struct{ lang, src, token string }{
+		{"go", "\tconst url = \"https://例子\" // 42\n", "\"https://例子\""},
+		{"go", "/* start\nend */ return 0xff", "end */"},
+		{"python", "x = '# text' # comment", "# comment"},
+		{"sql", "SELECT 1 -- query", "SELECT"},
+		{"json", "{\"count\": 1.2e-3}", "1.2e-3"},
+		{"diff", "@@ -1 +1 @@\n-old\n+new", "+new"},
+	} {
+		got := highlightCode(tc.src, tc.lang)
+		if ansi.Strip(got) != strings.ReplaceAll(tc.src, "\t", "    ") || !strings.Contains(got, "m"+tc.token+"\x1b[0m") {
+			t.Errorf("%s highlight = %q", tc.lang, got)
+		}
+	}
+}

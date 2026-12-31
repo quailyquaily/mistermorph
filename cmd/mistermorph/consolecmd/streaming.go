@@ -10,11 +10,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/chattrace"
 	"github.com/quailyquaily/mistermorph/internal/skillextract"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
@@ -866,7 +866,7 @@ func (s *server) serveStreamWebSocket(
 			return sameOriginRequest(r)
 		},
 	}
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := upgrader.Upgrade(w, r)
 	if err != nil {
 		return
 	}
@@ -874,10 +874,7 @@ func (s *server) serveStreamWebSocket(
 		_ = conn.Close()
 		return
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(90 * time.Second))
-	})
+	conn.SetPongWait(90 * time.Second)
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -918,8 +915,7 @@ func (s *server) serveStreamWebSocket(
 				return
 			}
 		case <-pingTicker.C:
-			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+			if err := conn.PingWithin(10 * time.Second); err != nil {
 				return
 			}
 		case <-readDone:

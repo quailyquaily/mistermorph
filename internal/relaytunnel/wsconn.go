@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/hashicorp/yamux"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 const (
@@ -35,12 +35,12 @@ func newYamuxConfig() *yamux.Config {
 	return cfg
 }
 
-// wsNetConn adapts a gorilla/websocket connection to net.Conn for yamux multiplexing.
+// wsNetConn adapts a WebSocket connection to net.Conn for yamux multiplexing.
 type wsNetConn struct {
 	ws *websocket.Conn
 
-	readMu sync.Mutex
-	reader io.Reader
+	readMu  sync.Mutex
+	pending []byte
 
 	writeMu       sync.Mutex
 	writeDeadline time.Time
@@ -53,16 +53,7 @@ type wsNetConn struct {
 
 func newWSNetConn(ws *websocket.Conn) *wsNetConn {
 	ws.SetReadLimit(wsMaxFrameBytes)
-	c := &wsNetConn{ws: ws}
-	prevClose := ws.CloseHandler()
-	ws.SetCloseHandler(func(code int, text string) error {
-		c.peerCloseCode.CompareAndSwap(0, int32(code))
-		if prevClose != nil {
-			return prevClose(code, text)
-		}
-		return nil
-	})
-	return c
+	return &wsNetConn{ws: ws}
 }
 
 func (c *wsNetConn) PeerCloseCode() int {
@@ -73,39 +64,25 @@ func (c *wsNetConn) Read(p []byte) (int, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 
-	for {
-		if c.reader == nil {
-			msgType, r, err := c.ws.NextReader()
-			if err != nil {
-				var closeErr *websocket.CloseError
-				if errors.As(err, &closeErr) {
-					c.peerCloseCode.CompareAndSwap(0, int32(closeErr.Code))
-				}
-				return 0, normalizeWSError(err)
-			}
-			if msgType != websocket.BinaryMessage {
-				continue
-			}
-			c.reader = r
-		}
-		n, err := c.reader.Read(p)
-		if errors.Is(err, io.EOF) {
-			c.reader = nil
-			if n > 0 {
-				return n, nil
-			}
-			continue
-		}
+	for len(c.pending) == 0 {
+		kind, frame, err := c.ws.ReadMessage()
 		if err != nil {
-			var closeErr *websocket.CloseError
+			var closeErr websocket.CloseError
 			if errors.As(err, &closeErr) {
 				c.peerCloseCode.CompareAndSwap(0, int32(closeErr.Code))
 			}
-			c.reader = nil
-			return n, normalizeWSError(err)
+			return 0, normalizeWSError(err)
 		}
-		return n, nil
+		if kind == websocket.BinaryMessage {
+			c.pending = frame
+		}
 	}
+	n := copy(p, c.pending)
+	c.pending = c.pending[n:]
+	if len(c.pending) == 0 {
+		c.pending = nil
+	}
+	return n, nil
 }
 
 func (c *wsNetConn) Write(p []byte) (int, error) {
@@ -141,20 +118,14 @@ func (c *wsNetConn) Close() error {
 func (c *wsNetConn) CloseWithCode(code int, reason string) error {
 	c.closeOnce.Do(func() {
 		c.writeMu.Lock()
-		_ = c.ws.SetWriteDeadline(time.Now().Add(time.Second))
-		_ = c.ws.WriteControl(
-			websocket.CloseMessage,
-			websocket.FormatCloseMessage(code, reason),
-			time.Now().Add(time.Second),
-		)
+		c.closeErr = c.ws.CloseWithCode(code, reason)
 		c.writeMu.Unlock()
-		c.closeErr = c.ws.Close()
 	})
 	return c.closeErr
 }
 
-func (c *wsNetConn) LocalAddr() net.Addr  { return c.ws.LocalAddr() }
-func (c *wsNetConn) RemoteAddr() net.Addr { return c.ws.RemoteAddr() }
+func (c *wsNetConn) LocalAddr() net.Addr  { return c.ws.LocalAddr }
+func (c *wsNetConn) RemoteAddr() net.Addr { return c.ws.RemoteAddr }
 
 func (c *wsNetConn) SetDeadline(t time.Time) error {
 	if err := c.SetReadDeadline(t); err != nil {

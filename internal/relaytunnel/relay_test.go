@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 func TestURLHelpers(t *testing.T) {
@@ -108,7 +108,7 @@ func TestRelayServerAuthValidationAndOffline(t *testing.T) {
 		if hdr != "" {
 			h.Set("Authorization", hdr)
 		}
-		ws, wsResp, dialErr := websocket.DefaultDialer.Dial(wsBase+"/v1/tunnel?endpoint_id=ep1", h)
+		ws, wsResp, dialErr := websocket.DefaultDialer.DialContext(context.Background(), wsBase+"/v1/tunnel?endpoint_id=ep1", h)
 		if ws != nil {
 			_ = ws.Close()
 			t.Fatal("expected tunnel dial without valid token to fail")
@@ -121,7 +121,7 @@ func TestRelayServerAuthValidationAndOffline(t *testing.T) {
 
 	// Invalid endpoint_id returns 400.
 	validHdr := http.Header{"Authorization": []string{"Bearer relay-secret"}}
-	ws, wsResp, dialErr := websocket.DefaultDialer.Dial(wsBase+"/v1/tunnel?endpoint_id=bad/id", validHdr)
+	ws, wsResp, dialErr := websocket.DefaultDialer.DialContext(context.Background(), wsBase+"/v1/tunnel?endpoint_id=bad/id", validHdr)
 	if ws != nil {
 		_ = ws.Close()
 		t.Fatal("expected invalid endpoint_id to fail")
@@ -182,7 +182,7 @@ func TestRelayEndToEndHTTPWebSocketLargeStreamAndReplacement(t *testing.T) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
-			ws, upErr := upgrader.Upgrade(w, r, nil)
+			ws, upErr := upgrader.Upgrade(w, r)
 			if upErr != nil {
 				return
 			}
@@ -265,7 +265,7 @@ func TestRelayEndToEndHTTPWebSocketLargeStreamAndReplacement(t *testing.T) {
 
 	// 2. WebSocket echo through /stream/ws works end-to-end.
 	wsExtURL := "ws" + strings.TrimPrefix(extURL, "http") + "/stream/ws"
-	wsClient, _, err := websocket.DefaultDialer.Dial(wsExtURL, http.Header{
+	wsClient, _, err := websocket.DefaultDialer.DialContext(context.Background(), wsExtURL, http.Header{
 		"Authorization": []string{"Bearer runtime-secret"},
 	})
 	if err != nil {
@@ -383,7 +383,7 @@ func TestEndpointIDWithSurroundingWhitespaceIsRejected(t *testing.T) {
 	wsBase := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
 	hdr := http.Header{"Authorization": []string{"Bearer relay-secret"}}
 	for _, raw := range []string{"%20ep1", "ep1%20", "ep1%0A"} {
-		ws, resp, dialErr := websocket.DefaultDialer.Dial(wsBase+"/v1/tunnel?endpoint_id="+raw, hdr)
+		ws, resp, dialErr := websocket.DefaultDialer.DialContext(context.Background(), wsBase+"/v1/tunnel?endpoint_id="+raw, hdr)
 		if ws != nil {
 			_ = ws.Close()
 			t.Fatalf("tunnel dial with endpoint_id=%s succeeded", raw)

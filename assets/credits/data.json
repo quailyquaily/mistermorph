@@ -15,10 +15,10 @@
       "summary": "Loads config files, environment variables, and runtime settings."
     },
     {
-      "id": "gorilla_websocket",
-      "name": "Gorilla WebSocket",
-      "link": "https://github.com/gorilla/websocket",
-      "license": "BSD-2-Clause",
+      "id": "coder_websocket",
+      "name": "Coder WebSocket",
+      "link": "https://github.com/coder/websocket",
+      "license": "ISC",
       "summary": "Handles WebSocket connections for channel runtimes such as Slack."
     },
     {
@@ -33,7 +33,7 @@
       "name": "Goldmark",
       "link": "https://github.com/yuin/goldmark",
       "license": "MIT",
-      "summary": "Converts Markdown into controlled HTML in agent-facing flows."
+      "summary": "Parses Markdown for terminal output in chat."
     },
     {
       "id": "nsh",

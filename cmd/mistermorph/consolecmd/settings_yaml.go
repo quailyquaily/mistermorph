@@ -7,7 +7,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 
 	"github.com/quailyquaily/mistermorph/internal/configbootstrap"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func loadYAMLDocument(configPath string) (*yaml.Node, error) {

@@ -1,6 +1,7 @@
 package consolecmd
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	awarenessloop "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 func TestConsoleNotificationHubPublishesToSubscribers(t *testing.T) {
@@ -161,7 +162,7 @@ func TestNotificationWebSocketDeliversCronEvent(t *testing.T) {
 	defer httpServer.Close()
 	wsURL := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "?ticket=" + ticket
 	header := http.Header{"Origin": []string{httpServer.URL}}
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, header)
+	conn, _, err := websocket.DefaultDialer.DialContext(context.Background(), wsURL, header)
 	if err != nil {
 		t.Fatalf("dial notification websocket: %v", err)
 	}
@@ -305,7 +306,7 @@ func TestTopicNotificationWebSocketDoesNotReplayOnReconnect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"?ticket="+ticket, http.Header{"Origin": []string{httpServer.URL}})
+		conn, _, err := websocket.DefaultDialer.DialContext(context.Background(), "ws"+strings.TrimPrefix(httpServer.URL, "http")+"?ticket="+ticket, http.Header{"Origin": []string{httpServer.URL}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -333,7 +334,7 @@ func TestNotificationWebSocketSkipsScheduledCronRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"?ticket="+ticket, http.Header{"Origin": []string{httpServer.URL}})
+	conn, _, err := websocket.DefaultDialer.DialContext(context.Background(), "ws"+strings.TrimPrefix(httpServer.URL, "http")+"?ticket="+ticket, http.Header{"Origin": []string{httpServer.URL}})
 	if err != nil {
 		t.Fatal(err)
 	}

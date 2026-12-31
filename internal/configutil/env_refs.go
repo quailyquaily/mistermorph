@@ -7,7 +7,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 type EnvRefStatus string

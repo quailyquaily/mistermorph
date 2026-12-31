@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 func TestBlazeRunListsPendingHandlesMessageAndAcknowledges(t *testing.T) {
@@ -31,7 +31,7 @@ func TestBlazeRunListsPendingHandlesMessageAndAcknowledges(t *testing.T) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			t.Error("missing authorization")
 		}
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			t.Error(err)
 			return
@@ -124,7 +124,7 @@ func TestBlazeRunAcknowledgesUndecryptableMessageAndContinues(t *testing.T) {
 	done := make(chan struct{})
 	upgrader := websocket.Upgrader{Subprotocols: []string{blazeSubprotocol}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			t.Error(err)
 			return
@@ -246,7 +246,7 @@ func TestBlazeRunDoesNotAcknowledgeFailedHandler(t *testing.T) {
 	var gotAck atomic.Bool
 	upgrader := websocket.Upgrader{Subprotocols: []string{blazeSubprotocol}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}
@@ -294,7 +294,7 @@ func TestBlazeRunHandlesDifferentConversationsWhileOneIsBlocked(t *testing.T) {
 	fastAck := make(chan struct{})
 	upgrader := websocket.Upgrader{Subprotocols: []string{blazeSubprotocol}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}
@@ -380,7 +380,7 @@ func TestBlazeRunReconnectsAfterDisconnect(t *testing.T) {
 	var connections atomic.Int64
 	upgrader := websocket.Upgrader{Subprotocols: []string{blazeSubprotocol}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}
@@ -424,7 +424,7 @@ func TestBlazeRunReconnectsAfterListPendingError(t *testing.T) {
 	var connections atomic.Int64
 	upgrader := websocket.Upgrader{Subprotocols: []string{blazeSubprotocol}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}
@@ -438,7 +438,7 @@ func TestBlazeRunReconnectsAfterListPendingError(t *testing.T) {
 			_ = writeBlazeEnvelope(conn, BlazeEnvelope{
 				ID: request.ID, Error: &BlazeError{Status: http.StatusInternalServerError, Code: http.StatusInternalServerError, Description: "temporary"},
 			})
-			_, _, _ = conn.NextReader()
+			_, _, _ = conn.ReadMessage()
 			return
 		}
 		_ = writeBlazeEnvelope(conn, BlazeEnvelope{
@@ -473,8 +473,15 @@ func TestBlazeRunSendsHeartbeat(t *testing.T) {
 	var pings atomic.Int64
 	pingSeen := make(chan struct{}, 1)
 	upgrader := websocket.Upgrader{Subprotocols: []string{blazeSubprotocol}}
+	upgrader.OnPing = func() {
+		pings.Add(1)
+		select {
+		case pingSeen <- struct{}{}:
+		default:
+		}
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
+		conn, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}
@@ -483,16 +490,8 @@ func TestBlazeRunSendsHeartbeat(t *testing.T) {
 		if err := readBlazeEnvelope(conn, &request); err != nil {
 			return
 		}
-		conn.SetPingHandler(func(data string) error {
-			pings.Add(1)
-			select {
-			case pingSeen <- struct{}{}:
-			default:
-			}
-			return conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(50*time.Millisecond))
-		})
 		for {
-			if _, _, err := conn.NextReader(); err != nil {
+			if _, _, err := conn.ReadMessage(); err != nil {
 				return
 			}
 		}

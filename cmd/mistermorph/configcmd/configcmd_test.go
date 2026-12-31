@@ -9,7 +9,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func useConfig(t *testing.T, path string) {

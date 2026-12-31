@@ -3,7 +3,7 @@ package agentlink
 import (
 	"net/http"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 // WebSocketHandler serves the node's Agent Link stream to a Console. authorize checks the request
@@ -20,7 +20,7 @@ func (n *Node) WebSocketHandler(authorize func(*http.Request) bool) http.Handler
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		ws, err := upgrader.Upgrade(w, r, nil)
+		ws, err := upgrader.Upgrade(w, r)
 		if err != nil {
 			return
 		}

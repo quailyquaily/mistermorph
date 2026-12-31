@@ -3,7 +3,7 @@ package consolecmd
 import (
 	"sync"
 
-	"github.com/gorilla/websocket"
+	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
 // consoleWebSocketHandlers owns upgraded console connections. net/http no

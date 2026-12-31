@@ -20,7 +20,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/agentdb"
 	markdownutil "github.com/quailyquaily/mistermorph/internal/markdown"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Who changed a row, in updated_by.
