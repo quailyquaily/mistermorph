@@ -1984,7 +1984,7 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	// A canvas action is a task of its own, with its own prompt: it is never added to a run in
 	// progress, where it would arrive as the person's words.
 	canvasAction := trigger.Source == plugins.CanvasTriggerSource
-	if !isDirectCoder && !canvasAction && !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
+	if !isDirectCoder && !canvasAction && !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && len(req.FileReferences) == 0 {
 		if result := r.trySteerConsoleRunForReply(task, strings.TrimSpace(req.TopicID)); result.Found {
 			resp, err := r.submitSteerTask(
 				generation,
@@ -2636,7 +2636,7 @@ func (r *consoleLocalRuntime) handleConsoleRuntimeCommand(generation *consoleLoc
 		resp, submitErr := r.submitSyntheticTask(generation, task, output, "", timeout, topicID, strings.TrimSpace(req.TopicTitle), strings.TrimSpace(req.WorkspaceDir), trigger)
 		return resp, true, submitErr
 	}
-	if (normalizedCmd == "/ctx" || normalizedCmd == "/workspace") && topicID == "" {
+	if (normalizedCmd == "/context" || normalizedCmd == "/compact" || normalizedCmd == "/workspace") && topicID == "" {
 		return daemonruntime.SubmitTaskResponse{}, true, daemonruntime.BadRequest("topic_id is required for " + normalizedCmd)
 	}
 	if chatcommands.IsContextCompactCommand(task) {
@@ -2664,7 +2664,9 @@ func (r *consoleLocalRuntime) handleConsoleRuntimeCommand(generation *consoleLoc
 		DefaultWorkspaceDir: strings.TrimSpace(generation.reader.GetString("workspace_dir")),
 	})
 	// Listed here; the topic's queue runs it, in order with the topic's other tasks.
-	reg.Register(chatcommands.CommandClear, "clear the conversation history", nil)
+	reg.Bind(chatcommands.CommandClear, nil)
+	reg.Bind("/stop", nil)
+	reg.Bind("/init", nil)
 	result, handled, err := reg.Dispatch(context.Background(), task)
 	if !handled {
 		return daemonruntime.SubmitTaskResponse{}, false, nil
@@ -3254,7 +3256,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	}
 	job.FileReferences = validatedFileReferences
 	task := strings.TrimSpace(job.Task)
-	command, _ := chatcommands.ParseCommand(task)
+	command, commandArgs := chatcommands.ParseCommand(task)
 	command = chatcommands.NormalizeCommand(command)
 	if chatcommands.IsClearCommand(command) {
 		for _, pending := range r.store.List(daemonruntime.TaskListOptions{TopicID: job.TopicID, Status: daemonruntime.TaskPending, Limit: 200}) {
@@ -3275,14 +3277,17 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		r.resetTopicSkillExtractionOnClear(ctx, generation, job.TopicID, job.TaskID)
 		return &agent.Final{Output: "Session reset."}, nil, nil
 	}
-	projectGuide := command == "/init" || command == "/update"
+	projectGuide := command == "/init"
 	guidePath := ""
 	if projectGuide {
 		if strings.TrimSpace(job.WorkspaceDir) == "" {
 			return nil, nil, fmt.Errorf("attach a workspace before using %s", task)
 		}
 		guidePath = filepath.Join(job.WorkspaceDir, "AGENTS.md")
-		if command == "/init" {
+		if commandArgs != "" && commandArgs != "--force" {
+			return nil, nil, fmt.Errorf("usage: /init [--force]")
+		}
+		if commandArgs == "" {
 			content, err := os.ReadFile(guidePath)
 			if err == nil {
 				return &agent.Final{Output: "--- AGENTS.md ---\n" + string(content)}, nil, nil

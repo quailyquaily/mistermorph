@@ -147,7 +147,7 @@ func TestLocalChatExecutesAndPersistsWithoutConsole(t *testing.T) {
 	topicID := sess.sharedTopics.List(daemonruntime.TaskListOptions{Limit: 1})[0].TopicID
 	attachments := workspace.NewStore(filepath.Join(state, "workspace_attachments.json"))
 	nextWorkspace := t.TempDir()
-	model.submitted <- "/workspace attach " + nextWorkspace
+	model.submitted <- "/workspace " + nextWorkspace
 	for {
 		attachment, _, err := attachments.Get("console:" + topicID)
 		if err != nil {

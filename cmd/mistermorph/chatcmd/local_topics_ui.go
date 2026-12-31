@@ -91,21 +91,21 @@ func (m *chatModel) updateLocalTopics(msg tui.Msg) (tui.Cmd, bool) {
 				row := rows[m.selected]
 				switch row.action {
 				case "new":
-					return m.submitLocalTopicCommand("/topic new"), true
+					return m.submitLocalTopicCommand("/new"), true
 				case "more":
-					return m.submitLocalTopicCommand("/topics " + m.listCursor), true
+					return m.submitLocalTopicCommand("/topic list " + m.listCursor), true
 				default:
-					return m.submitLocalTopicCommand("/topic switch " + row.id), true
+					return m.submitLocalTopicCommand("/topic " + row.id), true
 				}
 			}
 		case "ctrl+n":
-			return m.submitLocalTopicCommand("/topic new"), true
+			return m.submitLocalTopicCommand("/new"), true
 		case "ctrl+l":
 			if m.listCursor != "" {
-				return m.submitLocalTopicCommand("/topics " + m.listCursor), true
+				return m.submitLocalTopicCommand("/topic list " + m.listCursor), true
 			}
 		case "ctrl+r":
-			return m.submitLocalTopicCommand("/topics"), true
+			return m.submitLocalTopicCommand("/topic list"), true
 		case "ctrl+s":
 			return m.enqueueTranscript(remoteDisplay(fmt.Sprintf("Workspace: %s", m.scope))), true
 		default:

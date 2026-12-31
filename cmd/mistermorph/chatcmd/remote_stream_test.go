@@ -116,7 +116,7 @@ func TestRemoteStreamFilteringAndHTTPAuthority(t *testing.T) {
 	}
 }
 func TestRemoteStreamLifecycleAndBounds(t *testing.T) {
-	for _, action := range []string{"/topics", "/topic new", "/topic switch b", "/exit", "/quit"} {
+	for _, action := range []string{"/topic", "/new", "/topic b", "/exit", "/quit"} {
 		t.Run(action, func(t *testing.T) {
 			m := streamTestModel(t)
 			s := m.streams["t"]
@@ -184,7 +184,7 @@ func TestRemoteStreamFailureStillPollsToFinal(t *testing.T) {
 }
 
 func TestRemoteLiveStreamViewChangeClosesWithoutStop(t *testing.T) {
-	for _, action := range []string{"/topics", "/topic new", "/topic switch b", "/exit"} {
+	for _, action := range []string{"/topic", "/new", "/topic b", "/exit"} {
 		t.Run(action, func(t *testing.T) {
 			closed := make(chan struct{})
 			m := remoteTestModel(t, func(w http.ResponseWriter, r *http.Request) {

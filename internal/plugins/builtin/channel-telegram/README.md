@@ -5,7 +5,7 @@ Built-in JavaScript channel plugin for the Telegram Bot API, running on `moejs`:
 - Long polling with `getUpdates`; the place in the update queue is kept between runs
 - Private chats, groups, supergroups, and forum topics (a topic is the chat `<chat_id>/<thread_id>`, so replies stay in it)
 - Group addressing modes `strict` (mentions and replies), `smart`, and `talkative`
-- Commands `/help`, `/id`, `/models`, `/skills`, `/ctx`, `/workspace`, `/think`, `/clear`, `/stop`, also as `/command@your_bot`
+- Commands `/help`, `/id`, `/model`, `/skills`, `/context`, `/compact`, `/workspace`, `/think`, `/clear`, `/stop`, also as `/command@your_bot`
 - Photos, static stickers, voice messages, audio, and documents coming in (`fetchMedia`), with voice transcription when `llm.routes.transcription` is set
 - Replies in Telegram HTML rendered from the agent's Markdown, sent again as plain text when Telegram cannot parse the markup
 - Streamed replies (`sendText` + `editText`), typing indicator, emoji reactions (`message_react`), and `send_file`, `send_photo`, `send_voice`

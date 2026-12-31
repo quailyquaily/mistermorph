@@ -254,7 +254,7 @@ func TestAfterHistoryNotesGoAfterMetaExcludeFromCacheMarkerAndSurviveCompaction(
 		return contextCompactionResult(), nil
 	}}
 	ce := newContextCompactionEngine(compactClient, contextCompactionTestConfig())
-	if _, _, err := ce.Run(context.Background(), "/ctx compact", RunOptions{
+	if _, _, err := ce.Run(context.Background(), "/compact", RunOptions{
 		History:               []llm.Message{{Role: "user", Content: "old-1"}, {Role: "assistant", Content: "old-2"}},
 		HistoryBoundaries:     []string{"b1", "b2"},
 		AfterHistoryNotes:     []string{"## Workspace\n/repo", "## Your role: Builder\nBuild"},

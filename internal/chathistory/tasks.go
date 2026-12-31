@@ -83,8 +83,7 @@ func TasksSinceClear(page func(cursor string, limit int) []taskdomain.TaskInfo) 
 }
 
 func taskClearsHistory(task taskdomain.TaskInfo) bool {
-	command, _ := chatcommands.ParseCommand(task.Task)
-	return chatcommands.IsClearCommand(command) && task.Status == taskdomain.TaskDone
+	return chatcommands.IsHistoryClear(task.Task) && task.Status == taskdomain.TaskDone
 }
 
 func buildTaskHistory(tasks []taskdomain.TaskInfo, job taskdomain.TaskInfo, limit int, toolRecords bool) []ChatHistoryItem {

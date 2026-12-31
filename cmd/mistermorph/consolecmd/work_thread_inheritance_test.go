@@ -670,8 +670,8 @@ func TestWorkThreadCompactionFoldsInheritedPrefixEndToEnd(t *testing.T) {
 		t.Fatalf("second thread turn before compaction lost inherited prefix")
 	}
 
-	// Trigger compaction in the thread via /ctx compact.
-	compactTask := h.chat(card.TopicID, "/ctx compact")
+	// Trigger compaction in the thread via /compact.
+	compactTask := h.chat(card.TopicID, "/compact")
 	h.client.wait(compactTask.ID, daemonruntime.TaskDone)
 
 	// Next turn after compaction must start with system + new checkpoint and contain NO duplicated origin turns.

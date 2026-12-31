@@ -32,21 +32,21 @@ func TestSharedChatProjectGuideCommands(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old guide"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	update := a.submit(init.TopicID, "/update ignored-argument", "")
+	update := a.submit(init.TopicID, "/init --force", "")
 	a.wait(update.ID, daemonruntime.TaskDone)
 	data, err = os.ReadFile(path)
 	if err != nil || string(data) != "acceptance-answer\n" {
-		t.Fatalf("/update did not replace the guide: %q %v", data, err)
+		t.Fatalf("/init --force did not replace the guide: %q %v", data, err)
 	}
 }
 
 func TestSharedChatClearClearsContextAcrossClients(t *testing.T) {
-	for _, command := range []string{"/clear", "/CLEAR", "/RESET"} {
+	for _, command := range []string{"/clear", "/CLEAR"} {
 		t.Run(command, func(t *testing.T) {
 			a, b, provider, _ := newSharedTopicsAcceptance(t)
 			first := a.submit("", "before-clear-marker", "")
 			a.wait(first.ID, daemonruntime.TaskDone)
-			compact := a.submit(first.TopicID, "/ctx compact", "")
+			compact := a.submit(first.TopicID, "/compact", "")
 			compactDone := a.wait(compact.ID, daemonruntime.TaskDone)
 			resMap, _ := compactDone.Result.(map[string]any)
 			if cpText, _ := resMap["context_checkpoint"].(string); !strings.Contains(cpText, "acceptance-checkpoint-summary") || strings.Contains(cpText, "<context_checkpoint>") {

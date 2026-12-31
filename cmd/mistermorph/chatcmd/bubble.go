@@ -56,8 +56,10 @@ type chatSessionStatus struct {
 }
 
 type chatPickerItem struct {
-	value       string
-	description string
+	profile, group string
+	insertOnly     bool
+	value          string
+	description    string
 }
 
 type chatPicker struct {
@@ -112,6 +114,9 @@ type chatModel struct {
 	promptNow     time.Time
 	closedPrompts map[string]bool
 
+	modelPicks      chan string
+	modelMenu       *chatPicker
+	remoteProfile   string
 	commandRegistry *chatcommands.Registry
 	pickerIndex     int
 	pickerClosed    bool
@@ -155,6 +160,7 @@ func newChatModel(sess *chatSession) *chatModel {
 		topicView:   topicView{tasks: map[string]taskdomain.TaskInfo{}, printed: map[string]string{}},
 		textarea:    newChatTextarea(),
 		sess:        sess,
+		modelPicks:  make(chan string, 1),
 		submitted:   make(chan string, 1),
 		status:      chatSessionStatusFromSession(sess),
 		width:       80,
@@ -196,6 +202,19 @@ func (m *chatModel) Update(msg tui.Msg) (model tui.Model, command tui.Cmd) {
 	}
 	if cmd, handled := m.updatePrompt(msg); handled {
 		return m, cmd
+	}
+	if options, ok := msg.(modelOptionsMsg); ok {
+		m.showModelOptions(options)
+		return m, nil
+	}
+	if m.modelMenu != nil && m.approval == nil {
+		switch v := msg.(type) {
+		case tui.Key:
+			m.modelKey(v.String())
+			return m, nil
+		case tui.PasteMsg:
+			return m, nil
+		}
 	}
 	if m.sharedChat != nil {
 		if cmd, handled := m.updateShared(msg); handled {
@@ -506,6 +525,14 @@ func (m *chatModel) View() tui.View {
 		lines := []string{""}
 		return tui.View{Content: strings.Join(append(lines, m.renderApproval()...), "\n")}
 	}
+	if m.modelMenu != nil {
+		lines := []string{"Select model"}
+		if len(m.modelMenu.items) == 0 {
+			lines = append(lines, "Loading…")
+		}
+		lines = append(lines, m.renderPicker()...)
+		return m.fitView(append(lines, "↑↓ select · Enter confirm · Esc cancel"))
+	}
 	composer := strings.Split(renderChatTextarea(m.textarea), "\n")
 	if m.height > 0 && (m.height < 4 || (m.thinking && len(composer)+2 > m.height)) {
 		composer = strings.Split(m.textarea.View(), "\n")
@@ -693,13 +720,15 @@ func (m *chatModel) renderFooter() string {
 		if !picker.submitOnEnter {
 			enterAction = "insert"
 		}
-		return fitChatLine(chatMutedStyle.Render("  ↑↓ select · Tab complete · Enter "+enterAction+" · Esc close"), width)
+		return fitChatLine(chatMutedStyle.Render(picker.items[m.pickerIndex].group+"  ↑↓ select · Tab complete · Enter "+enterAction+" · Esc close"), width)
 	}
 	if m.quitConfirmation {
 		return fitChatLine(chatMutedStyle.Render("  Ctrl+C again to exit"), width)
 	}
 	left := make([]string, 0, 3)
-	if m.status.model != "" {
+	if m.remoteProfile != "" {
+		left = append(left, remoteLine(m.remoteProfile))
+	} else if m.status.model != "" {
 		left = append(left, m.status.model)
 	}
 	if name := workspaceDisplayName(m.status.workspace); name != "" {
@@ -897,7 +926,12 @@ func (m *chatModel) submitInput(value string) tui.Cmd {
 		}
 		return cmd
 	}
-	if strings.TrimSpace(expanded) == "/topic history more" {
+	if name, args := chatcommands.ParseCommand(expanded); m.sess != nil && chatcommands.NormalizeCommand(name) == "/model" && args == "" {
+		m.textarea.Reset()
+		m.pickerClosed = false
+		return m.openModelPicker()
+	}
+	if strings.TrimSpace(expanded) == "/history more" {
 		if m.cursor == "" {
 			m.textarea.Reset()
 			return nil
@@ -916,21 +950,26 @@ func (m *chatModel) submitInput(value string) tui.Cmd {
 }
 
 func (m *chatModel) picker() chatPicker {
+	if m.modelMenu != nil {
+		return *m.modelMenu
+	}
 	var picker chatPicker
 	if m.pickerClosed {
 		return picker
 	}
 
 	input := m.textarea.Value()
-	if m.commandRegistry != nil && strings.HasPrefix(input, "/") && !strings.ContainsAny(input, " \t\r\n") {
+	if m.commandRegistry != nil && strings.HasPrefix(input, "/") && !strings.ContainsAny(input, "$\t\r\n") {
 		query := strings.ToLower(input)
-		for _, command := range m.commandRegistry.Commands() {
-			if strings.HasPrefix(strings.ToLower(command.Name), query) {
-				picker.items = append(picker.items, chatPickerItem{
-					value:       command.Name,
-					description: command.Description,
-				})
+		for _, c := range terminalCommands(m.commandRegistry) {
+			sub := strings.Contains(c.Name, " ")
+			if sub != strings.Contains(query, " ") || !strings.HasPrefix(c.Name, query) {
+				continue
 			}
+			if sub && query == c.Name {
+				continue
+			}
+			picker.items = append(picker.items, chatPickerItem{value: c.Name, group: c.Group, description: c.Description, insertOnly: sub || strings.HasPrefix(c.Usage, "<")})
 		}
 		picker.replaceEnd = len([]rune(input))
 		picker.submitOnEnter = true
@@ -971,6 +1010,9 @@ func (m *chatModel) picker() chatPicker {
 		m.pickerIndex = 0
 	} else if m.pickerIndex >= len(picker.items) {
 		m.pickerIndex = len(picker.items) - 1
+	}
+	if len(picker.items) > 0 && picker.items[m.pickerIndex].insertOnly {
+		picker.submitOnEnter = false
 	}
 	return picker
 }

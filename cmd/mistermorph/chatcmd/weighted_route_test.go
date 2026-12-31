@@ -279,7 +279,7 @@ func TestPrepareChatCommandRuntimeUsesConcreteWeightedRoutes(t *testing.T) {
 		llmValues:    values,
 	}
 	sess.taskRuntime = newWeightedChatTaskRuntime(t, values, &builtRoutes, &clients)
-	prepared, err := prepareChatCommandRuntime(context.Background(), sess, "/update")
+	prepared, err := prepareChatCommandRuntime(context.Background(), sess, "/init --force")
 	if err != nil {
 		t.Fatalf("prepareChatCommandRuntime() error = %v", err)
 	}
@@ -384,13 +384,11 @@ func TestChatModelCommandDisablesCLIOverridesBeforeRebuild(t *testing.T) {
 	}
 	sess.taskRuntime = newWeightedChatTaskRuntime(t, values, &builtRoutes, &clients)
 
-	output, handled, err := chatModelCommand(sess)("/models set cheap")
+	output, err := sess.selectModel("cheap")
 	if err != nil {
 		t.Fatalf("chatModelCommand() error = %v", err)
 	}
-	if !handled {
-		t.Fatal("chatModelCommand() handled = false")
-	}
+
 	if sess.clientOverridesEnabled {
 		t.Fatal("clientOverridesEnabled remains true after model selection")
 	}

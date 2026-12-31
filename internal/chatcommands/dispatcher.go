@@ -13,12 +13,8 @@ type Action string
 
 const ActionContextCompact Action = "context_compact"
 
-const (
-	// CommandClear clears a conversation's model context.
-	CommandClear = "/clear"
-	// CommandReset is the former name of CommandClear: still accepted, no longer listed.
-	CommandReset = "/reset"
-)
+// CommandClear clears a conversation's model context.
+const CommandClear = "/clear"
 
 // Result is the return value of a command handler.
 type Result struct {
@@ -31,12 +27,6 @@ type Result struct {
 // The args string contains everything after the command word (already trimmed).
 // The returned *Result carries reply text and optional quit flag; an error signals a handler failure.
 type Handler func(ctx context.Context, args string) (*Result, error)
-
-// Command is the user-facing metadata for one registered command.
-type Command struct {
-	Name        string
-	Description string
-}
 
 type entry struct {
 	description string
@@ -55,6 +45,15 @@ func NewRegistry() *Registry {
 	return &Registry{
 		entries: make(map[string]entry),
 	}
+}
+
+// Bind installs a built-in command together with its hidden aliases.
+func (r *Registry) Bind(name string, handler Handler) {
+	spec, ok := LookupSpec(name)
+	if !ok {
+		panic("unknown built-in command " + name)
+	}
+	r.Register(spec.Name, spec.Description, handler)
 }
 
 // Register binds a command name to a handler. The name is normalised with
@@ -155,7 +154,7 @@ func ParseCommand(text string) (cmd string, args string) {
 }
 
 // NormalizeCommand strips a trailing "@bot" suffix (used by Telegram and
-// sometimes Slack) and lower-cases the word. It returns "" for non-command
+// sometimes Slack) and resolves built-in aliases after lowercasing. It returns "" for non-command
 // input (i.e. strings that do not start with "/").
 func NormalizeCommand(word string) string {
 	word = strings.TrimSpace(word)
@@ -165,7 +164,11 @@ func NormalizeCommand(word string) string {
 	if at := strings.IndexByte(word, '@'); at >= 0 {
 		word = word[:at]
 	}
-	return strings.ToLower(word)
+	word = strings.ToLower(word)
+	if spec, ok := LookupSpec(word); ok {
+		return spec.Name
+	}
+	return word
 }
 
 // ExtractThinkTask recognises "/think <task>" as a task prefix. It returns the
@@ -179,19 +182,21 @@ func ExtractThinkTask(text string) (task string, ok bool) {
 	return strings.TrimSpace(args), true
 }
 
-// IsClearCommand reports whether a command word is /clear or its former name /reset.
 func IsClearCommand(word string) bool {
-	switch NormalizeCommand(word) {
-	case CommandClear, CommandReset:
-		return true
-	default:
-		return false
-	}
+	return NormalizeCommand(word) == CommandClear
 }
 
-// IsContextCompactCommand reports whether text is exactly a /ctx compact
+// IsHistoryClear recognizes saved clear events, including the retired spelling.
+// Only history readers should use this. Live dispatch accepts /clear alone.
+func IsHistoryClear(text string) bool {
+	word, _ := ParseCommand(text)
+	name := NormalizeCommand(word)
+	return name == CommandClear || name == "/reset"
+}
+
+// IsContextCompactCommand reports whether text is exactly a /compact
 // command, allowing the command-name bot suffix used by channel runtimes.
 func IsContextCompactCommand(text string) bool {
 	cmd, args := ParseCommand(text)
-	return NormalizeCommand(cmd) == "/ctx" && strings.EqualFold(strings.TrimSpace(args), "compact")
+	return NormalizeCommand(cmd) == "/compact" && args == ""
 }

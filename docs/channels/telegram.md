@@ -69,7 +69,7 @@ If private messages work while group mentions produce no logs at all, the group 
 
 ## Commands, streaming, files, reactions, and approvals
 
-- **Commands**: registers `/help`, `/id`, `/models`, `/skills`, `/ctx`, `/workspace`, `/think`, `/clear`, and `/stop` on start. In groups, `/command@bot_username` addresses this bot; a command for another bot is ignored. `/pair` of earlier versions is not part of this channel.
+- **Commands**: registers `/help`, `/id`, `/model`, `/skills`, `/context`, `/compact`, `/workspace`, `/think`, `/clear`, and `/stop` on start. In groups, `/command@bot_username` addresses this bot; a command for another bot is ignored. `/pair` of earlier versions is not part of this channel.
 - **Replies**: the agent's Markdown is sent as Telegram HTML, and again as plain text when Telegram cannot parse the markup. Replies are streamed by editing the message (`stream` + `edit`), with a typing indicator while a task runs. Messages over 4,000 characters are split.
 - **Inbound media**: photos, static stickers, voice messages, audio, and documents are downloaded into `file_cache_dir` (Telegram serves a bot files of up to 20 MB). Voice messages are transcribed when `llm.routes.transcription` is set.
 - **Tools**: tasks in Telegram can call `message_react` (an emoji reaction, from the set Telegram accepts from bots), `send_file`, `send_photo`, `send_voice`, and `ask_user`.

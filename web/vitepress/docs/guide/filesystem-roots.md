@@ -40,7 +40,7 @@ Current behavior:
 - `morph` / `morph chat` attaches the current working directory by default.
 - `morph chat --workspace <dir>` (or `morph run --workspace <dir>`) attaches a specific directory.
 - `morph chat --no-workspace` (or `morph run --no-workspace`) starts without a workspace attachment.
-- Inside chat or Console, `/workspace`, `/workspace attach <dir>`, and `/workspace detach` inspect or change the conversation's workspace attachment (detaching reveals the configured global `workspace_dir` default, if set).
+- Inside chat or Console, `/workspace`, `/workspace <dir>`, and `/workspace detach` inspect or change the conversation's workspace attachment (detaching reveals the configured global `workspace_dir` default, if set).
 
 Other runtimes can provide `workspace_dir` in their own way. The important point is the same: `workspace_dir` describes the project tree for the current conversation, not the global state home.
 

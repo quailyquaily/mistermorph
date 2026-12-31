@@ -1,128 +1,16 @@
 const COMPOSER_SUGGESTION_LIMIT = 8;
 
-const COMPOSER_COMMAND_SUGGESTIONS = [
-  {
-    key: "command:help",
-    type: "command",
-    value: "/help",
-    title: "/help",
-    description: "Show available runtime commands.",
-    insertText: "/help ",
-  },
-  {
-    key: "command:stop",
-    type: "command",
-    value: "/stop",
-    title: "/stop",
-    description: "Stop the active task in this conversation.",
-    insertText: "/stop ",
-  },
-  {
-    key: "command:models",
-    type: "command",
-    value: "/models",
-    title: "/models",
-    description: "Show the current model profile.",
-    insertText: "/models ",
-  },
-  {
-    key: "command:skills",
-    type: "command",
-    value: "/skills",
-    title: "/skills",
-    description: "Show the currently loaded skills.",
-    insertText: "/skills ",
-  },
-  {
-    key: "command:ctx",
-    type: "command",
-    value: "/ctx",
-    title: "/ctx",
-    description: "Show context window usage for this conversation.",
-    insertText: "/ctx ",
-  },
-  {
-    key: "command:workspace",
-    type: "command",
-    value: "/workspace",
-    title: "/workspace",
-    description: "Show the current workspace directory.",
-    insertText: "/workspace ",
-  },
-  {
-    key: "command:think",
-    type: "command",
-    value: "/think",
-    title: "/think <task>",
-    description: "Run a task through the think LLM route.",
-    insertText: "/think ",
-  },
-  {
-    key: "command:clear",
-    type: "command",
-    value: "/clear",
-    title: "/clear",
-    description: "Clear the conversation history for this topic.",
-    insertText: "/clear ",
-  },
-  {
-    key: "command:ctx:compact",
-    type: "command",
-    value: "/ctx compact",
-    title: "/ctx compact",
-    description: "Compact older context into a checkpoint now.",
-    insertText: "/ctx compact ",
-  },
-  {
-    key: "command:models:list",
-    type: "command",
-    value: "/models list",
-    title: "/models list",
-    description: "List configured model profiles.",
-    insertText: "/models list ",
-  },
-  {
-    key: "command:models:set",
-    type: "command",
-    value: "/models set",
-    title: "/models set <profile>",
-    description: "Switch the current model profile.",
-    insertText: "/models set ",
-  },
-  {
-    key: "command:models:reset",
-    type: "command",
-    value: "/models reset",
-    title: "/models reset",
-    description: "Return model selection to automatic mode.",
-    insertText: "/models reset ",
-  },
-  {
-    key: "command:workspace:attach",
-    type: "command",
-    value: "/workspace attach",
-    title: "/workspace attach <dir>",
-    description: "Attach or replace the workspace directory.",
-    insertText: "/workspace attach ",
-  },
-  {
-    key: "command:workspace:detach",
-    type: "command",
-    value: "/workspace detach",
-    title: "/workspace detach",
-    description: "Detach the current workspace directory.",
-    insertText: "/workspace detach ",
-  },
-];
-
 function trimText(value) {
   return String(value || "").trim();
 }
 
-function composerTriggerContext(value, selectionStart) {
+function composerTriggerContext(value, selectionStart, commands = []) {
   const text = String(value || "");
   const cursor = Math.max(0, Math.min(Number(selectionStart) || 0, text.length));
   const beforeCursor = text.slice(0, cursor);
+  if (/^\/\w+ [\w-]+$/u.test(beforeCursor) && commands?.some((item) => item.value.startsWith(beforeCursor.toLowerCase()))) {
+    return { type: "command", trigger: "/", query: beforeCursor.slice(1), start: 0, end: cursor };
+  }
   const tokenStart = Math.max(
     beforeCursor.lastIndexOf(" "),
     beforeCursor.lastIndexOf("\n"),
@@ -231,7 +119,7 @@ function itemMatchesQuery(item, query) {
 
 function buildComposerSuggestionItems({
   context,
-  commands = COMPOSER_COMMAND_SUGGESTIONS,
+  commands = [],
   skills = [],
   limit = COMPOSER_SUGGESTION_LIMIT,
 } = {}) {
@@ -239,13 +127,12 @@ function buildComposerSuggestionItems({
   if (type !== "command" && type !== "skill") {
     return [];
   }
-  const source = type === "command" && Array.isArray(commands) && commands.length > 0
-    ? commands
-    : type === "command"
-      ? COMPOSER_COMMAND_SUGGESTIONS
-      : skills;
-  return source
-    .filter((item) => itemMatchesQuery(item, context?.query))
+  const source = type === "command" ? commands : skills;
+  const query = String(context?.query || "").toLowerCase();
+  return (Array.isArray(source) ? source : [])
+    .filter((item) => type === "command"
+      ? item.value.includes(" ") === query.includes(" ") && item.value.toLowerCase().startsWith("/" + query)
+      : itemMatchesQuery(item, query))
     .slice(0, Math.max(0, Number(limit) || COMPOSER_SUGGESTION_LIMIT));
 }
 
@@ -280,7 +167,7 @@ function composerTokenEnd(text, index) {
 function composerCommandHighlightCandidates(commands) {
   const source = Array.isArray(commands) && commands.length > 0
     ? commands
-    : COMPOSER_COMMAND_SUGGESTIONS;
+    : [];
   return source
     .map((item) => trimText(item?.value))
     .filter((value) => value.startsWith("/"))
@@ -315,7 +202,7 @@ function appendComposerHighlightSegment(out, type, text) {
 
 function composerHighlightSegments({
   text: rawText = "",
-  commands = COMPOSER_COMMAND_SUGGESTIONS,
+  commands = [],
 } = {}) {
   const text = String(rawText || "");
   const out = [];
@@ -343,7 +230,6 @@ function composerHighlightSegments({
 }
 
 export {
-  COMPOSER_COMMAND_SUGGESTIONS,
   buildComposerSuggestionItems,
   composerHighlightSegments,
   composerSuggestionInsertText,

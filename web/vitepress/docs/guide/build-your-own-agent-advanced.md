@@ -255,10 +255,10 @@ For `RunTask(...)` and `RunTaskWithOptions(...)`, the host owns conversation sta
 - To retain a checkpoint across calls, provide a per-conversation implementation of `agent.ContextCheckpointStore` together with stable `HistoryBoundaries`.
 - Before the next call, load the checkpoint and remove history through `checkpoint.CoveredThrough`; otherwise both the checkpoint and the messages it replaces will be sent.
 
-The one-shot Integration APIs do not dispatch runtime commands. Passing `/ctx compact` as task text alone runs it as a normal task. Set `ContextCompactionOnly` explicitly to request one manual compaction:
+The one-shot Integration APIs do not dispatch runtime commands. Passing `/compact` as task text alone runs it as a normal task. Set `ContextCompactionOnly` explicitly to request one manual compaction:
 
 ```go
-_, _, err := rt.RunTask(ctx, "/ctx compact", agent.RunOptions{
+_, _, err := rt.RunTask(ctx, "/compact", agent.RunOptions{
   History:                history,
   HistoryBoundaries:      historyBoundaries,
   ContextCheckpointStore: checkpointStore, // one store per conversation
@@ -266,7 +266,7 @@ _, _, err := rt.RunTask(ctx, "/ctx compact", agent.RunOptions{
 })
 ```
 
-`NewTelegramBot(...)`, `NewSlackBot(...)`, and the other channel bot constructors already manage checkpoint state per conversation and recognize `/ctx compact`. See [Commands](/guide/runtime-commands).
+`NewTelegramBot(...)`, `NewSlackBot(...)`, and the other channel bot constructors already manage checkpoint state per conversation and recognize `/compact`. See [Commands](/guide/runtime-commands).
 
 ## Channel Integration
 

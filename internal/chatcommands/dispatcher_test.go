@@ -15,7 +15,7 @@ func TestParseCommand(t *testing.T) {
 	}{
 		{"/help", "/help", ""},
 		{"/say hello world", "/say", "hello world"},
-		{"  /models   set foo  ", "/models", "set foo"},
+		{"  /model   set foo  ", "/model", "set foo"},
 		{"plain text", "plain", "text"},
 		{"", "", ""},
 		{"/quit", "/quit", ""},
@@ -38,7 +38,7 @@ func TestNormalizeCommand(t *testing.T) {
 		{"/help", "/help"},
 		{"/Help", "/help"},
 		{"/help@MyBot", "/help"},
-		{"/models@bot123", "/models"},
+		{"/model@bot123", "/model"},
 		{"plain", ""},
 		{"", ""},
 		{"  /help  ", "/help"},
@@ -119,7 +119,7 @@ func TestExtractThinkTask(t *testing.T) {
 		{"/think solve this", "solve this", true},
 		{"  /think@Morph   solve this  ", "solve this", true},
 		{"/think", "", true},
-		{"/models list", "/models list", false},
+		{"/skills", "/skills", false},
 		{"plain text", "plain text", false},
 	}
 	for _, c := range cases {
@@ -135,10 +135,10 @@ func TestIsContextCompactCommand(t *testing.T) {
 		input string
 		want  bool
 	}{
-		{input: "/ctx compact", want: true},
-		{input: "  /CTX@Morph   COMPACT  ", want: true},
-		{input: "/ctx", want: false},
-		{input: "/ctx compact now", want: false},
+		{input: "/compact", want: true},
+		{input: "  /COMPACT@Morph  ", want: true},
+		{input: "/context", want: false},
+		{input: "/compact now", want: false},
 		{input: "ctx compact", want: false},
 	}
 	for _, tc := range cases {
@@ -157,12 +157,12 @@ func TestContextCommandHandlerRequestsCompaction(t *testing.T) {
 		},
 	})
 
-	result, handled, err := reg.Dispatch(context.Background(), "/ctx compact")
+	result, handled, err := reg.Dispatch(context.Background(), "/compact")
 	if err != nil {
-		t.Fatalf("/ctx compact error = %v", err)
+		t.Fatalf("/compact error = %v", err)
 	}
 	if !handled || result == nil || result.Action != ActionContextCompact {
-		t.Fatalf("/ctx compact result = %#v, handled = %v", result, handled)
+		t.Fatalf("/compact result = %#v, handled = %v", result, handled)
 	}
 	if statusCalls != 0 {
 		t.Fatalf("context status calls = %d, want 0", statusCalls)
@@ -201,7 +201,7 @@ func TestRegistryNames(t *testing.T) {
 func TestHelpHandler(t *testing.T) {
 	r := NewRegistry()
 	r.Register("/help", "", nil)
-	r.Register("/models", "", nil)
+	r.Register("/model", "", nil)
 
 	h := HelpHandler(r, "Commands:")
 	res, err := h(context.Background(), "")
@@ -215,7 +215,7 @@ func TestHelpHandler(t *testing.T) {
 	if !strings.Contains(reply, "Commands:") {
 		t.Fatalf("expected header in reply: %q", reply)
 	}
-	if !strings.Contains(reply, "/models") || !strings.Contains(reply, "/help") {
+	if !strings.Contains(reply, "/model") || !strings.Contains(reply, "/help") {
 		t.Fatalf("expected command list in reply: %q", reply)
 	}
 }
@@ -241,12 +241,12 @@ func TestModelCommandHandlerRebuildsCommandText(t *testing.T) {
 		return "ok", true, nil
 	})
 
-	res, err := h(context.Background(), "set cheap")
+	res, err := h(context.Background(), "")
 	if err != nil {
 		t.Fatalf("ModelCommandHandler() error = %v", err)
 	}
-	if gotText != "/models set cheap" {
-		t.Fatalf("model command text = %q, want %q", gotText, "/models set cheap")
+	if gotText != "/model" {
+		t.Fatalf("model command text = %q, want %q", gotText, "/model")
 	}
 	if res == nil || res.Reply != "ok" {
 		t.Fatalf("unexpected reply: %#v", res)
@@ -304,15 +304,15 @@ func TestRuntimeRegistryHandlesCustomWorkspaceCommand(t *testing.T) {
 		},
 	})
 
-	res, handled, err := reg.Dispatch(context.Background(), "/workspace attach /tmp/project")
+	res, handled, err := reg.Dispatch(context.Background(), "/workspace /tmp/project")
 	if err != nil {
 		t.Fatalf("/workspace error = %v", err)
 	}
 	if !handled || res == nil || res.Reply != "workspace ok" {
 		t.Fatalf("unexpected /workspace result: %#v handled=%v", res, handled)
 	}
-	if gotArgs != "attach /tmp/project" {
-		t.Fatalf("workspace args = %q, want %q", gotArgs, "attach /tmp/project")
+	if gotArgs != "/tmp/project" {
+		t.Fatalf("workspace args = %q, want %q", gotArgs, "/tmp/project")
 	}
 }
 
@@ -321,9 +321,9 @@ func TestRegisterAlias(t *testing.T) {
 	reg.Register(CommandClear, "clear it", func(_ context.Context, args string) (*Result, error) {
 		return &Result{Reply: "cleared " + args}, nil
 	})
-	reg.RegisterAlias(CommandReset, CommandClear)
+	reg.RegisterAlias("/alias", CommandClear)
 	reg.RegisterAlias("/other", "/missing")
-	for _, text := range []string{"/clear x", "/reset x", "/RESET@bot x"} {
+	for _, text := range []string{"/clear x", "/alias x", "/ALIAS@bot x"} {
 		result, handled, err := reg.Dispatch(context.Background(), text)
 		if err != nil || !handled || result == nil || result.Reply != "cleared x" {
 			t.Fatalf("Dispatch(%q) = %+v, %v, %v", text, result, handled, err)
@@ -339,8 +339,8 @@ func TestRegisterAlias(t *testing.T) {
 
 func TestIsClearCommand(t *testing.T) {
 	for word, want := range map[string]bool{
-		"/clear": true, "/CLEAR": true, "/clear@bot": true, "/reset": true, "/Reset@bot": true,
-		"": false, "clear": false, "/clearly": false, "/models": false,
+		"/clear": true, "/CLEAR": true, "/clear@bot": true, "/reset": false, "/Reset@bot": false,
+		"": false, "clear": false, "/clearly": false, "/model": false,
 	} {
 		if got := IsClearCommand(word); got != want {
 			t.Errorf("IsClearCommand(%q) = %v, want %v", word, got, want)

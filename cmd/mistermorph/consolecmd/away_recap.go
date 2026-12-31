@@ -389,8 +389,7 @@ func (r *consoleLocalRuntime) loadRecapTasksSinceClear(topicID string) ([]daemon
 }
 
 func isClearCommandTask(task daemonruntime.TaskInfo) bool {
-	word, _ := chatcommands.ParseCommand(strings.TrimSpace(task.Task))
-	return chatcommands.IsClearCommand(chatcommands.NormalizeCommand(word))
+	return chatcommands.IsHistoryClear(task.Task)
 }
 
 func taskClearsRecapHistory(task daemonruntime.TaskInfo) bool {

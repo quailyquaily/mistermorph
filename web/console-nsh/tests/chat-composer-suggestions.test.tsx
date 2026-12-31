@@ -84,15 +84,20 @@ const input = (app: App) => app.value("id:chat-composer-input");
 
 for (const [name, commands] of [
   ["the agent's commands", COMMANDS],
-  ["the built-in commands", { status: 404, body: { error: "no commands here" } }],
+  ["no command endpoint", { status: 404, body: { error: "no commands here" } }],
 ] as const) {
   test(`with ${name}, a path or an unmatched command shows no popup and Enter sends it as it is`, async () => {
     for (const path of PATHS) {
       const { app, posts } = await openChat({ "GET /commands": commands });
       // A lone slash lists the commands (the popup is there while there is something to show).
       await app.type("id:chat-composer-input", "/");
-      await app.waitFor("id:chat-composer-suggestions");
-      expect(app.count("role:listbox")).toBe(1);
+      if ("status" in commands) {
+        await settle(app);
+        expectNoPopup(app, "/");
+      } else {
+        await app.waitFor("id:chat-composer-suggestions");
+        expect(app.count("role:listbox")).toBe(1);
+      }
       await app.type("id:chat-composer-input", path.slice(1));
       await app.waitUntil(() => input(app) === path);
       await settle(app);
@@ -206,7 +211,7 @@ test("commands that arrive after the token show at once, from the first, never a
       ],
     },
   };
-  // Typed before the agent's commands arrive: the built-in ones match nothing, so nothing shows.
+  // Typed before the agent's commands arrive: there are no candidates, so nothing shows.
   {
     const { app } = await openChat({ "GET /commands": late });
     await app.type("id:chat-composer-input", "/qx");
@@ -217,15 +222,12 @@ test("commands that arrive after the token show at once, from the first, never a
     await app.keyboard.press("enter");
     await app.waitUntil(() => input(app) === "/qxalpha ");
   }
-  // A lone slash lists the built-in commands meanwhile; the one chosen there is not kept when the
-  // agent's list replaces them.
+  // A lone slash waits for the endpoint, then starts on the first command.
   {
     const { app } = await openChat({ "GET /commands": late });
     await app.type("id:chat-composer-input", "/");
-    await app.waitFor("id:chat-composer-suggestions");
-    expect(app.shows("text:/help")).toBe(true);
-    await app.keyboard.press("down");
-    await app.keyboard.press("down");
+    await settle(app);
+    expectNoPopup(app, "/ before the commands");
     await app.waitFor("Late second");
     expect(input(app)).toBe("/");
     await app.keyboard.press("enter");
@@ -240,7 +242,7 @@ test("a caret moved into a command token in the middle of the text finds it, and
   const text = "run /comp now /home/x";
   const at = (caret: number) => {
     const context = composerTriggerContext(text, caret);
-    return { context, items: (buildComposerSuggestionItems as (options: unknown) => any[])({ context }) };
+    return { context, items: (buildComposerSuggestionItems as (options: unknown) => any[])({ context, commands: COMMANDS.body.items }) };
   };
   // After the path: a command token nothing matches (the popup hides).
   expect(at(text.length).context).toMatchObject({ type: "command", query: "home/x", start: 14, end: text.length });
@@ -249,12 +251,11 @@ test("a caret moved into a command token in the middle of the text finds it, and
   expect(at(12).context).toBeNull();
   // At the end of "/comp": the built-in command it matches.
   expect(at(9).context).toMatchObject({ type: "command", query: "comp", start: 4, end: 9 });
-  expect(at(9).items.map((item) => item.value)).toEqual(["/ctx compact"]);
-  // Inside the path: "/home" matches nothing either. (Its first letters, "/ho", still match
-  // descriptions, "show", by the matching rules, which did not change.)
+  expect(at(9).items.map((item) => item.value)).toEqual(["/compact"]);
+  // Paths never match words in command descriptions.
   expect(at(19).context).toMatchObject({ type: "command", query: "home", start: 14, end: 19 });
   expect(at(19).items.length).toBe(0);
-  expect(at(17).items.length).toBeGreaterThan(0);
+  expect(at(17).items.length).toBe(0);
 });
 
 test("another topic or a send under way closes a shown popup, and a hidden one stays hidden", async () => {

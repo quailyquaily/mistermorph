@@ -22,19 +22,8 @@ const BARE_REPLY_TEXT =
   "Please read the quoted message, and proceed according to the previous context, or your understanding, in the same language.";
 const QUESTION_CLOSED_TEXT = "This question is closed.";
 
-const BOT_COMMANDS = [
-  { command: "help", description: "Show available commands" },
-  { command: "id", description: "Show this chat's and your IDs" },
-  { command: "models", description: "Inspect or change the active model" },
-  { command: "skills", description: "Show loaded skills" },
-  { command: "ctx", description: "Show or compact context usage" },
-  { command: "workspace", description: "Show or change the workspace" },
-  { command: "think", description: "Run a task with extra reasoning" },
-  { command: "clear", description: "Clear conversation history" },
-  { command: "stop", description: "Stop the running task in this chat" },
-];
-// Commands this bot answers in a group without "@bot" after them.
-const OWN_COMMANDS = new Set([...BOT_COMMANDS.map((c) => c.command), "reset", "approve", "deny"]);
+// The host supplies the commands handled by the channel runtime.
+const OWN_COMMANDS = new Set(["approve", "deny"]);
 
 // The emoji Telegram takes as a reaction (ReactionTypeEmoji).
 const REACTION_EMOJIS = [
@@ -867,7 +856,9 @@ const channel = {
     me = { id: user.id, username: String(user.username || "") };
     const account = me.username ? "@" + me.username : String(me.id);
     host.setStatus({ state: "online", account });
-    await api(host, "setMyCommands", { commands: BOT_COMMANDS }).catch((err) =>
+    const commands = host.config._commands || [];
+    for (const item of commands) OWN_COMMANDS.add(item.command);
+    if (commands.length) await api(host, "setMyCommands", { commands }).catch((err) =>
       console.warn("setMyCommands skipped:", scrub(host, err.message))
     );
 

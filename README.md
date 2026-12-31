@@ -54,7 +54,7 @@ morph run "Hello!"
 
 `morph install` runs the setup wizard and initializes config, persona, and state in `~/.morph/agent.db`.
 
-Run `morph` to start an interactive terminal chat, equivalent to `morph chat`. The agent runs locally and shares topics and history with Web Console through the same state directory. Chat does not start Console or require a runtime token; use `/topics` to open existing topics and `morph console` when you want the Web UI. Local flags such as `morph --model MODEL` work directly. See [Terminal Chat](docs/chat.md) for details, or `morph --help` for commands and flags.
+Run `morph` to start an interactive terminal chat, equivalent to `morph chat`. The agent runs locally and shares topics and history with Web Console through the same state directory. Chat does not start Console or require a runtime token; use `/topic` to open existing topics and `morph console` when you want the Web UI. Local flags such as `morph --model MODEL` work directly. See [Terminal Chat](docs/chat.md) for details, or `morph --help` for commands and flags.
 
 Use `morph console` to start the Web Console (`morph console serve` and `morph run --task "Hello!"` remain supported). For `run`, pass either positional task text or `--task`, not both; use `--` before task text that starts with a dash.
 

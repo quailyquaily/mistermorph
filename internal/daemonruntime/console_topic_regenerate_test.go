@@ -93,7 +93,7 @@ func TestTopicTitleTasksSelectsFirstAndRecentConversation(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		text := fmt.Sprintf("question %d", i)
 		if i == 0 || i == 19 {
-			text = "/ctx compact"
+			text = "/compact"
 		}
 		if err := store.Upsert(TaskInfo{ID: fmt.Sprint(i), TopicID: topic.ID, Task: text, CreatedAt: time.Unix(int64(i), 0)}); err != nil {
 			t.Fatal(err)

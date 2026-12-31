@@ -54,7 +54,7 @@ morph run "Hello!"
 
 `morph install` はセットアップウィザードを起動し、設定・Persona・初期状態を `~/.morph/agent.db` に保存します。
 
-引数なしで `morph`（`morph chat` と同等）を実行するとターミナルチャットが始まります。Agent はローカルで動作し、同じ状態ディレクトリを通じて Web Console とトピックや履歴を共有します（Console の起動やトークン設定は不要です）。`/topics` で既存トピックを開き、ブラウザ UI が必要なときは `morph console` を使います（従来の `morph console serve` や `morph run --task "Hello!"` も引き続き利用できます）。詳細は [../chat.md](../chat.md) または `morph --help` を参照してください。
+引数なしで `morph`（`morph chat` と同等）を実行するとターミナルチャットが始まります。Agent はローカルで動作し、同じ状態ディレクトリを通じて Web Console とトピックや履歴を共有します（Console の起動やトークン設定は不要です）。`/topic` で既存トピックを開き、ブラウザ UI が必要なときは `morph console` を使います（従来の `morph console serve` や `morph run --task "Hello!"` も引き続き利用できます）。詳細は [../chat.md](../chat.md) または `morph --help` を参照してください。
 
 CLI モードと設定の詳細は [../modes.md](../modes.md) と [../configuration.md](../configuration.md) を参照してください。
 

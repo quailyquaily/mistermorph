@@ -1,6 +1,8 @@
 package pluginchannel
 
 import (
+	"maps"
+
 	"context"
 	"errors"
 	"fmt"
@@ -746,7 +748,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				return err
 			}
 
-			// Commands (/stop, /approve, /deny, /models, /skills, /clear, /id, /help, /ctx, /workspace)
+			// Handle addressed commands before queueing a model turn.
 			if ev.ChatType == "dm" || ev.MentionedSelf || ev.InteractionToken != "" {
 				cmd, _ := chatcommands.ParseCommand(text)
 				normCmd := chatcommands.NormalizeCommand(cmd)
@@ -1047,9 +1049,26 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		return QuestionClickResult{Answered: chosen}, nil
 	}
 
+	channelConfig := opts.Config
+	if channelID == "telegram" || channelID == "discord" {
+		channelConfig = make(map[string]any, len(opts.Config)+1)
+		maps.Copy(channelConfig, opts.Config)
+		var commands []map[string]string
+		for _, spec := range chatcommands.Catalog(chatcommands.Channel) {
+			if strings.Contains(spec.Name, " ") || (channelID == "telegram" && spec.Group == "Approval") {
+				continue
+			}
+			item := map[string]string{"command": strings.TrimPrefix(spec.Name, "/"), "description": spec.Description}
+			if channelID == "discord" {
+				item["usage"] = spec.Usage
+			}
+			commands = append(commands, item)
+		}
+		channelConfig["_commands"] = commands
+	}
 	host, err = startJSHost(ctx, jsHostOptions{
 		Plugin:          opts.Plugin,
-		Config:          opts.Config,
+		Config:          channelConfig,
 		RedactSecrets:   opts.RedactSecrets,
 		FileCacheDir:    fileCacheDir,
 		HTTPClient:      httpClient,
@@ -1868,16 +1887,18 @@ func dispatchPluginCommand(
 		WorkspaceKey:        conversationKey,
 		DefaultWorkspaceDir: d.DefaultWorkspaceDir,
 	})
-	registry.Register("/id", "show this chat's and your IDs", func(context.Context, string) (*chatcommands.Result, error) {
+	registry.Bind("/id", func(context.Context, string) (*chatcommands.Result, error) {
 		return &chatcommands.Result{Reply: fmt.Sprintf("chat_id=%s:%s user=%s:%s", channelID, ev.ChatID, userProto, ev.SenderID)}, nil
 	})
-	registry.Register(chatcommands.CommandClear, "clear conversation history and sticky skills", func(commandCtx context.Context, _ string) (*chatcommands.Result, error) {
+	registry.Bind(chatcommands.CommandClear, func(commandCtx context.Context, _ string) (*chatcommands.Result, error) {
 		if err := reset(commandCtx); err != nil {
 			return nil, err
 		}
 		return &chatcommands.Result{Reply: "ok (reset)"}, nil
 	})
-	registry.RegisterAlias(chatcommands.CommandReset, chatcommands.CommandClear)
+	registry.Bind("/stop", nil)
+	registry.Bind("/approve", nil)
+	registry.Bind("/deny", nil)
 	result, handled, err := registry.Dispatch(ctx, ev.Text)
 	if !handled {
 		return "", false

@@ -596,7 +596,7 @@ export function ChatComposer(props: ChatComposerProps) {
       closeSuggestions();
       return;
     }
-    const next = composerTriggerContext(text, Math.min(cursor, text.length));
+    const next = composerTriggerContext(text, Math.min(cursor, text.length), props.commands);
     if (!next) {
       closeSuggestions();
       return;
@@ -732,13 +732,14 @@ export function ChatComposer(props: ChatComposerProps) {
   function applySuggestion(item = suggestionItems()[activeIndex()]) {
     if (!item) return;
     const text = untracked(value);
-    const context = composerTriggerContext(text, Math.min(untracked(selection).end, text.length)) || untracked(suggestionContext);
+    const context = composerTriggerContext(text, Math.min(untracked(selection).end, text.length), props.commands) || untracked(suggestionContext);
     if (!context) {
       closeSuggestions();
       return;
     }
     const insert = composerSuggestionInsertText(item.insertText || item.value || item.title);
     const next = replaceComposerSuggestionToken(text, context, insert);
+    if (openModelCommand(next)) return;
     resetHistory();
     props.onChange(next);
     closeSuggestions();
@@ -917,7 +918,17 @@ export function ChatComposer(props: ChatComposerProps) {
     else sheetClosed();
   }
 
+  function openModelCommand(text: string) {
+    if (text.trim().toLowerCase() !== "/model" || props.profileBadge || !profiles().length) return false;
+    resetHistory();
+    props.onChange("");
+    closeSuggestions();
+    profileSheetOpenChange(true);
+    return true;
+  }
+
   function onSubmitKey() {
+    if (openModelCommand(untracked(value))) return;
     if (untracked(suggestionsVisible)) {
       if (suggestionItems().length) applySuggestion();
       return;
@@ -1036,6 +1047,7 @@ export function ChatComposer(props: ChatComposerProps) {
   // give the field the focus back after the send, whatever the window's width (a tablet lays the
   // chat out as a desktop does). Enter and the desktops leave the keyboard as it is.
   function send() {
+    if (openModelCommand(untracked(value))) return;
     lastSendPress = performance.now();
     if (!touchScreen()) {
       props.onSubmit?.();
@@ -1254,7 +1266,7 @@ export function ChatComposer(props: ChatComposerProps) {
     <View class={composerActionsClass(multiRow(), held())}>
             {/* On a narrow screen the speak bar takes the picker's room. */}
             <If when={!(barShown() && isMobile())}>
-              <If when={Boolean(props.profileBadge)} else={<If when={profiles().length > 1}><ProfilePopover /></If>}>
+              <If when={Boolean(props.profileBadge)} else={<If when={profiles().length > 1 || (profileSheetOpen() && profiles().length > 0)}><ProfilePopover /></If>}>
                 {coderBadgePill()}
               </If>
             </If>

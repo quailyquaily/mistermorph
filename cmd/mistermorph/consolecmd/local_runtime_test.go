@@ -1340,7 +1340,7 @@ func TestBuildConsoleTopicHistorySkipsContextCompactTasks(t *testing.T) {
 		{
 			ID:         "task_compact",
 			Status:     daemonruntime.TaskDone,
-			Task:       "/ctx compact",
+			Task:       "/compact",
 			CreatedAt:  base.Add(2 * time.Minute),
 			FinishedAt: &finishedAt,
 			TopicID:    "topic_a",
@@ -2474,7 +2474,7 @@ func TestConsoleLocalRuntimeSubmitTaskHandlesWorkspaceCommand(t *testing.T) {
 	}
 
 	resp, err := rt.submitTask(context.Background(), daemonruntime.SubmitTaskRequest{
-		Task:    "/workspace attach " + workspaceRoot,
+		Task:    "/workspace " + workspaceRoot,
 		TopicID: topic.ID,
 	})
 	if err != nil {
@@ -2534,7 +2534,7 @@ func TestConsoleLocalRuntimeSubmitTaskHandlesHelpCommand(t *testing.T) {
 	result, _ := task.Result.(map[string]any)
 	final, _ := result["final"].(map[string]any)
 	output := strings.TrimSpace(fmt.Sprint(final["output"]))
-	for _, want := range []string{"/clear", "/ctx", "/help", "/models", "/skills", "/workspace"} {
+	for _, want := range []string{"/clear", "/context", "/help", "/model", "/skills", "/workspace"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("final.output missing %q: %q", want, output)
 		}

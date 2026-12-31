@@ -461,6 +461,14 @@ func runREPL(sess *chatSession, model *chatModel, options ...func(*tui.Program))
 				}
 
 				turn++
+			case name := <-model.modelPicks:
+				if active != nil || pending != nil {
+					p.Send(agentResultMsg{err: errors.New("wait for the current turn before changing models"), keepThinking: active != nil})
+					continue
+				}
+				output, err := sess.selectModel(name)
+				p.Send(agentResultMsg{output: output, err: err})
+				p.Send(sessionStatusMsg{status: chatSessionStatusFromSession(sess)})
 			case input := <-model.submitted:
 				input = strings.TrimSpace(input)
 				if input == "" {
@@ -477,19 +485,18 @@ func runREPL(sess *chatSession, model *chatModel, options ...func(*tui.Program))
 				}
 				// Inspection remains available during execution and approvals; it
 				// must never become a steer message or an approval response.
-				if isChatAgentCommand(command) {
+				if command == "/agents" {
 					_, _, _ = reg.Dispatch(ctx, input)
 					continue
 				}
-				switch chatcommands.NormalizeCommand(command) {
-				case "/exit", "/quit":
+				if command == "/exit" {
 					// Quit the UI first. Its return cancels the session, and the
 					// ctx.Done branch joins the active turn and clears approvals.
 					p.Send(quitMsg{})
 					continue
 				}
 				if active != nil || pending != nil {
-					readOnly := command == "/topics" || command == "/status" || command == "/skills" || (command == "/ctx" || command == "/workspace") && strings.TrimSpace(args) == ""
+					readOnly := (command == "/topic" && (args == "" || args == "list" || strings.HasPrefix(args, "list "))) || command == "/help" || command == "/status" || command == "/skills" || (command == "/context" || command == "/workspace") && strings.TrimSpace(args) == ""
 					if readOnly {
 						result, _, err := reg.Dispatch(ctx, input)
 						if err != nil {
@@ -500,7 +507,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...func(*tui.Program))
 						continue
 					}
 					switch command {
-					case "/topic", "/workspace", chatcommands.CommandClear, chatcommands.CommandReset, "/models", "/init", "/update", "/ctx":
+					case "/topic", "/workspace", chatcommands.CommandClear, "/new", "/history", chatSoloCommand, "/model", "/init", "/compact", "/context":
 						p.Send(agentResultMsg{err: fmt.Errorf("wait for the current turn or approval to finish before using %s", command), keepThinking: active != nil})
 						continue
 					}
@@ -616,7 +623,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...func(*tui.Program))
 						continue
 					}
 					if contextCompactionOnly {
-						p.Send(agentResultMsg{output: "Wait for the current turn to finish before running /ctx compact.", keepThinking: true})
+						p.Send(agentResultMsg{output: "Wait for the current turn to finish before running /compact.", keepThinking: true})
 						continue
 					}
 					if err := sess.steerActiveTurn(active, input, func(text string) {

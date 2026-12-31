@@ -860,7 +860,7 @@ func TestTelegramPluginEndToEnd(t *testing.T) {
 	for _, c := range commands {
 		names = append(names, asStr(c.(map[string]any)["command"]))
 	}
-	if got := strings.Join(names, ","); got != "help,id,models,skills,ctx,workspace,think,clear,stop" {
+	if got := strings.Join(names, ","); got != "help,stop,model,skills,context,workspace,think,clear,compact,id" {
 		t.Fatalf("commands = %s", got)
 	}
 

@@ -3,7 +3,7 @@ package consolecmd
 import (
 	"net/http"
 
-	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
+	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 )
 
 func (s *server) handleRuntimeCommands(w http.ResponseWriter, r *http.Request) {
@@ -12,6 +12,6 @@ func (s *server) handleRuntimeCommands(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"items": runtimecommands.Suggestions(),
+		"items": chatcommands.Suggestions(),
 	})
 }

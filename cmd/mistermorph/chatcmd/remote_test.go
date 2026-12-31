@@ -111,13 +111,13 @@ func TestRemoteStartupTopicsCommandReturnsToDraft(t *testing.T) {
 	})
 	m.Init()
 	m.textarea.SetValue("unsent first message")
-	cmd := m.command("/topics")
+	cmd := m.command("/topic")
 	if cmd == nil || !m.listing {
-		t.Fatal("/topics did not open the topic list")
+		t.Fatal("/topic did not open the topic list")
 	}
 	m.Update(cmd())
 	if len(m.topics) != 1 || m.topics[0].ID != "existing" {
-		t.Fatal("/topics did not load existing topics")
+		t.Fatal("/topic did not load existing topics")
 	}
 	m.Update(keyRemote(tui.KeyEsc))
 	if m.listing || !m.hasChat || m.id != "" || m.textarea.Value() != "unsent first message" {
@@ -487,11 +487,11 @@ func TestRemoteTitleConflictAndWorkspaceWire(t *testing.T) {
 		}
 	})
 	m.id = "a"
-	m.Update(m.command("/topic title regenerate")())
+	m.Update(m.command("/topic retitle")())
 	if !strings.Contains(m.notice, "conflict") {
 		t.Fatal("title conflict hidden")
 	}
-	m.command("/workspace attach /server/repo")()
+	m.command("/workspace /server/repo")()
 	m.command("/workspace detach")()
 	if len(methods) != 3 {
 		t.Fatalf("requests: %v", methods)
@@ -651,7 +651,7 @@ func TestRemoteClearCommand(t *testing.T) {
 	if names := m.commandRegistry.Names(); !slices.Contains(names, "/clear") || slices.Contains(names, "/reset") {
 		t.Fatalf("commands = %v, want /clear listed and /reset not", names)
 	}
-	for _, text := range []string{"/clear", "/CLEAR ignored-argument", "/reset"} {
+	for _, text := range []string{"/clear", "/CLEAR ignored-argument"} {
 		m.transcriptQueue = nil
 		m.command(text)
 		output := ansi.Strip(strings.Join(m.transcriptQueue, "\n"))
@@ -662,7 +662,7 @@ func TestRemoteClearCommand(t *testing.T) {
 }
 
 func TestRemoteHistoryMarksClearAsSuccess(t *testing.T) {
-	for _, command := range []string{"/clear", "/reset"} {
+	for _, command := range []string{"/clear"} {
 		m := remoteTestModel(t, func(http.ResponseWriter, *http.Request) {})
 		m.id = "topic"
 		m.tasks = map[string]taskdomain.TaskInfo{"c1": {
@@ -673,5 +673,35 @@ func TestRemoteHistoryMarksClearAsSuccess(t *testing.T) {
 		if output := ansi.Strip(strings.Join(m.transcriptQueue, "\n")); !strings.Contains(output, "✓ Session reset.") {
 			t.Fatalf("%s history = %q, want the success marker", command, output)
 		}
+	}
+}
+
+func TestRemoteModelPicker(t *testing.T) {
+	var submitted daemonruntime.SubmitTaskRequest
+	m := remoteTestModel(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/runtime/llm/profiles":
+			fmt.Fprint(w, `{"items":[{"name":"judge","evaluate_only":true},{"name":"fast","model":"test-model"}]}`)
+		case "/runtime/tasks":
+			if err := json.NewDecoder(r.Body).Decode(&submitted); err != nil {
+				t.Error(err)
+			}
+			fmt.Fprint(w, `{"id":"t1","topic_id":"a"}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	})
+	m.Update(m.submitInput("/model")())
+	m.Update(keyRemote(tui.KeyDown))
+	m.Update(keyRemote(tui.KeyEnter))
+	if m.remoteProfile != "fast" || m.modelMenu != nil {
+		t.Fatal("selection failed")
+	}
+	m.Update(m.submitInput("/model")())
+	m.Update(keyRemote(tui.KeyUp))
+	m.Update(keyRemote(tui.KeyEsc))
+	m.submitInput("hello")()
+	if submitted.LLMProfile != "fast" || submitted.Task != "hello" {
+		t.Fatalf("submission = %+v", submitted)
 	}
 }

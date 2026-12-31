@@ -33,7 +33,7 @@ func TestHandleAgentsGenerateUsesSessionContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	history, ok := handleAgentsGenerate(ctx, &bytes.Buffer{}, "/update", t.TempDir(), time.Second, engine, "test", nil)
+	history, ok := handleAgentsGenerate(ctx, &bytes.Buffer{}, "/init --force", t.TempDir(), time.Second, engine, "test", nil)
 	if ok || history != nil {
 		t.Fatalf("handleAgentsGenerate() = history:%#v ok:%v, want nil/false", history, ok)
 	}

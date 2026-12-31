@@ -7,9 +7,9 @@ description: Slash commands supported by terminal chat, Web Console, and channel
 
 Commands are messages that start with `/` inside interactive terminal chat (`morph`), Web Console, or channel runtimes.
 
-> In Slack, `/` triggers Slack's built-in slash command picker, so add a leading space before `/` (for example ` /models`), and mention the bot in channels.
+> In Slack, `/` triggers Slack's built-in slash command picker, so add a leading space before `/` (for example ` /model`), and mention the bot in channels.
 >
-> In Telegram groups, `/models@BotName` is supported. In Mixin groups, prefix with the bot's mention (`@7000123456 /models`). On Discord, commands are registered as native slash commands and also work via `@Morph /models`.
+> In Telegram groups, `/model@BotName` is supported. In Mixin groups, prefix with the bot's mention (`@7000123456 /model`). On Discord, commands are registered as native slash commands and also work via `@Morph /model`.
 
 ## Common Commands
 
@@ -19,16 +19,16 @@ Available across CLI chat, Web Console, Telegram, Slack, LINE, Lark, Mixin Messe
 |---|---|
 | `/help` | Lists currently available commands. |
 | `/stop` | Stops the active running task in this conversation. |
-| `/models` | Shows or switches the active model profile (`list`, `set <profile>`, `reset`). |
+| `/model` | Opens the model picker in CLI chat and Console. Text channels show the current model and profiles. |
 | `/think <task>` | Runs `<task>` through `llm.routes.think` with `reasoning_effort=xhigh`. |
 | `/skills` | Lists skills loaded for this runtime/conversation. |
-| `/ctx` | Shows context-window usage for the current conversation (no LLM call). |
-| `/ctx compact` | Immediately compacts older conversation history into a checkpoint summary. |
-| `/workspace` | Shows, attaches (`attach <dir>`), or detaches (`detach`) the conversation workspace. |
+| `/context` | Shows context-window usage for the current conversation (no LLM call). |
+| `/compact` | Immediately compacts older conversation history into a checkpoint summary. |
+| `/workspace` | Shows, attaches (`<dir>`), or detaches (`detach`) the conversation workspace. |
 
 While a task is running, sending an ordinary non-command message steers the active task rather than queuing a separate turn (`👌` when accepted, `😵‍💫` when the run can no longer take steer input).
 
-### `/clear` (and alias `/reset`)
+### `/clear`
 
 Available in CLI chat, Web Console, Telegram, Mixin, Discord, WeChat, WhatsApp, and Bluesky / X direct messages:
 
@@ -41,11 +41,11 @@ In addition to all common commands above, terminal chat provides topic managemen
 
 | Command | What it does |
 |---|---|
-| `/topics` | Opens the interactive topic picker for the current workspace. |
-| `/topic new` | Starts or resumes a new-topic draft. |
-| `/topic switch <id>` | Switches to an existing topic by ID. |
-| `/topic history [more]` | Redisplays loaded history or loads the next older page. |
-| `/topic title regenerate` | Regenerates the topic title and icon (connected Console runtime). |
+| `/topic` | Opens the interactive topic picker for the current workspace. |
+| `/new` | Starts or resumes a new-topic draft. |
+| `/topic <id>` | Switches to an existing topic by ID. |
+| `/history [more]` | Redisplays loaded history or loads the next older page. |
+| `/topic retitle` | Regenerates the topic title and icon (connected Console runtime). |
 | `/topic delete` | Deletes the current topic after confirmation. |
 | `/solo` | Opens Solo, the owner's single pinned conversation. |
 | `/agents [id]` | Inspects sub-agent (`spawn` / `coder`) execution records (aliases: `/agent`, `/subagents`; shortcut: `Ctrl+G`). |
@@ -53,7 +53,7 @@ In addition to all common commands above, terminal chat provides topic managemen
 | `/approve`, `/deny` | Approves or denies the pending Guard/install/elevation request (`y`/`n` also works in the panel). |
 | `/status` | Displays full endpoint, topic, workspace, and context status. |
 | `/init` | Generates an `AGENTS.md` repository guide in the current workspace. |
-| `/update` | Regenerates and overwrites `AGENTS.md` in the current workspace. |
+| `/init --force` | Regenerates and overwrites `AGENTS.md` in the current workspace. |
 | `/exit`, `/quit` | Exits terminal chat (disconnects without stopping remote server tasks when using `--runtime-url`). |
 
 ## Channel-Specific Commands

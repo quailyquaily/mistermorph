@@ -347,7 +347,7 @@ func TestSharedTopicsIntegrationCheckpointAcrossClients(t *testing.T) {
 	a, b, provider, _ := newSharedTopicsAcceptance(t)
 	first := a.submit("", "acceptance-covered-original", "")
 	b.wait(first.ID, daemonruntime.TaskDone)
-	compact := b.submit(first.TopicID, "/ctx compact", "")
+	compact := b.submit(first.TopicID, "/compact", "")
 	done := a.wait(compact.ID, daemonruntime.TaskDone)
 	if !strings.Contains(fmt.Sprint(done.Result), "Context compacted.") {
 		t.Fatalf("compaction result: %+v", done)
@@ -438,7 +438,7 @@ func TestSharedTopicsIntegrationPendingApproval(t *testing.T) {
 
 func TestSharedTopicsIntegrationRejectUnknownTopic(t *testing.T) {
 	a, _, provider, _ := newSharedTopicsAcceptance(t)
-	for _, text := range []string{"must not create topic", "/help", "/ctx compact"} {
+	for _, text := range []string{"must not create topic", "/help", "/compact"} {
 		status := a.request("POST", "/tasks", daemonruntime.SubmitTaskRequest{TopicID: "missing-acceptance-topic", Task: text}, nil)
 		if status != 400 {
 			t.Fatalf("unknown topic submission %q: HTTP %d", text, status)

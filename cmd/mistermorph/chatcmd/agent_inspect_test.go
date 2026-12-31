@@ -128,7 +128,7 @@ func TestAgentInspectCommandsDispatchWithoutRunningAgent(t *testing.T) {
 	reg := chatcommands.NewRegistry()
 	registerChatCommands(reg, sess, nil, nil)
 	for _, name := range []string{"/agents", "/agent", "/subagents"} {
-		if !isChatAgentCommand(name) {
+		if chatcommands.NormalizeCommand(name) != "/agents" {
 			t.Fatalf("command not recognized: %s", name)
 		}
 		_, handled, err := reg.Dispatch(context.Background(), name+" e313d0f6")
@@ -144,7 +144,7 @@ func TestAgentInspectCommandsDispatchWithoutRunningAgent(t *testing.T) {
 			t.Fatalf("inspection request=%#v", message)
 		}
 	}
-	if isChatAgentCommand("/init") || isChatAgentCommand("implement feature") {
+	if chatcommands.NormalizeCommand("/init") == "/agents" || chatcommands.NormalizeCommand("implement feature") == "/agents" {
 		t.Fatal("unrelated input recognized as inspection")
 	}
 }

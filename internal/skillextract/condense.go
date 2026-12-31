@@ -72,8 +72,7 @@ func BuildTopicHistorySnapshotWithRedactor(tasksNewestFirst []taskdomain.TaskInf
 		kept       []taskdomain.TaskInfo
 	)
 	for _, task := range tasksNewestFirst {
-		cmd, _ := chatcommands.ParseCommand(task.Task)
-		if chatcommands.IsClearCommand(cmd) && task.Status == taskdomain.TaskDone {
+		if chatcommands.IsHistoryClear(task.Task) && task.Status == taskdomain.TaskDone {
 			clearEpoch = strings.TrimSpace(task.ID)
 			break
 		}

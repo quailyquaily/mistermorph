@@ -43,7 +43,7 @@ func TestLocalTopicCommandsShareSelectionHistoryAndDeletion(t *testing.T) {
 	var history []llm.Message
 	var boundaries []string
 	registerChatCommands(reg, sess, &history, &boundaries)
-	for _, input := range []string{"/topics", "/topic new", "/topic switch " + task.TopicID, "/topic history"} {
+	for _, input := range []string{"/topic", "/new", "/topic " + task.TopicID, "/history"} {
 		if _, handled, err := reg.Dispatch(context.Background(), input); !handled || err != nil {
 			t.Fatalf("%s: handled=%v error=%v", input, handled, err)
 		}
@@ -64,7 +64,7 @@ func TestLocalTopicCommandsShareSelectionHistoryAndDeletion(t *testing.T) {
 		t.Fatalf("listed=%v restored=%v", listed, restored)
 	}
 	sess.taskRuntime = &taskruntime.Runtime{BootstrapMainClient: localTopicTitleClient{t: t}, BootstrapMainModel: "test"}
-	if _, _, err := reg.Dispatch(context.Background(), "/topic title regenerate"); err != nil {
+	if _, _, err := reg.Dispatch(context.Background(), "/topic retitle"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := sess.sharedTopics.GetTopic(task.TopicID); got == nil || got.Title != "Shared conversation" {
@@ -171,15 +171,15 @@ func TestLocalSoloCommandOpensTheSameSoloAsTheConsole(t *testing.T) {
 	if !opened {
 		t.Fatal("Solo's history was not shown")
 	}
-	// A message there lands in Solo; /topic switch by its ID opens the same conversation.
+	// A message there lands in Solo; /topic by its ID opens the same conversation.
 	task, err := sess.startLocalTask("solo-1", "hello Solo")
 	if err != nil || task.TopicID != daemonruntime.ConsoleSoloTopicID {
 		t.Fatalf("task = %+v, %v", task, err)
 	}
-	if _, _, err := reg.Dispatch(context.Background(), "/topic new"); err != nil {
+	if _, _, err := reg.Dispatch(context.Background(), "/new"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := reg.Dispatch(context.Background(), "/topic switch "+daemonruntime.ConsoleSoloTopicID); err != nil || sess.topicID != daemonruntime.ConsoleSoloTopicID {
+	if _, _, err := reg.Dispatch(context.Background(), "/topic "+daemonruntime.ConsoleSoloTopicID); err != nil || sess.topicID != daemonruntime.ConsoleSoloTopicID {
 		t.Fatalf("switch to Solo: %v (%q)", err, sess.topicID)
 	}
 	if !strings.Contains(strings.Join(reg.Names(), " "), "/solo") {

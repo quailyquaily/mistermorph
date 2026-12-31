@@ -846,7 +846,7 @@ func TestRunTreatsCtxCompactAsControlTask(t *testing.T) {
 		t.Fatalf("NewFileStore() error = %v", err)
 	}
 	result, err := rt.Run(context.Background(), RunRequest{
-		Task:                   "/ctx compact",
+		Task:                   "/compact",
 		Scene:                  "test.loop",
 		History:                []llm.Message{{Role: "user", Content: "old one"}, {Role: "assistant", Content: "old two"}},
 		HistoryBoundaries:      []string{"old-1", "old-2"},

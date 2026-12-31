@@ -45,8 +45,8 @@ func TestCommandsRouteReturnsRuntimeCommandSuggestions(t *testing.T) {
 	if !containsRuntimeCommandValue(values, "/help") {
 		t.Fatalf("values = %v, want /help", values)
 	}
-	if !containsRuntimeCommandValue(values, "/models list") {
-		t.Fatalf("values = %v, want /models list", values)
+	if !containsRuntimeCommandValue(values, "/model") {
+		t.Fatalf("values = %v, want /model", values)
 	}
 	if containsRuntimeCommandValue(values, "/plan") {
 		t.Fatalf("values contains placeholder /plan: %v", values)

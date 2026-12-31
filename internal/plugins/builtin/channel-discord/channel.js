@@ -3,16 +3,15 @@ const INTENT_GUILD_MESSAGES = 1 << 9;
 const INTENT_DIRECT_MESSAGES = 1 << 12;
 const INTENT_MESSAGE_CONTENT = 1 << 15;
 
-const SLASH_COMMANDS = [
-  { name: "help", description: "Show available commands", contexts: [0, 1] },
-  { name: "id", description: "Show current chat and user IDs", contexts: [0, 1] },
-  { name: "models", description: "List or switch LLM models", contexts: [0, 1], options: [{ name: "args", description: "Optional model arguments", type: 3, required: false }] },
-  { name: "skills", description: "List loaded skills", contexts: [0, 1] },
-  { name: "clear", description: "Clear conversation history", contexts: [0, 1] },
-  { name: "stop", description: "Stop the running task in this chat", contexts: [0, 1] },
-  { name: "approve", description: "Approve a pending tool action", contexts: [0, 1], options: [{ name: "id", description: "Approval ID", type: 3, required: true }] },
-  { name: "deny", description: "Deny a pending tool action", contexts: [0, 1], options: [{ name: "id", description: "Approval ID", type: 3, required: true }] },
-];
+function slashCommands(host) {
+  return (host.config._commands || []).map(({ command, description, usage }) => {
+    const item = { name: command, description, contexts: [0, 1] };
+    if (usage) {
+      item.options = [{ name: usage === "<id>" ? "id" : "args", description: usage, type: 3, required: !usage.startsWith("[") }];
+    }
+    return item;
+  });
+}
 
 let botId = "";
 let appId = "";
@@ -418,7 +417,7 @@ export default {
               await saveGatewaySession(host, sessionId, gatewayBase, lastSeq);
               host.setStatus({ state: "online", account: botAccount });
               if (appId) {
-                discordRequest(host, "PUT", `/applications/${encodeURIComponent(appId)}/commands`, SLASH_COMMANDS).catch(
+                discordRequest(host, "PUT", `/applications/${encodeURIComponent(appId)}/commands`, slashCommands(host)).catch(
                   (err) => console.warn("slash command registration skipped:", err.message || err)
                 );
               }

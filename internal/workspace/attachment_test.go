@@ -23,7 +23,7 @@ func TestParseCommandArgs(t *testing.T) {
 		},
 		{
 			name: "attach",
-			args: "attach ./repo",
+			args: "./repo",
 			want: Command{Action: CommandAttach, Dir: "./repo"},
 		},
 		{
@@ -34,12 +34,10 @@ func TestParseCommandArgs(t *testing.T) {
 		{
 			name:    "detach extra args",
 			args:    "detach now",
-			wantErr: "usage: /workspace | /workspace attach <dir> | /workspace detach",
+			wantErr: "usage: /workspace detach",
 		},
 		{
-			name:    "unknown",
-			args:    "list",
-			wantErr: "usage: /workspace | /workspace attach <dir> | /workspace detach",
+			name: "path with spaces", args: "my repo", want: Command{Action: CommandAttach, Dir: "my repo"},
 		},
 	}
 

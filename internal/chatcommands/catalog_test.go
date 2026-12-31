@@ -1,4 +1,4 @@
-package runtimecommands
+package chatcommands
 
 import (
 	"strings"
@@ -28,9 +28,9 @@ func TestSuggestionsMatchRuntimeCommands(t *testing.T) {
 	wantPrefix := []string{
 		"/help",
 		"/stop",
-		"/models",
+		"/model",
 		"/skills",
-		"/ctx",
+		"/context",
 		"/workspace",
 		"/think",
 	}
@@ -46,18 +46,18 @@ func TestSuggestionsMatchRuntimeCommands(t *testing.T) {
 		t.Fatalf("values = %v, want /clear", values)
 	}
 	if containsString(values, "/reset") {
-		t.Fatalf("values = %v, want no /reset: it is only an alias of /clear", values)
+		t.Fatalf("values = %v, want no /reset", values)
 	}
-	if !containsString(values, "/models list") {
-		t.Fatalf("values = %v, want /models list", values)
+	if !containsString(values, "/init --force") {
+		t.Fatalf("values = %v, want /init --force", values)
 	}
-	if !containsString(values, "/ctx compact") {
-		t.Fatalf("values = %v, want /ctx compact", values)
+	if !containsString(values, "/compact") {
+		t.Fatalf("values = %v, want /compact", values)
 	}
-	if !containsString(values, "/workspace attach") {
-		t.Fatalf("values = %v, want /workspace attach", values)
+	if !containsString(values, "/workspace detach") {
+		t.Fatalf("values = %v, want /workspace detach", values)
 	}
-	for _, unexpected := range []string{"/plan", "/review", "/fix"} {
+	for _, unexpected := range []string{"/models", "/model set", "/ctx", "/update", "/plan", "/review", "/fix"} {
 		if containsString(values, unexpected) {
 			t.Fatalf("values contains placeholder command %q: %v", unexpected, values)
 		}

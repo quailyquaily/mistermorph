@@ -54,7 +54,7 @@ morph run "Hello!"
 
 `morph install` 会启动初始化向导，并将配置、Persona 与初始状态写入 `~/.morph/agent.db`。
 
-直接运行 `morph`（等同于 `morph chat`）即可进入终端交互对话。Agent 在本地运行，并通过同一个状态目录与 Web Console 共享会话主题和历史记录，无需先启动 Console 或配置访问令牌。使用 `/topics` 可切换已有会话，需要浏览器界面时运行 `morph console`（兼容旧版 `morph console serve` 与 `morph run --task "Hello!"`）。终端聊天详情见 [../chat.md](../chat.md)，或运行 `morph --help` 查看命令与参数。
+直接运行 `morph`（等同于 `morph chat`）即可进入终端交互对话。Agent 在本地运行，并通过同一个状态目录与 Web Console 共享会话主题和历史记录，无需先启动 Console 或配置访问令牌。使用 `/topic` 可切换已有会话，需要浏览器界面时运行 `morph console`（兼容旧版 `morph console serve` 与 `morph run --task "Hello!"`）。终端聊天详情见 [../chat.md](../chat.md)，或运行 `morph --help` 查看命令与参数。
 
 CLI 模式与配置说明见：[../modes.md](../modes.md)、[../configuration.md](../configuration.md)
 

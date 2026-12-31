@@ -3953,7 +3953,7 @@ export function createChatController() {
         if (untracked(consoleTopicsEnabled)) void refreshWorkspaceState();
         // `/clear` took the conversation out of the runtime: what stays on screen is the command,
         // its answer, and the runs still under way. (A refresh only merges, so it would keep the rest.)
-        if (status === "done" && /^\/(clear|reset)(\s|$)/i.test(String(detail?.task || "").trim())) {
+        if (status === "done" && /^\/clear(\s|$)/i.test(String(detail?.task || "").trim())) {
           const kept = untracked(chatHistoryItems).filter((item) => {
             const id = String(item?.taskId || "").trim();
             return id === key || (id !== "" && trackedTasks.has(id));

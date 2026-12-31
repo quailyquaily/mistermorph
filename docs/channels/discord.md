@@ -60,7 +60,7 @@ Each channel and thread has its own conversation keyed `discord:<channel_id>`. R
 
 ## Commands, streaming, files, reactions, and approvals
 
-- **Slash & text commands**: Registers `/help`, `/models`, `/skills`, `/ctx`, `/workspace`, `/think`, `/clear`, `/stop`, `/id`, `/approve`, `/deny` on connect. Text commands work directly in DMs and via `@Bot /command` in servers.
+- **Slash & text commands**: Registers `/help`, `/model`, `/skills`, `/context`, `/compact`, `/workspace`, `/think`, `/clear`, `/stop`, `/id`, `/approve`, `/deny` on connect. Text commands work directly in DMs and via `@Bot /command` in servers.
 - **Streaming & attachments**: Shows typing indicators, streams and edits partial replies smoothly (`stream` + `edit` capabilities), splits messages over 2,000 characters cleanly outside code fences, and downloads inbound image attachments into `file_cache_dir`.
 - **Tools**: Tasks in Discord can call `message_react` (add an emoji reaction) and `send_file` (upload cached files up to 10 MiB).
 - **Approvals**: Posts interactive **Approve** and **Deny** buttons when a tool call requires confirmation (and updates the card once resolved); `/approve <id>` and `/deny <id>` also work.

@@ -158,7 +158,7 @@ Labeled **Topics** in navigation and its page header while keeping the `/chat` r
 - **Rename dialog**: clicking **Rename** (pencil icon next to Delete Topic on desktop and mobile) opens a modal (bottom sheet on narrow screens) pre-filled with the current title (empty if untitled), **Regenerate**, **Save**, and **Cancel**. The input auto-focuses; `Enter` saves; `Escape`, Android Back, the close button, scrim click, or **Cancel** dismisses without saving.
 - **Interactive suggestion (`POST /topics/{topic_id}/title-suggestion`)**: **Regenerate** in the dialog populates the text field with a suggested title without saving or altering the topic icon. It samples the first user message plus the latest **6 conversation turns** (preferring recent substantive turns when topics shift) and is disabled on empty topics. Late responses arriving after user typing, dialog close/reopen, or topic/runtime switches are discarded.
 - **Manual save (`PUT /topics/{topic_id}/title`)**: trims outer whitespace, collapses internal whitespace runs, and enforces a **72-character** limit (blank titles disable **Save**, with `Enter` explaining why). Saving marks the title as customized and increments `title_revision` so pending initial naming or earlier regenerations cannot overwrite it, while preserving the topic's icon. Errors display inline without losing typed input; duplicate presses while busy are ignored, and an in-flight save holds the dialog open until completion.
-- **One-step regeneration (`POST /topics/{topic_id}/regenerate-title`)**: regenerates and persists both title and icon in one request (used for TODO topic icons and remote terminal chat's `/topic title regenerate`). Preserves existing metadata until success, rejects concurrent requests (`409`), increments `title_revision`, invalidates pending initial naming, and rejects empty or system topics (`400`).
+- **One-step regeneration (`POST /topics/{topic_id}/regenerate-title`)**: regenerates and persists both title and icon in one request (used for TODO topic icons and remote terminal chat's `/topic retitle`). Preserves existing metadata until success, rejects concurrent requests (`409`), increments `title_revision`, invalidates pending initial naming, and rejects empty or system topics (`400`).
 - **Prompt sanitation & caps**: all title-generation prompts strip slash commands, reasoning blocks, tool logs, and incomplete replies, capping each user message at **600 characters**, each completed assistant reply at **400 characters**, and total input at **8,000 characters**.
 
 #### Reply Author and Footer
@@ -220,7 +220,7 @@ Labeled **Topics** in navigation and its page header while keeping the `/chat` r
 Solo is the owner's single continuous conversation with an agent, backed by the reserved topic `_solo`.
 
 - **Modes & reserved topic**: the Chat page switches between **Solo** and **Topics** modes via the menu beside the page title or **Settings → General** (persisted per device). Topics mode lists ordinary topics and work threads; `_solo` itself has no row in the topic list, cannot be deleted, renamed, or tagged, and is created lazily on the first request for `_solo` or the topic list. `GET /topics` places `_solo` first on page 1 regardless of newer topics and omits it from subsequent pages. Against older runtimes that return no `_solo`, the Console hides the mode selector and stays in Topics mode.
-- **Audience & terminal access**: Solo belongs solely to the Console owner (channel bots maintain their own audiences). In `morph chat`, `/solo` (or `/topic switch _solo`) opens `_solo`. When connected via `--runtime-url`, work threads behave identically to the Web UI; in standalone local `morph chat`, `work_thread` is unavailable (background threads would terminate when the CLI exits), so Solo reads recent threads, handles short tasks in the local workspace, directs longer work to the Console, and still records source chips.
+- **Audience & terminal access**: Solo belongs solely to the Console owner (channel bots maintain their own audiences). In `morph chat`, `/solo` (or `/topic _solo`) opens `_solo`. When connected via `--runtime-url`, work threads behave identically to the Web UI; in standalone local `morph chat`, `work_thread` is unavailable (background threads would terminate when the CLI exits), so Solo reads recent threads, handles short tasks in the local workspace, directs longer work to the Console, and still records source chips.
 
 ### Work Threads and Workspaces
 
@@ -570,7 +570,7 @@ Upon completion, the wizard outputs a generated `config.yaml` snippet, suggested
 `morph chat` (or `morph`) executes locally without starting the Console server, binding `console.listen`, or requiring a runtime token (start `morph console` separately for the Web UI).
 
 - **Shared persistence**: terminal chat and Web Console share topic IDs, tasks, replies, workspace attachments, and context checkpoints whenever they share `file_state_dir` and `tasks.dir_name` with `console` included in `tasks.persistence_targets` (disabling persistence disables cross-process history sharing; `morph chat` never alters this setting). `<file_state_dir>/stats/topics_projection.json` is only a derived list cache—local chat reads the shared task store directly.
-- **Topic selection & history**: the first message creates a topic. `/topics` opens the workspace-filtered topic picker; `/topic switch <id>` or `morph chat --topic <id>` opens any existing topic (including outside the current workspace); `/solo` opens [Solo](#solo) (`_solo`, created on first use). `/topic history` displays recent saved turns, `/topic history more` loads older pages, and each new local turn refreshes shared history (including turns added from the Web UI).
+- **Topic selection & history**: the first message creates a topic. `/topic` opens the workspace-filtered topic picker; `/topic <id>` or `morph chat --topic <id>` opens any existing topic (including outside the current workspace); `/solo` opens [Solo](#solo) (`_solo`, created on first use). `/history` displays recent saved turns, `/history more` loads older pages, and each new local turn refreshes shared history (including turns added from the Web UI).
 - **Locks & lifecycle**: the task store replays journal updates under a process-shared file lock before reads and writes. Local chat skips Console's restart recovery and holds a separate session ownership lock so starting `morph console` cannot cancel active terminal tasks; if chat exits unexpectedly, the next store access marks its unfinished tasks canceled. Separate topics execute concurrently, while an active topic in chat prevents other executors from starting a turn or deleting it (stop and approve local tasks in their owning terminal).
 - **Flags & exit**: supports local flags such as `--model` and `--workspace` (`--standalone` is a hidden compatibility alias). Local `/exit` and `/quit` cancel the active local task and save its outcome without stopping a running Console; local topic switches and context-changing commands wait for active tasks or approvals to complete.
 
@@ -589,27 +589,28 @@ morph chat --runtime-url https://morph.example.com/morph/runtime --topic <topic-
 ```
 
 - **Connection rules**: pass the complete `/runtime` base URL (including any reverse-proxy prefix); non-loopback addresses require HTTPS. Connects directly to `/runtime` rather than browser `/api` endpoints, and connection failures never fall back to a local agent. Local provider/model/skills/execution flags and `--workspace` / `--no-workspace` cannot be combined with `--runtime-url` (use `/workspace` in-session to manage the server workspace).
-- **Remote `/topics` picker**: lists topics in the **server-resolved current workspace** (never client `cwd`). Arrow keys move selection; `Enter` opens a topic or triggers New topic / Load more; `Esc` returns to the prior conversation and draft; typing filters loaded titles/IDs; `Ctrl+L` loads more; `Ctrl+R` refreshes the workspace view; `Ctrl+S` prints full endpoint/workspace/status; `Ctrl+N` starts a local draft (the server topic is created on first message, as no empty-topic API exists). Topics outside the picker's workspace remain accessible via `/topic switch <id>`.
+- **Remote `/topic` picker**: lists topics in the **server-resolved current workspace** (never client `cwd`). Arrow keys move selection; `Enter` opens a topic or triggers New topic / Load more; `Esc` returns to the prior conversation and draft; typing filters loaded titles/IDs; `Ctrl+L` loads more; `Ctrl+R` refreshes the workspace view; `Ctrl+S` prints full endpoint/workspace/status; `Ctrl+N` starts a local draft (the server topic is created on first message, as no empty-topic API exists). Topics outside the picker's workspace remain accessible via `/topic <id>`.
 
 ### Remote Slash Commands
 
 | Command | Explicit `--runtime-url` behavior |
 | --- | --- |
-| `/topic new` | Resumes the single new-topic draft, or starts one without creating server state |
-| `/topic switch <id>` | Validates and loads an existing server topic; failure preserves the current view |
-| `/topic history [more]` | Redisplays loaded history or loads the next older page |
+| `/new` | Resumes the single new-topic draft, or starts one without creating server state |
+| `/topic <id>` | Validates and loads an existing server topic; failure preserves the current view |
+| `/history [more]` | Redisplays loaded history or loads the next older page |
 | `/workspace` | Reads server workspace (for drafts, shows pending path or default intent) |
-| `/workspace attach <path>` | Binds an existing topic on the server, or stages a path for the draft's first send |
+| `/workspace <path>` | Binds an existing topic on the server, or stages a path for the draft's first send |
 | `/workspace detach` | Removes topic attachment and resolves server default (does **not** disable workspace) |
 | `/status` | Displays full endpoint, topic, workspace, and server context metadata |
 | `/stop` | Stops tasks in the selected topic only (same as `Esc` or `Ctrl+C` while running) |
-| `/models`, `/skills`, `/think`, `/ctx` | Executes the Console runtime command in the current topic (`/ctx` requires an existing topic) |
-| `/clear` | Clears model context and its checkpoint while retaining shared chat history (alias `/reset` still works) |
-| `/init`, `/update` | Creates/reads or regenerates `AGENTS.md` in the server workspace |
+| `/skills`, `/think`, `/context`, `/compact` | Executes the Console runtime command in the current topic (`/context` requires an existing topic) |
+| `/model` | Use ↑/↓ and Enter to choose a profile or Automatic. Esc cancels. |
+| `/clear` | Clears model context and its checkpoint while retaining shared chat history |
+| `/init`, `/init --force` | Creates/reads or regenerates `AGENTS.md` in the server workspace |
 | `/approve`, `/deny` | Resolves a pending approval through Console (`y`/`n` also works in the approval panel) |
 | `/agents`, `/agent`, `/subagents` | Inspects retained child execution records (`Ctrl+G` opens the same view) |
 | `/steer <child-id> <message>` | Sends a message to a running subagent of the topic's active task ([Messages to running subagents](#messages-to-running-subagents)) |
-| `/topic title regenerate` | Requests a server-generated title and icon (not manual rename) |
+| `/topic retitle` | Requests a server-generated title and icon (not manual rename) |
 | `/topic delete` | Confirms with `y`; server deletion stops active tasks and cleans up context |
 | `/exit`, `/quit` | Disconnects without stopping server tasks |
 
@@ -619,7 +620,7 @@ morph chat --runtime-url https://morph.example.com/morph/runtime --topic <topic-
 
 - **Authoritative polling + WebSocket previews**: HTTP polling (`3s` normal interval, backing off up to `30s` on error) is authoritative and detects other clients' tasks, title/workspace edits, and deletions (even after all tasks finish). WebSocket snapshots add multiline text/reasoning previews, plan steps, recent activity, and current activity for up to **4 active tasks** in the selected topic (additional tasks remain HTTP-tracked; stream errors retry with backoff without interrupting polling; switching views or exiting closes subscriptions cleanly). Final HTTP results replace previews without duplicate printing, and progress is clipped to terminal dimensions to keep the composer visible.
 - **Execution traces**: tool parameters/outputs, plan steps, file diffs, retries, and child-agent events append to the transcript with sequence-number deduplication across reconnects (retention is bounded; see [terminal chat](chat.md#inspect-subagents)). Older tasks lacking execution traces restore saved plans and tool activities alongside replies; unstored details cannot be recovered.
-- **Presentation & menus**: loaded history renders `❯` for user prompts and Markdown for replies (omitting task IDs and routine completion statuses; errors and approvals appear separately; `/topic history` outputs the canonical projection including steering instructions). `/` command and `$` skill menus use the common chat UI backed by Console skills; multiline input recall saves locally; `/status` and the startup banner show provider and model. Keep the Console server updated alongside the CLI for full command and trace support. Remote chat never reads local topic files or imports local terminal input history, while honoring server persistence settings.
+- **Presentation & menus**: loaded history renders `❯` for user prompts and Markdown for replies (omitting task IDs and routine completion statuses; errors and approvals appear separately; `/history` outputs the canonical projection including steering instructions). `/` command and `$` skill menus use the common chat UI backed by Console skills; multiline input recall saves locally; `/status` and the startup banner show provider and model. Keep the Console server updated alongside the CLI for full command and trace support. Remote chat never reads local topic files or imports local terminal input history, while honoring server persistence settings.
 
 ---
 

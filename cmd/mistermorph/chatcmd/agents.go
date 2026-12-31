@@ -42,7 +42,7 @@ func handleAgentsGenerate(
 	history []llm.Message,
 ) ([]llm.Message, bool) {
 	agentsPath := filepath.Join(projectDir, "AGENTS.md")
-	isUpdate := strings.ToLower(input) == "/update"
+	isUpdate := strings.ToLower(input) == "/init --force"
 	if isUpdate {
 		_, _ = fmt.Fprintln(writer, "\033[33m⚙️  Regenerating AGENTS.md...\033[0m")
 	}

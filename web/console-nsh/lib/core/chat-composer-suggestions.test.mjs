@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  COMPOSER_COMMAND_SUGGESTIONS,
   buildComposerSuggestionItems,
   composerHighlightSegments,
   composerSuggestionInsertText,
@@ -70,20 +69,20 @@ test("normalizeComposerSkillItems dedupes skills and prefers ids for insertion",
 test("normalizeComposerCommandItems accepts backend command payloads", () => {
   const items = normalizeComposerCommandItems([
     {
-      value: "/models list",
-      title: "/models list",
+      value: "/init --force",
+      title: "/init --force",
       description: "List model profiles",
-      insert_text: "/models list ",
+      insert_text: "/init --force ",
     },
     {
-      value: "/models list",
+      value: "/init --force",
       title: "Duplicate",
       description: "ignored",
-      insert_text: "/models list ",
+      insert_text: "/init --force ",
     },
     {
-      value: "/workspace attach",
-      title: "/workspace attach <dir>",
+      value: "/workspace detach",
+      title: "/workspace detach <dir>",
       description: "Attach workspace",
     },
     {
@@ -95,20 +94,20 @@ test("normalizeComposerCommandItems accepts backend command payloads", () => {
 
   assert.deepEqual(items, [
     {
-      key: "command:models:list",
+      key: "command:init:--force",
       type: "command",
-      value: "/models list",
-      title: "/models list",
+      value: "/init --force",
+      title: "/init --force",
       description: "List model profiles",
-      insertText: "/models list ",
+      insertText: "/init --force ",
     },
     {
-      key: "command:workspace:attach",
+      key: "command:workspace:detach",
       type: "command",
-      value: "/workspace attach",
-      title: "/workspace attach <dir>",
+      value: "/workspace detach",
+      title: "/workspace detach <dir>",
       description: "Attach workspace",
-      insertText: "/workspace attach ",
+      insertText: "/workspace detach ",
     },
   ]);
 });
@@ -119,15 +118,17 @@ test("buildComposerSuggestionItems filters command and skill candidates", () => 
     { id: "openai-docs", name: "OpenAI Docs", description: "API reference" },
   ]);
 
+  const commands = normalizeComposerCommandItems([{value:"/model"},{value:"/clear"}]);
   const commandItems = buildComposerSuggestionItems({
+    commands,
     context: { type: "command", query: "mod" },
     skills,
   });
-  assert.equal(commandItems[0].insertText, "/models ");
+  assert.equal(commandItems[0].insertText, "/model ");
   assert.ok(commandItems.every((item) => item.type === "command"));
 
   assert.deepEqual(
-    buildComposerSuggestionItems({ context: { type: "command", query: "cle" } }).map((item) => item.insertText),
+    buildComposerSuggestionItems({ commands, context: { type: "command", query: "cle" } }).map((item) => item.insertText),
     ["/clear "]
   );
 
@@ -151,32 +152,8 @@ test("buildComposerSuggestionItems can use commands loaded from the backend", ()
   assert.deepEqual(commandItems.map((item) => item.value), ["/custom"]);
 });
 
-test("composer command suggestions are backed by runtime commands", () => {
-  const values = COMPOSER_COMMAND_SUGGESTIONS.map((item) => item.value);
-
-  assert.deepEqual(values.slice(0, 8), [
-    "/help",
-    "/stop",
-    "/models",
-    "/skills",
-    "/ctx",
-    "/workspace",
-    "/think",
-    "/clear",
-  ]);
-  assert.ok(values.includes("/ctx compact"));
-  assert.ok(values.includes("/models list"));
-  assert.ok(values.includes("/workspace attach"));
-  // Not listed: it is only the former name of /clear.
-  assert.equal(values.includes("/reset"), false);
-  assert.equal(values.includes("/plan"), false);
-  assert.equal(values.includes("/review"), false);
-  assert.equal(values.includes("/fix"), false);
-  assert.ok(COMPOSER_COMMAND_SUGGESTIONS.every((item) => item.insertText.endsWith(" ")));
-});
-
 test("replaceComposerSuggestionToken replaces the active token without doubling spaces", () => {
-  const suggestion = COMPOSER_COMMAND_SUGGESTIONS.find((item) => item.value === "/think");
+  const suggestion = { insertText: "/think " };
   assert.ok(suggestion);
 
   assert.equal(
@@ -206,7 +183,7 @@ test("composer suggestion insertion always keeps one trailing space", () => {
 
 test("composerHighlightSegments marks slash commands and skill tokens", () => {
   const commands = normalizeComposerCommandItems([
-    { value: "/models list", title: "/models list", insert_text: "/models list " },
+    { value: "/init --force", title: "/init --force", insert_text: "/init --force " },
     { value: "/think", title: "/think", insert_text: "/think " },
   ]);
   const skills = normalizeComposerSkillItems([
@@ -215,12 +192,12 @@ test("composerHighlightSegments marks slash commands and skill tokens", () => {
 
   assert.deepEqual(
     composerHighlightSegments({
-      text: "/models list with $imagegen and plain/",
+      text: "/init --force with $imagegen and plain/",
       commands,
       skills,
     }),
     [
-      { type: "command", text: "/models list" },
+      { type: "command", text: "/init --force" },
       { type: "text", text: " with " },
       { type: "skill", text: "$imagegen" },
       { type: "text", text: " and plain/" },

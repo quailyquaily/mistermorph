@@ -6,7 +6,7 @@ By default, the agent executes directly inside the `morph chat` process: it does
 
 ## Topics and session lifecycle
 
-- **Starting and switching topics**: `morph chat` opens in a fresh conversation draft. Sending your first message creates the shared topic (without inserting a synthetic topic heading) so it immediately appears in the Web Console. Use `/topics` to open the topic picker, `/topic new` to start a new conversation, or `morph chat --topic <id>` to resume an existing topic directly.
+- **Starting and switching topics**: `morph chat` opens in a fresh conversation draft. Sending your first message creates the shared topic (without inserting a synthetic topic heading) so it immediately appears in the Web Console. Use `/topic` to open the topic picker, `/new` to start a new conversation, or `morph chat --topic <id>` to resume an existing topic directly.
 - **Live status indicator**: While sending or executing a turn, a `Running` spinner and elapsed timer appear; both clear upon completion without entering the transcript. The status line beneath the composer displays the active model, workspace, and context window usage (prioritized ahead of keyboard hints in narrow terminals).
 - **Exiting and concurrency**: Exiting local `morph chat` cancels any active local turn and saves its outcome without affecting a separately running Console. Both Web Console and terminal chat can read shared history while a turn is running, retrieve updates, and wait until a busy topic becomes idle before starting the next turn.
 
@@ -29,12 +29,13 @@ Terminal chat uses the same UI for both local and remote Console execution—sha
 
 | Command | Behavior |
 | --- | --- |
-| `/topics`, `/topic new` | Browse existing shared topics or start a new conversation. |
+| `/topic`, `/new` | Browse existing shared topics or start a new conversation. |
 | `/status` | Display runtime connection, model, and workspace details. |
 | `/stop` | Stop the active turn (finish or stop the current turn before switching topics, clearing context, or changing workspace). |
 | `/approve`, `/deny` | Approve or reject a pending tool call. |
-| `/clear` (`/reset`) | Clear the topic's model context while preserving shared chat history. |
-| `/init`, `/update` | Create `AGENTS.md` in the local workspace (or display it if present); `/update` regenerates it. |
+| `/model` | Use ↑/↓ and Enter to choose a profile or Automatic. Esc cancels. |
+| `/clear` | Clear the topic's model context while preserving shared chat history. |
+| `/init`, `/init --force` | Create `AGENTS.md` in the local workspace (or display it if present); `/init --force` regenerates it. |
 | `/agents [<id>]` | Open the subagent picker or inspect a specific child run (`/agent` and `/subagents` are aliases). |
 | `/steer <id> <message>` | Send a steering message to a running subagent. |
 

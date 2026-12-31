@@ -166,7 +166,7 @@ func TestRunContextCompactionOnlyCompactsFullSafePrefix(t *testing.T) {
 		if req.Scene != "chat.context_compact" {
 			t.Fatalf("request scene = %q, want manual compaction", req.Scene)
 		}
-		if requestContains([]llm.Request{req}, 0, "/ctx compact") {
+		if requestContains([]llm.Request{req}, 0, "/compact") {
 			t.Fatalf("manual command entered compaction payload: %#v", req.Messages)
 		}
 		for _, want := range []string{"oldest history", "middle history", "latest history"} {
@@ -182,7 +182,7 @@ func TestRunContextCompactionOnlyCompactsFullSafePrefix(t *testing.T) {
 		{Role: "assistant", Content: "middle history"},
 		{Role: "user", Content: "latest history"},
 	}
-	final, runCtx, err := newContextCompactionEngine(client, contextCompactionTestConfig()).Run(context.Background(), "/ctx compact", RunOptions{
+	final, runCtx, err := newContextCompactionEngine(client, contextCompactionTestConfig()).Run(context.Background(), "/compact", RunOptions{
 		Model:                  "test-model",
 		Scene:                  "chat.loop",
 		History:                history,
@@ -279,7 +279,7 @@ func TestRunContextCompactionOnlyRespectsDisabledConfig(t *testing.T) {
 	client := &contextCompactionTestClient{handler: func(index int, req llm.Request) (llm.Result, error) {
 		return llm.Result{}, fmt.Errorf("unexpected request %d: %#v", index, req)
 	}}
-	_, _, err := newContextCompactionEngine(client, cfg).Run(context.Background(), "/ctx compact", RunOptions{
+	_, _, err := newContextCompactionEngine(client, cfg).Run(context.Background(), "/compact", RunOptions{
 		History:               []llm.Message{{Role: "user", Content: "old history"}},
 		ContextCompactionOnly: true,
 	})

@@ -284,7 +284,7 @@ func TestConsoleSteerRefusesAMessageWithAJobReference(t *testing.T) {
 
 // A clear sent while a run is in progress is a task of its own: the run never gets it as text.
 func TestConsoleClearDoesNotSteerARun(t *testing.T) {
-	for _, command := range []string{"/clear", "/CLEAR", "/reset"} {
+	for _, command := range []string{"/clear", "/CLEAR"} {
 		t.Run(command, func(t *testing.T) {
 			f := newConsoleSteerFixture(t)
 			// The fixture has no task queue, so the submission itself ends in an error.

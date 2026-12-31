@@ -16,8 +16,6 @@ import (
 // and nothing is sent.
 const chatSteerCommand = "/steer"
 
-const chatSteerDescription = "send a message to a running subagent <id> <message>"
-
 const chatSteerUsage = "Usage: /steer <child-id> <message>. /agents lists the running task's subagents and their IDs."
 
 // parseSteerChildArgs splits /steer's arguments into the child's ID and the message.

@@ -21,7 +21,9 @@ import (
 
 func newChatRuntimeCommandRegistry(sess *chatSession) *chatcommands.Registry {
 	return chatcommands.NewRuntimeRegistry(chatcommands.RuntimeRegistryOptions{
-		ModelCommand: chatModelCommand(sess),
+		ModelCommand: func(text string) (string, bool, error) {
+			return llmselect.ExecuteCommandText(sess.llmValues, sess.sessionStore, text)
+		},
 		SkillCommand: func() (string, error) {
 			return skillsutil.RenderSkillStatus(skillsutil.SkillsConfigFromRunCmd(sess.cmd), sess.loadedSkills)
 		},
@@ -34,28 +36,23 @@ func newChatRuntimeCommandRegistry(sess *chatSession) *chatcommands.Registry {
 
 // registerChatCommands binds all slash commands into the given registry.
 // Each handler receives the mutable session so it can update client/engine state
-// when necessary (e.g. /models).
+// when necessary (e.g. /model).
 func registerChatCommands(reg *chatcommands.Registry, sess *chatSession, history *[]llm.Message, historyBoundaries *[]string) {
-	for _, name := range []string{"/agents", "/agent", "/subagents"} {
-		reg.Register(name, "inspect subagent threads [id]", func(_ context.Context, args string) (*chatcommands.Result, error) {
-			if sess.sendMsg != nil {
-				sess.sendMsg(agentInspectMsg{prefix: strings.TrimSpace(args)})
-			}
-			return &chatcommands.Result{}, nil
-		})
-	}
+	reg.Bind("/agents", func(_ context.Context, args string) (*chatcommands.Result, error) {
+		if sess.sendMsg != nil {
+			sess.sendMsg(agentInspectMsg{prefix: strings.TrimSpace(args)})
+		}
+		return &chatcommands.Result{}, nil
+	})
 	// The session's loop handles /steer itself, with the running turn; this entry lists it.
-	reg.Register(chatSteerCommand, chatSteerDescription, func(_ context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind(chatSteerCommand, func(_ context.Context, args string) (*chatcommands.Result, error) {
 		text, err := sess.steerChildCommand(nil, args, nil)
 		if err != nil {
 			return nil, err
 		}
 		return &chatcommands.Result{Reply: text}, nil
 	})
-	reg.Register("/topics", "list shared topics", func(_ context.Context, args string) (*chatcommands.Result, error) {
-		return sess.topicsCommand(strings.TrimSpace(args))
-	})
-	reg.Register(chatSoloCommand, chatSoloDescription, func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind(chatSoloCommand, func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		result, err := sess.soloCommand()
 		if err == nil {
 			*history = nil
@@ -65,16 +62,21 @@ func registerChatCommands(reg *chatcommands.Registry, sess *chatSession, history
 		}
 		return result, err
 	})
-	reg.Register("/topic", "new, switch, history, title, or delete a topic", func(ctx context.Context, args string) (*chatcommands.Result, error) {
-		result, err := sess.topicCommand(ctx, args)
-		if err == nil {
-			*history = nil
-			if historyBoundaries != nil {
-				*historyBoundaries = nil
+	for _, name := range []string{"/topic", "/new", "/history"} {
+		reg.Bind(name, func(ctx context.Context, args string) (*chatcommands.Result, error) {
+			if name == "/topic" && (args == "" || args == "list" || strings.HasPrefix(args, "list ")) {
+				return sess.topicsCommand(strings.TrimSpace(strings.TrimPrefix(args, "list")))
 			}
-		}
-		return result, err
-	})
+			result, err := sess.topicCommand(ctx, name, args)
+			if err == nil && name != "/history" && result != nil && result.Reply == "" {
+				*history = nil
+				if historyBoundaries != nil {
+					*historyBoundaries = nil
+				}
+			}
+			return result, err
+		})
+	}
 	writer := sess.writer
 	runAgentsCommand := func(ctx context.Context, input, activity, projectDir string) (*chatcommands.Result, error) {
 		commandCtx, finish := sess.beginForegroundCommand(ctx)
@@ -97,7 +99,7 @@ func registerChatCommands(reg *chatcommands.Registry, sess *chatSession, history
 		return &chatcommands.Result{}, nil
 	}
 
-	reg.Register("/status", "show full session details", func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind("/status", func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		output, err := formatChatStatus(sess)
 		if err != nil {
 			return nil, err
@@ -105,23 +107,18 @@ func registerChatCommands(reg *chatcommands.Registry, sess *chatSession, history
 		return &chatcommands.Result{Reply: output}, nil
 	})
 
-	reg.Register("/approve", "approve the pending action", func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind("/approve", func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		return &chatcommands.Result{Reply: "No approval is pending."}, nil
 	})
 
-	reg.Register("/deny", "deny the pending action", func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind("/deny", func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		return &chatcommands.Result{Reply: "No approval is pending."}, nil
 	})
 
-	reg.Register("/exit", "exit the chat session", func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind("/exit", func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		return &chatcommands.Result{Quit: true}, nil
 	})
-
-	reg.Register("/quit", "exit the chat session", func(ctx context.Context, args string) (*chatcommands.Result, error) {
-		return &chatcommands.Result{Quit: true}, nil
-	})
-
-	reg.Register(chatcommands.CommandClear, "clear the conversation history", func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind(chatcommands.CommandClear, func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		var err error
 		if sess.sharedTopics != nil {
 			err = sess.resetLocalTopic(ctx)
@@ -137,23 +134,24 @@ func registerChatCommands(reg *chatcommands.Registry, sess *chatSession, history
 		}
 		return &chatcommands.Result{Reply: "Session reset."}, nil
 	})
-	reg.RegisterAlias(chatcommands.CommandReset, chatcommands.CommandClear)
 
-	reg.Register("/stop", "stop the current turn", func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind("/stop", func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		return &chatcommands.Result{Reply: runtimecontrol.StopFeedback(false)}, nil
 	})
 
-	reg.Register("/init", "create AGENTS.md for this project", func(ctx context.Context, args string) (*chatcommands.Result, error) {
+	reg.Bind("/init", func(ctx context.Context, args string) (*chatcommands.Result, error) {
 		projectDir := sess.projectDir()
+		if args == "--force" {
+			return runAgentsCommand(ctx, "/init --force", "updating AGENTS.md", projectDir)
+		}
+		if args != "" {
+			return nil, fmt.Errorf("usage: /init [--force]")
+		}
 		agentsPath := filepath.Join(projectDir, "AGENTS.md")
 		if handleInitRead(writer, agentsPath) {
 			return &chatcommands.Result{}, nil
 		}
 		return runAgentsCommand(ctx, "/init", "generating AGENTS.md", projectDir)
-	})
-
-	reg.Register("/update", "regenerate this project's AGENTS.md", func(ctx context.Context, args string) (*chatcommands.Result, error) {
-		return runAgentsCommand(ctx, "/update", "updating AGENTS.md", sess.projectDir())
 	})
 }
 
@@ -187,42 +185,32 @@ func replaceChatHistory(history *[]llm.Message, boundaries *[]string, next []llm
 	*boundaries = nextBoundaries
 }
 
-func chatModelCommand(sess *chatSession) chatcommands.ModelCommandFunc {
-	return func(text string) (string, bool, error) {
-		if sess == nil {
-			return "", true, fmt.Errorf("chat session is not initialized")
+func (sess *chatSession) selectModel(name string) (string, error) {
+	if sess.sessionStore == nil {
+		sess.sessionStore = llmselect.NewStore()
+	}
+	prev := sess.sessionStore.Get()
+	if name == "" {
+		sess.sessionStore.Reset()
+	} else {
+		profile, err := llmselect.ValidateProfile(sess.llmValues, name)
+		if err != nil {
+			return "", err
 		}
-		if sess.sessionStore == nil {
-			sess.sessionStore = llmselect.NewStore()
-		}
-		prev := sess.sessionStore.Get()
-		output, handled, err := llmselect.ExecuteCommandText(sess.llmValues, sess.sessionStore, text)
-		if !handled || err != nil {
-			return output, handled, err
-		}
-		sel := sess.sessionStore.Get()
-		if sel == prev {
-			return output, true, nil
-		}
-
-		previousOverridesEnabled := sess.clientOverridesEnabled
+		sess.sessionStore.SetProfile(profile.Name)
+	}
+	if sess.sessionStore.Get() != prev || sess.clientOverridesEnabled {
+		previous := sess.clientOverridesEnabled
 		sess.clientOverridesEnabled = false
 		ctx, cancel := chatTimeoutContext(sess.rootContext, sess.timeout)
-		err = sess.rebuildRuntimeState(ctx)
-		cancel()
-		if err != nil {
+		defer cancel()
+		if err := sess.rebuildRuntimeState(ctx); err != nil {
 			restoreChatModelSelection(sess.sessionStore, prev)
-			sess.clientOverridesEnabled = previousOverridesEnabled
-			return output, true, err
+			sess.clientOverridesEnabled = previous
+			return "", err
 		}
-
-		output = strings.TrimSpace(output)
-		if output != "" {
-			output += "\n"
-		}
-		output += fmt.Sprintf("Active model: %s", sess.mainCfg.Model)
-		return output, true, nil
 	}
+	return fmt.Sprintf("Active model: %s", sess.mainCfg.Model), nil
 }
 
 func formatChatCommandOutput(input string, reply string, reg *chatcommands.Registry) string {
@@ -232,17 +220,7 @@ func formatChatCommandOutput(input string, reply string, reg *chatcommands.Regis
 
 	switch command {
 	case "/help":
-		lines := []string{"**Commands**", ""}
-		if reg != nil {
-			for _, item := range reg.Commands() {
-				line := "- `" + item.Name + "`"
-				if item.Description != "" {
-					line += " — " + item.Description
-				}
-				lines = append(lines, line)
-			}
-		}
-		markdown = strings.Join(lines, "\n")
+		markdown = chatCommandHelp(reg)
 	case "/status":
 		lines := []string{"**Session**", ""}
 		for _, line := range strings.Split(markdown, "\n") {
@@ -257,7 +235,7 @@ func formatChatCommandOutput(input string, reply string, reg *chatcommands.Regis
 			}
 		}
 		markdown = strings.Join(lines, "\n")
-	case "/models":
+	case "/model":
 		lines := make([]string, 0, strings.Count(markdown, "\n")+1)
 		for _, line := range strings.Split(markdown, "\n") {
 			line = strings.TrimSpace(line)
@@ -294,7 +272,7 @@ func formatChatCommandOutput(input string, reply string, reg *chatcommands.Regis
 			}
 			markdown = marker + " **" + label + ":** " + value
 		}
-	case chatcommands.CommandClear, chatcommands.CommandReset:
+	case chatcommands.CommandClear:
 		markdown = "✓ " + markdown
 	case "/stop":
 		markdown = "■ " + markdown
@@ -378,25 +356,7 @@ func chatWorkspaceCommand(sess *chatSession) chatcommands.WorkspaceCommandFunc {
 }
 
 func chatBuiltinCommandsBlock() string {
-	return "## Built-in Chat Commands\n\n" +
-		"The user can type these special commands at any time:\n" +
-		"- `/exit` or `/quit` — exit the chat session\n" +
-		"- `/stop` — stop the current running turn\n" +
-		"- `/clear` — clear the current conversation\n" +
-		"- `/topics` — select a shared topic in the current workspace\n" +
-		"- `/topic new|switch <id>|history [more]|title regenerate|delete` — manage shared topics\n" +
-		"- `/think <task>` — run one task through the think route with xhigh reasoning effort\n" +
-		"- `/skills` — show loaded and not loaded skills\n" +
-		"- `/models` — inspect or change the current model selection for this session\n" +
-		"- `/ctx` — show context-window usage for the current chat topic\n" +
-		"- `/ctx compact` — compact older conversation context into a checkpoint now\n" +
-		"- `/status` — show full session paths, model, context usage, and version\n" +
-		"- `/workspace` — show the current workspace attachment\n" +
-		"- `/workspace attach <dir>` — attach or replace the current workspace directory\n" +
-		"- `/workspace detach` — detach the current workspace directory\n" +
-		"- `/init` — generate an AGENTS.md file for the current project\n" +
-		"- `/update` — regenerate AGENTS.md, overwriting the existing file\n" +
-		"If the user asks about any of these commands, explain what they do."
+	return "## Built-in Chat Commands\n\n" + chatCommandHelp(nil)
 }
 
 func formatChatStatus(sess *chatSession) (string, error) {

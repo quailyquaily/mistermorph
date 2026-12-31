@@ -13,11 +13,11 @@ import (
 	uniaiapi "github.com/quailyquaily/uniai"
 
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
+	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/dbmetrics"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/modelslibrary"
 	"github.com/quailyquaily/mistermorph/internal/pricingutil"
-	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 )
 
@@ -127,7 +127,7 @@ func (routes *routeRegistration) registerSystemRoutes() {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items": runtimecommands.Suggestions(),
+			"items": chatcommands.Suggestions(),
 		})
 	})
 

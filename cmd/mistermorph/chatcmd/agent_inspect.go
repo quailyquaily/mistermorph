@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/agent"
-	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
@@ -281,12 +280,4 @@ func findChatAgent(rows []chatAgentRecord, prefix string) (chatAgentRecord, erro
 		return chatAgentRecord{}, fmt.Errorf("No retained subagent matches %q in this session.", prefix)
 	}
 	return *found, nil
-}
-
-func isChatAgentCommand(command string) bool {
-	switch chatcommands.NormalizeCommand(command) {
-	case "/agents", "/agent", "/subagents":
-		return true
-	}
-	return false
 }

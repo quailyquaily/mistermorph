@@ -228,6 +228,6 @@ type RunOptions struct {
 	DisableContextCompaction bool
 	// ContextCompactionOnly forces one checkpoint compaction and returns without
 	// making a main-loop model request. Conversation runtimes use it for
-	// /ctx compact.
+	// /compact.
 	ContextCompactionOnly bool
 }

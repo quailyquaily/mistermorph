@@ -33,16 +33,14 @@ func TestSharedSubmissionWaitsForAcknowledgementBeforeResending(t *testing.T) {
 func TestSharedCommandFailurePreservesInputAndHistory(t *testing.T) {
 	for _, tt := range []struct{ input, task string }{
 		{"/think explain this", "/think explain this"},
-		{"/models list", "/models list"},
 		{"/skills", "/skills"},
-		{"/ctx compact", "/ctx compact"},
+		{"/context", "/context"},
+		{"/compact", "/compact"},
 		{"/clear", "/clear"},
-		{"/reset", "/reset"},
 		{"/init", "/init"},
-		{"/update", "/update"},
+		{"/init --force", "/init --force"},
 		{"/CLEAR ignored-argument", "/clear"},
-		{"/RESET ignored-argument", "/reset"},
-		{"/MoDeLs list", "/models list"},
+		{"/SkIlLs", "/skills"},
 		{"/think@assistant Keep Case", "/think Keep Case"},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
@@ -97,9 +95,9 @@ func TestSharedInputHistoryKeepsPasteContentAcrossTopics(t *testing.T) {
 
 func TestSharedLocalCommandsRemainInInputHistory(t *testing.T) {
 	m := remoteTestModel(t, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	m.textarea.SetValue("/topic new")
+	m.textarea.SetValue("/new")
 	m.submitInput(m.textarea.Value())
-	if len(m.inputHistory) != 1 || m.inputHistory[0] != "/topic new" {
+	if len(m.inputHistory) != 1 || m.inputHistory[0] != "/new" {
 		t.Fatalf("local command missing from input history: %q", m.inputHistory)
 	}
 }

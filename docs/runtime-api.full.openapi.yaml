@@ -5307,7 +5307,7 @@ components:
       - value
       - title
       - insert_text
-      x-source: internal/runtimecommands/suggestions.go:Suggestion
+      x-source: internal/chatcommands/catalog.go:Suggestion
     LLMProfile:
       type: object
       properties:

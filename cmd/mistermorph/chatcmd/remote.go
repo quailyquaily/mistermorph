@@ -14,10 +14,10 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
-	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/termstatus"
 	"github.com/quailyquaily/mistermorph/internal/tui"
+	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -131,28 +131,10 @@ func newSharedChatModel(ctx context.Context, c *remoteClient) *chatModel {
 	m := newChatModel(nil)
 	m.sharedChat = &sharedChat{ctx: ctx, client: c, drafts: map[string]*remoteDraft{"": {}}, operations: map[uint64]bool{}, delay: 3 * time.Second}
 	m.commandRegistry = chatcommands.NewRegistry()
-	for _, command := range runtimecommands.Suggestions() {
-		if !strings.Contains(command.Value, " ") {
-			m.commandRegistry.Register(command.Value, command.Description, nil)
+	for _, spec := range chatcommands.Catalog(chatcommands.Terminal) {
+		if !strings.Contains(spec.Name, " ") {
+			m.commandRegistry.Bind(spec.Name, nil)
 		}
-	}
-	for _, command := range []chatcommands.Command{
-		{Name: "/agents", Description: "inspect subagent threads [id]"},
-		{Name: "/agent", Description: "inspect subagent threads [id]"},
-		{Name: "/subagents", Description: "inspect subagent threads [id]"},
-		{Name: chatSteerCommand, Description: chatSteerDescription},
-		{Name: "/init", Description: "create AGENTS.md for this project"},
-		{Name: "/update", Description: "regenerate this project’s AGENTS.md"},
-		{Name: "/approve", Description: "approve the pending action"},
-		{Name: "/deny", Description: "deny the pending action"},
-		{Name: "/topics", Description: "list shared topics"},
-		{Name: "/topic", Description: "new, switch, history, title, or delete a topic"},
-		{Name: chatSoloCommand, Description: chatSoloDescription},
-		{Name: "/status", Description: "show full session details"},
-		{Name: "/exit", Description: "exit the chat session"},
-		{Name: "/quit", Description: "exit the chat session"},
-	} {
-		m.commandRegistry.Register(command.Name, command.Description, nil)
 	}
 	m.renew()
 	return m
@@ -404,7 +386,7 @@ func (m *chatModel) newDraft() tui.Cmd {
 	}
 	if m.listing && d.workspace != m.scope {
 		if d.text != "" || d.pending || d.unknown {
-			m.notice = "existing new-topic draft belongs to another workspace; Esc to resume it or /topic new from chat"
+			m.notice = "existing new-topic draft belongs to another workspace; Esc to resume it or /new from chat"
 			return nil
 		}
 		d.workspace = m.scope
@@ -459,7 +441,7 @@ func (m *chatModel) write(kind, method, path string, body any) tui.Cmd {
 func (m *chatModel) submit(text string) tui.Cmd {
 	d := m.draft()
 	if m.id == "" && d.bound != "" {
-		m.notice = "draft already created; /topic new resumes it"
+		m.notice = "draft already created; /new resumes it"
 		return nil
 	}
 	if m.deleted {
@@ -471,7 +453,7 @@ func (m *chatModel) submit(text string) tui.Cmd {
 		return nil
 	}
 	if m.id == "" && d.unknown {
-		m.notice = "draft submission unresolved; inspect /topics before sending again"
+		m.notice = "draft submission unresolved; inspect /topic before sending again"
 		return nil
 	}
 	m.save()
@@ -480,12 +462,12 @@ func (m *chatModel) submit(text string) tui.Cmd {
 	if m.id == "" {
 		workspace = d.workspace
 	}
-	return m.write("submit", "POST", "/tasks", daemonruntime.SubmitTaskRequest{Task: text, TopicID: m.id, WorkspaceDir: workspace, Trigger: chatTaskTrigger()})
+	return m.write("submit", "POST", "/tasks", daemonruntime.SubmitTaskRequest{Task: text, TopicID: m.id, WorkspaceDir: workspace, LLMProfile: m.remoteProfile, Trigger: chatTaskTrigger()})
 }
 
 func isSharedTaskCommand(name string) bool {
 	switch name {
-	case chatcommands.CommandClear, chatcommands.CommandReset, "/init", "/update", "/models", "/skills", "/think", "/ctx":
+	case chatcommands.CommandClear, "/init", "/compact", "/skills", "/think", "/context":
 		return true
 	default:
 		return false
@@ -497,31 +479,31 @@ func (m *chatModel) command(text string) tui.Cmd {
 	name = chatcommands.NormalizeCommand(name)
 	text = strings.TrimSpace(name + " " + args)
 	switch name {
-	case "/quit", "/exit", "/topics", "/status", "/stop", chatcommands.CommandClear, chatcommands.CommandReset, "/approve", "/deny", "/help", chatSoloCommand:
+	case "/exit", "/status", "/stop", chatcommands.CommandClear, "/approve", "/deny", "/help", chatSoloCommand:
 		text = name
 	}
 	switch {
-	case text == "/quit" || text == "/exit":
+	case text == "/exit":
 		m.markDeliberateExit()
 		m.cancel()
 		m.closeStreams()
 		return tui.Quit
-	case text == "/topics":
+	case text == "/topic" || text == "/topic list":
 		return m.openList()
-	case text == "/topic new":
+	case text == "/new":
 		return m.newDraft()
-	case text == "/topic":
-		return m.enqueueTranscript("/topic new · switch <id> · history [more] · title regenerate · delete")
+	case text == "/model":
+		return m.openModelPicker()
 	case text == chatSoloCommand:
 		// Solo, the owner's one conversation: the runtime makes it on the first look.
 		m.renew()
 		return m.load(daemonruntime.ConsoleSoloTopicID, false)
-	case strings.HasPrefix(text, "/topic switch "):
+	case name == "/topic" && args != "delete" && args != "retitle" && !strings.ContainsAny(args, " \t\n"):
 		m.renew()
-		return m.load(strings.TrimSpace(strings.TrimPrefix(text, "/topic switch ")), false)
-	case text == "/topic history":
+		return m.load(args, false)
+	case text == "/history":
 		return m.printHistory(true)
-	case text == "/topic history more":
+	case text == "/history more":
 		if m.id == "" || m.cursor == "" || m.loading {
 			return nil
 		}
@@ -541,11 +523,13 @@ func (m *chatModel) command(text string) tui.Cmd {
 			path, err := c.workspace(ctx, id)
 			return remoteStatus{gen: g, command: "/workspace", text: "Workspace: " + path, err: err}
 		}
-	case text == "/workspace detach" || strings.HasPrefix(text, "/workspace attach "):
-		path := strings.TrimSpace(strings.TrimPrefix(text, "/workspace attach "))
-		if text == "/workspace detach" {
-			path = ""
+	case name == "/workspace" && args != "":
+		change, err := workspace.ParseCommandArgs(args)
+		if err != nil {
+			m.notice = err.Error()
+			return nil
 		}
+		path := change.Dir
 		if m.id == "" {
 			m.draft().workspace = path
 			m.dir = path
@@ -564,6 +548,9 @@ func (m *chatModel) command(text string) tui.Cmd {
 		workspace := m.status.workspace
 		header := fmt.Sprintf("Endpoint: %s\nTopic: %s\nWorkspace: %s\nFile state: %s\nFile cache: %s\nVersion: %s", m.client.base, m.id, workspace, m.fileStateDir, m.fileCacheDir, m.version)
 		model := m.status.model
+		if m.remoteProfile != "" {
+			header += "\nProfile: " + remoteLine(m.remoteProfile)
+		}
 		if m.id == "" {
 			return m.enqueueTranscript(formatChatCommandOutput("/status", remoteDisplay(header+"\nModel: "+model+"\nContext: unknown"), m.commandRegistry))
 		}
@@ -580,7 +567,7 @@ func (m *chatModel) command(text string) tui.Cmd {
 			}
 			return remoteStatus{gen: g, command: "/status", text: header + "\nModel: " + model + "\nContext: " + usage, err: err}
 		}
-	case text == "/stop" || text == "/topic title regenerate" || text == "/topic delete":
+	case text == "/stop" || text == "/topic retitle" || text == "/topic delete":
 		if m.id == "" {
 			m.notice = "send a message first to create a topic"
 			return nil
@@ -601,16 +588,16 @@ func (m *chatModel) command(text string) tui.Cmd {
 	case text == "/approve" || text == "/deny":
 		return m.decideSharedApproval(text == "/approve")
 	case text == "/help":
-		return m.enqueueTranscript(formatChatCommandOutput("/help", "", m.commandRegistry) + "\n\n/topic new|switch <id>|history [more]|title regenerate|delete")
+		return m.enqueueTranscript(formatChatCommandOutput("/help", "", m.commandRegistry))
 	default:
 		if name == chatSteerCommand {
 			return m.steerChild(args)
 		}
-		if isChatAgentCommand(name) {
+		if name == "/agents" {
 			return m.openAgentBrowser(strings.TrimSpace(args))
 		}
 		if isSharedTaskCommand(name) {
-			if name == "/ctx" && m.id == "" {
+			if (name == "/context" || name == "/compact") && m.id == "" {
 				m.notice = "send a message first to create a topic"
 				return nil
 			}

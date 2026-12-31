@@ -44,7 +44,7 @@ func TestFormatChatCommandOutputForTUI(t *testing.T) {
 		},
 		{
 			name:      "models keeps sections and profiles readable",
-			input:     "/models",
+			input:     "/model",
 			reply:     "Current LLM selection: automatic\nActive profile:\n- default | provider=openai | model_name=gpt-5.2\nActive model: gpt-5.2",
 			want:      []string{"Current LLM selection: automatic", "Active profile:", "default", "Active model: gpt-5.2"},
 			notWanted: []string{"**"},
@@ -66,13 +66,6 @@ func TestFormatChatCommandOutputForTUI(t *testing.T) {
 		{
 			name:      "clear is a success result",
 			input:     "/clear",
-			reply:     "Session reset.",
-			want:      []string{"✓", "Session reset."},
-			notWanted: []string{"**"},
-		},
-		{
-			name:      "the former name of clear is a success result",
-			input:     "/reset",
 			reply:     "Session reset.",
 			want:      []string{"✓", "Session reset."},
 			notWanted: []string{"**"},
@@ -123,7 +116,7 @@ func TestChatRuntimeRegistryIncludesSharedCommands(t *testing.T) {
 	if !handled || res == nil {
 		t.Fatalf("expected /help handled")
 	}
-	for _, want := range []string{"/approve", "/ctx", "/deny", "/help", "/models", "/skills", "/status", "/think", "/workspace", "/clear", "/stop"} {
+	for _, want := range []string{"/approve", "/context", "/deny", "/help", "/model", "/skills", "/status", "/think", "/workspace", "/clear", "/stop"} {
 		if !strings.Contains(res.Reply, want) {
 			t.Fatalf("/help reply missing %q: %q", want, res.Reply)
 		}
@@ -138,7 +131,7 @@ func TestChatRuntimeRegistryIncludesSharedCommands(t *testing.T) {
 }
 
 func TestChatClearDeletesHistoryAndCheckpoint(t *testing.T) {
-	for _, command := range []string{"/clear", "/reset"} {
+	for _, command := range []string{"/clear"} {
 		t.Run(command, func(t *testing.T) {
 			root := t.TempDir()
 			sess := &chatSession{

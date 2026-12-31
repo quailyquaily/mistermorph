@@ -191,22 +191,13 @@ func ParseCommandArgs(args string) (Command, error) {
 	if args == "" {
 		return Command{Action: CommandStatus}, nil
 	}
-	parts := strings.Fields(args)
-	switch strings.ToLower(parts[0]) {
-	case "attach":
-		dir := strings.TrimSpace(args[len(parts[0]):])
-		if dir == "" {
-			return Command{}, fmt.Errorf("usage: /workspace | /workspace attach <dir> | /workspace detach")
-		}
-		return Command{Action: CommandAttach, Dir: dir}, nil
-	case "detach":
-		if len(parts) != 1 {
-			return Command{}, fmt.Errorf("usage: /workspace | /workspace attach <dir> | /workspace detach")
-		}
+	if strings.EqualFold(args, "detach") {
 		return Command{Action: CommandDetach}, nil
-	default:
-		return Command{}, fmt.Errorf("usage: /workspace | /workspace attach <dir> | /workspace detach")
 	}
+	if strings.EqualFold(strings.Fields(args)[0], "detach") {
+		return Command{}, fmt.Errorf("usage: /workspace detach")
+	}
+	return Command{Action: CommandAttach, Dir: args}, nil
 }
 
 func LookupWorkspaceDir(store *Store, scopeKey string) (string, error) {

@@ -57,7 +57,7 @@ morph
 ```
 
 - Attaches the current working directory as the workspace by default (pass `--no-workspace` for an unattached chat, or `--workspace <dir>` for another folder).
-- Shares topics, workspace attachments, and history with Web Console through `~/.morph/`. Use `/topics` inside chat to browse or resume existing conversations, and `/agents` to inspect sub-agent runs.
+- Shares topics, workspace attachments, and history with Web Console through `~/.morph/`. Use `/topic` inside chat to browse or resume existing conversations, and `/agents` to inspect sub-agent runs.
 
 ## 4. Start the Web Console
 

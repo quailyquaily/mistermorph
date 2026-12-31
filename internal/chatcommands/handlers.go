@@ -26,17 +26,20 @@ func HelpHandler(r *Registry, header string) Handler {
 	}
 }
 
-// ModelCommandFunc executes a /models command string and reports whether it was handled.
+// ModelCommandFunc executes a /model command string and reports whether it was handled.
 type ModelCommandFunc = func(text string) (output string, handled bool, err error)
 
-// ModelCommandHandler adapts a /models command executor to the Registry Handler
-// signature, whose input is only the argument tail after "/models".
+// ModelCommandHandler adapts a /model command executor to the Registry Handler
+// signature, whose input is only the argument tail after "/model".
 func ModelCommandHandler(fn ModelCommandFunc) Handler {
 	return func(ctx context.Context, args string) (*Result, error) {
 		if fn == nil {
 			return nil, fmt.Errorf("missing llm profile command handler")
 		}
-		output, handled, err := fn(modelCommandText(args))
+		if args != "" {
+			return nil, fmt.Errorf("usage: /model")
+		}
+		output, handled, err := fn("/model")
 		if !handled {
 			return nil, nil
 		}
@@ -45,14 +48,6 @@ func ModelCommandHandler(fn ModelCommandFunc) Handler {
 		}
 		return &Result{Reply: output}, nil
 	}
-}
-
-func modelCommandText(args string) string {
-	text := "/models"
-	if args = strings.TrimSpace(args); args != "" {
-		text += " " + args
-	}
-	return text
 }
 
 // SkillCommandFunc returns a snapshot of the current skill loading state.
@@ -76,12 +71,8 @@ type ContextCommandFunc = func() (output string, err error)
 
 func ContextCommandHandler(fn ContextCommandFunc) Handler {
 	return func(ctx context.Context, args string) (*Result, error) {
-		switch strings.ToLower(strings.TrimSpace(args)) {
-		case "compact":
-			return &Result{Action: ActionContextCompact}, nil
-		case "":
-		default:
-			return &Result{Reply: "Usage: /ctx [compact]"}, nil
+		if strings.TrimSpace(args) != "" {
+			return &Result{Reply: "Usage: /context"}, nil
 		}
 		if fn == nil {
 			return nil, fmt.Errorf("missing context command handler")
@@ -92,6 +83,13 @@ func ContextCommandHandler(fn ContextCommandFunc) Handler {
 		}
 		return &Result{Reply: output}, nil
 	}
+}
+
+func CompactHandler(_ context.Context, args string) (*Result, error) {
+	if args != "" {
+		return &Result{Reply: "Usage: /compact"}, nil
+	}
+	return &Result{Action: ActionContextCompact}, nil
 }
 
 // WorkspaceCommandFunc executes a /workspace command against runtime-local state.

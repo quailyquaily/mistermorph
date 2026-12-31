@@ -133,18 +133,6 @@ func RenderProfilesText(profiles []ProfileInfo) string {
 	return strings.Join(lines, "\n")
 }
 
-func RenderSetText(profile ProfileInfo) string {
-	return "Primary LLM profile set to " + formatProfile(profile)
-}
-
-func RenderResetText(view SelectionView) string {
-	return "LLM profile selection reset.\n" + RenderSelectionText(view)
-}
-
-func UsageText() string {
-	return "usage: /models | /models list | /models set <profile_name> | /models reset"
-}
-
 func fallbackInfos(fallbacks []llmutil.ResolvedFallback) []ProfileInfo {
 	if len(fallbacks) == 0 {
 		return nil

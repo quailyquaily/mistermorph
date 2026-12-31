@@ -87,12 +87,12 @@ func TestSharedChatCommonComposerExpandsPasteAndPreservesTopic(t *testing.T) {
 	if len(m.inputHistory) != 1 {
 		t.Fatal("shared chat bypassed input history")
 	}
-	cmd = m.command("/models list")
+	cmd = m.command("/skills")
 	if cmd == nil {
 		t.Fatal("runtime command was rejected")
 	}
 	cmd()
-	if submitted.Task != "/models list" || submitted.TopicID != "existing" {
+	if submitted.Task != "/skills" || submitted.TopicID != "existing" {
 		t.Fatalf("runtime command changed topic: %+v", submitted)
 	}
 }

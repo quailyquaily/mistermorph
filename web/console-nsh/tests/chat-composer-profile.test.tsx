@@ -122,3 +122,19 @@ test("with no profile but the default route there is no picker, at any width", a
   await app.waitFor("id:chat-composer-input");
   expect(app.count("id:chat-composer-profile")).toBe(0);
 });
+
+test("/model opens the picker and arrow keys select a profile without submitting a task", async () => {
+  const sent = { body: null as any };
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    api: { ...api(sent), "GET /commands": { body: { items: [{ value: "/model" }] } } },
+  });
+  await app.waitFor("id:chat-composer-profile");
+  await app.type("id:chat-composer-input", "/model");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:gpt-5-mini");
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:LLM profile: cheap");
+  expect(sent.body).toBe(null);
+});

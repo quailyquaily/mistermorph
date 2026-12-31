@@ -198,7 +198,7 @@ function taskOutputText(task) {
 }
 
 function isContextCompactCommand(raw) {
-  return /^\/ctx(?:@\S+)?\s+compact$/iu.test(String(raw || "").trim());
+  return /^\/compact(?:@\S+)?$/iu.test(String(raw || "").trim());
 }
 
 function normalizePlanStatus(raw) {

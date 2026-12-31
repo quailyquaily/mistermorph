@@ -319,14 +319,14 @@ func TestChatTopicTransitionsUpdateOSC7577AndExitSemantics(t *testing.T) {
 		t.Fatalf("/solo: %v", err)
 	}
 
-	// 4. `/topic switch <id>` -> re-emits `--topic <firstTask.TopicID>`.
-	if _, _, err := reg.Dispatch(context.Background(), "/topic switch "+firstTask.TopicID); err != nil {
-		t.Fatalf("/topic switch: %v", err)
+	// 4. `/topic <id>` -> re-emits `--topic <firstTask.TopicID>`.
+	if _, _, err := reg.Dispatch(context.Background(), "/topic "+firstTask.TopicID); err != nil {
+		t.Fatalf("/topic: %v", err)
 	}
 
-	// 5. `/topic new` -> omits `--topic`.
-	if _, _, err := reg.Dispatch(context.Background(), "/topic new"); err != nil {
-		t.Fatalf("/topic new: %v", err)
+	// 5. `/new` -> omits `--topic`.
+	if _, _, err := reg.Dispatch(context.Background(), "/new"); err != nil {
+		t.Fatalf("/new: %v", err)
 	}
 
 	// 6. Deliberate interactive exit (`quitMsg`) -> emits `clear=1`, followed by Close().
@@ -395,7 +395,7 @@ func TestChatTopicTransitionsUpdateOSC7577AndExitSemantics(t *testing.T) {
 	rm.applyLoaded(remoteLoaded{id: "rt_1", topic: taskdomain.TopicInfo{ID: "rt_1"}})
 	// Switch to Solo via remoteLoaded.
 	rm.applyLoaded(remoteLoaded{id: daemonruntime.ConsoleSoloTopicID, topic: taskdomain.TopicInfo{ID: daemonruntime.ConsoleSoloTopicID}})
-	// Reset via /topic new (`newDraft`).
+	// Reset via /new (`newDraft`).
 	_ = rm.newDraft()
 	// Re-bind to `rt_2` then simulate SIGHUP/SIGTERM teardown (Close without markDeliberateExit).
 	rm.applyLoaded(remoteLoaded{id: "rt_2", topic: taskdomain.TopicInfo{ID: "rt_2"}})
