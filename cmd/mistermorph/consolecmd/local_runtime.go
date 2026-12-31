@@ -165,7 +165,6 @@ type consoleLocalRuntime struct {
 	topicContextCountMu     sync.Mutex
 	managedRuntimeRunning   map[string]bool
 	managedRuntimeTasks     map[string]daemonruntime.TaskReader
-	mixinConnected          atomic.Bool
 	accountDMStatus         map[string]string
 	awarenessMu             sync.Mutex
 	topicTitleRegenerations sync.Map
@@ -1683,6 +1682,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			larkPlugin, _, _, larkMissing, _, _ := resolveManagedPluginChannel(reader, "lark")
 			linePlugin, _, _, lineMissing, _, _ := resolveManagedPluginChannel(reader, "line")
 			blueskyPlugin, _, _, blueskyMissing, _, _ := resolveManagedPluginChannel(reader, "bluesky")
+			mixinPlugin, _, _, mixinMissing, _, _ := resolveManagedPluginChannel(reader, "mixin")
 			return map[string]any{
 				"llm": overviewLLMForGeneration(generation),
 				"channel": map[string]any{
@@ -1691,7 +1691,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"slack_configured":    slackPlugin != nil && slackMissing == "",
 					"line_configured":     linePlugin != nil && lineMissing == "",
 					"lark_configured":     larkPlugin != nil && larkMissing == "",
-					"mixin_configured":    strings.TrimSpace(reader.GetString("mixin.keystore_file")) != "",
+					"mixin_configured":    mixinPlugin != nil && mixinMissing == "",
 					"discord_configured":  discordPlugin != nil && discordMissing == "",
 					"wechat_configured":   wechatPlugin != nil && wechatMissing == "",
 					"whatsapp_configured": whatsappPlugin != nil && whatsappMissing == "",
@@ -1710,8 +1710,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"lark_running":        r.isManagedRuntimeRunning("plugin:lark"),
 					"lark_status":         r.accountDMStatusOf("lark"),
 					"lark_connected":      r.accountDMStatusOf("lark") == "online",
-					"mixin_running":       r.isManagedRuntimeRunning("mixin"),
-					"mixin_connected":     r.mixinConnected.Load(),
+					"mixin_running":       r.isManagedRuntimeRunning("plugin:mixin"),
+					"mixin_status":        r.accountDMStatusOf("mixin"),
+					"mixin_connected":     r.accountDMStatusOf("mixin") == "online",
 					"discord_running":     r.isManagedRuntimeRunning("plugin:discord"),
 					"discord_status":      r.accountDMStatusOf("discord"),
 					"discord_connected":   r.accountDMStatusOf("discord") == "online",

@@ -59,7 +59,8 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_LINE_CHANNEL_SECRET` (legacy fallback when `channel-line` `channel_secret` / `LINE_CHANNEL_SECRET` is unset)
 - `MISTER_MORPH_LARK_APP_ID` (legacy fallback when `channel-lark` `app_id` / `LARK_APP_ID` is unset)
 - `MISTER_MORPH_LARK_APP_SECRET` (legacy fallback when `channel-lark` `app_secret` / `LARK_APP_SECRET` is unset)
-- `MISTER_MORPH_MIXIN_KEYSTORE_FILE`
+- `MIXIN_KEYSTORE_JSON` (the `channel-mixin` plugin's keystore, as JSON; a plugin variable may not start with `MISTER_MORPH_`)
+- `MISTER_MORPH_MIXIN_KEYSTORE_FILE`, `MISTER_MORPH_MIXIN_KEYSTORE_JSON` (legacy names of the Go runtime, read when the plugin has no keystore of its own)
 - `MISTER_MORPH_WECHAT_BOT_TOKEN` (used by the built-in `channel-wechat` plugin when it has no bot token of its own)
 - `MISTER_MORPH_WECOM_BOT_ID`
 - `MISTER_MORPH_WECOM_BOT_SECRET`

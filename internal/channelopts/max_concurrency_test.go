@@ -13,7 +13,6 @@ import (
 // explicit ones, including 1, are kept.
 func TestTaskRunnerMaxConcurrencyFromReader(t *testing.T) {
 	readers := map[string]func(ConfigReader) int{
-		"mixin":    func(r ConfigReader) int { return MixinConfigFromReader(r).MaxConcurrency },
 		"wechat":   func(r ConfigReader) int { return WeChatConfigFromReader(r).MaxConcurrency },
 		"whatsapp": func(r ConfigReader) int { return WhatsAppConfigFromReader(r).MaxConcurrency },
 		"cron":     func(r ConfigReader) int { return CronConfigFromReader(r).MaxConcurrency },

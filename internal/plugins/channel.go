@@ -95,13 +95,11 @@ var validChannelCapabilities = map[string]bool{
 
 var reservedBuiltInChannelIDs = map[string]bool{
 	"console":   true,
-	"mixin":     true,
 	"wecom":     true,
 	"agentlink": true,
 }
 
 var reservedBuiltInProtocols = map[string]bool{
-	"mixin": true,
 	"wecom": true,
 	"mm":    true,
 }

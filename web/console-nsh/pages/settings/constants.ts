@@ -129,7 +129,6 @@ export const TOOL_CONSOLE_ITEMS: ReadonlyToolItem[] = [
 ];
 
 export const MANAGED_RUNTIME_ITEMS = [
-  { id: "mixin", titleKey: "settings_console_runtime_mixin", noteKey: "settings_console_runtime_note_mixin" },
   { id: "wecom", titleKey: "settings_wecom_title", noteKey: "settings_wecom_note" },
 ];
 
@@ -137,7 +136,6 @@ export const MANAGED_RUNTIME_ITEMS = [
 // is set, in config or by an environment variable.
 export const CHANNEL_ITEMS = [
   { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
-  { id: "mixin", titleKey: "settings_console_mixin_title", required: ["keystore_file"] },
 ];
 
 export const CHANNEL_GROUP_TRIGGER_VALUES = ["smart", "strict", "talkative"];

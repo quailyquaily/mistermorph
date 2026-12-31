@@ -194,7 +194,6 @@ function buildEmptyLLMForm() {
 }
 
 const EMPTY_CHANNELS = {
-  mixin: () => ({ keystore_file: "", allowed_conversation_ids_text: "" }),
   guard: () => ({
     enabled: true,
     url_fetch_allowed_url_prefixes_text: "https://",
@@ -467,7 +466,6 @@ export function createSettingsStore() {
     tools: reactiveRecord({ ...DEFAULT_TOOLS }) as unknown as Record<string, boolean>,
     mcp: reactiveRecord({ servers: [] as any[] }),
     managedRuntimes: reactiveRecord({ ...MANAGED_RUNTIME_DEFAULTS }) as unknown as Record<string, boolean>,
-    mixin: reactiveRecord(EMPTY_CHANNELS.mixin()) as Record<string, any>,
     guard: reactiveRecord(EMPTY_CHANNELS.guard()) as Record<string, any>,
   };
   // The Persona page's name sets: the subagents' (tools.agent_name_set, shared by spawn and coder)
@@ -478,7 +476,7 @@ export function createSettingsStore() {
   // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
   const avatarNameSetSupported = signal(true);
-  type ChannelKind = "mixin" | "guard";
+  type ChannelKind = "guard";
   const channelState = (kind: string) => (state as any)[kind] as Record<string, any> | undefined;
 
   /* --- agent --- */
@@ -668,7 +666,7 @@ export function createSettingsStore() {
   const pluginChannelConfigError = signal("");
   const pluginChannelWorking = signal(false);
   const loadedConsole: Record<string, ReturnType<typeof signal<string>>> = {};
-  for (const scope of ["runtimes", "mixin", "guard"]) {
+  for (const scope of ["runtimes", "guard"]) {
     loadedConsole[scope] = signal("");
   }
 
@@ -870,11 +868,6 @@ export function createSettingsStore() {
 
   const CONSOLE_SNAPSHOTS: Record<string, () => string> = {
     runtimes: () => JSON.stringify(enabledManagedRuntimes()),
-    mixin: () =>
-      JSON.stringify({
-        keystore_file: trimText(state.mixin.keystore_file),
-        allowed_conversation_ids: parseConfigListText(state.mixin.allowed_conversation_ids_text),
-      }),
     guard: () =>
       JSON.stringify({
         enabled: !!state.guard.enabled,
@@ -1167,7 +1160,6 @@ export function createSettingsStore() {
   /* --- channels --- */
   const CONSOLE_SECTION_TARGETS: Record<string, [string, string][]> = {
     channels: [
-      ["mixin", "settings_console_mixin_title"],
       ["runtimes", "settings_channel_run_in_console"],
     ],
     security: [["guard", "settings_console_guard_title"]],
@@ -2970,7 +2962,6 @@ export function createSettingsStore() {
   // edits in scopes that were not part of the save are captured first and put back afterwards.
   const CONSOLE_DRAFT_SCOPES = [
     { id: "runtimes", slice: () => state.managedRuntimes },
-    { id: "mixin", slice: () => state.mixin },
     { id: "guard", slice: () => state.guard },
   ].map((scope) => ({ ...scope, dirty: () => untracked(consoleDirtyOf[scope.id]), sync: () => {} }));
 
@@ -2987,11 +2978,10 @@ export function createSettingsStore() {
     for (const entry of values) {
       if (typeof entry === "string" && isPluginChannelId(entry)) {
         nextPluginRuntimes[entry] = true;
-      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack" || entry === "lark" || entry === "line" || entry === "wechat") {
+      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack" || entry === "lark" || entry === "line" || entry === "wechat" || entry === "mixin") {
         nextPluginRuntimes[`plugin:${entry}`] = true;
       }
     }
-    const mixin = obj(data?.mixin);
     const guard = obj(data?.guard);
     const guardURLFetch = obj(obj(guard.network).url_fetch);
     const guardRedaction = obj(guard.redaction);
@@ -3011,8 +3001,6 @@ export function createSettingsStore() {
       for (const item of MANAGED_RUNTIME_ITEMS) state.managedRuntimes[item.id] = values.includes(item.id);
       loadedPluginManagedRuntimes.set({ ...nextPluginRuntimes });
       pluginManagedRuntimes.set(preservedPluginMap || { ...nextPluginRuntimes });
-      state.mixin.keystore_file = str(mixin.keystore_file);
-      state.mixin.allowed_conversation_ids_text = formatConfigList(mixin.allowed_conversation_ids);
       state.guard.enabled = typeof guard.enabled === "boolean" ? guard.enabled : true;
       state.guard.url_fetch_allowed_url_prefixes_text = formatConfigList(guardURLFetch.allowed_url_prefixes);
       state.guard.deny_private_ips = typeof guardURLFetch.deny_private_ips === "boolean" ? guardURLFetch.deny_private_ips : true;
@@ -3425,7 +3413,7 @@ export function createSettingsStore() {
       } else {
         draft[key] = String(value || "");
       }
-      if (kind !== "mixin" && kind !== "guard") markConsoleSecretDirty(kind, key);
+      if (kind !== "guard") markConsoleSecretDirty(kind, key);
     });
   }
   function updateGroupTrigger(kind: ChannelKind, value: string) {
@@ -3456,10 +3444,6 @@ export function createSettingsStore() {
       pickedReference(consoleFieldRawValue(envOf(kind), field), channelState(kind)?.[field]) ||
       includeConsoleSecretValue(kind, field, channelState(kind)?.[field]);
     const managed_runtimes = enabledManagedRuntimes();
-    const mixin = {
-      keystore_file: consoleFieldRawValue(envOf("mixin"), "keystore_file") || trimText(state.mixin.keystore_file),
-      allowed_conversation_ids: parseConfigListText(state.mixin.allowed_conversation_ids_text),
-    };
     const guard = {
       enabled: !!state.guard.enabled,
       network: {
@@ -3473,7 +3457,7 @@ export function createSettingsStore() {
       redaction: { enabled: !!state.guard.redaction_enabled },
       approvals: { enabled: !!state.guard.approvals_enabled },
     };
-    const all: Record<string, any> = { managed_runtimes, mixin, guard };
+    const all: Record<string, any> = { managed_runtimes, guard };
     if (target === "runtimes") return { managed_runtimes };
     if (target in all) return { [target]: all[target] };
     return all;
@@ -3483,7 +3467,7 @@ export function createSettingsStore() {
     target: string | string[] = "all",
     { notify = true, configUpdate = null as ConfigUpdate | null } = {},
   ) {
-    const known = ["runtimes", "mixin", "guard"];
+    const known = ["runtimes", "guard"];
     const requested = Array.isArray(target) ? target.map(String) : [String(target)];
     const targets = requested.includes("all") ? ["all"] : requested.filter((item) => known.includes(item));
     if (!untracked(selectedEndpointIsConsole) || targets.length === 0) return false;

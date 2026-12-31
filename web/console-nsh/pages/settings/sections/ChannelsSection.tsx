@@ -43,13 +43,6 @@ type Field =
 // Each channel's fields, in the Vue page's order. `key` is the i18n stem: `<stem>_label`,
 // `<stem>_placeholder`, `<stem>_note`.
 const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
-  mixin: {
-    metaKey: "settings_console_mixin_note",
-    fields: [
-      { kind: "envText", field: "keystore_file", key: "settings_console_mixin_keystore_file", note: true },
-      { kind: "list", field: "allowed_conversation_ids_text", key: "settings_console_mixin_allowed_conversation_ids", rows: 4 },
-    ],
-  },
   wecom: { metaKey: "settings_wecom_note", fields: [{ kind: "wecom" }] },
 };
 

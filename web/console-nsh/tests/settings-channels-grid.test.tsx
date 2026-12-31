@@ -15,7 +15,8 @@ type Frame = { x: number; y: number; width: number; height: number };
 /** The gap between tiles (`gap-3`) and the phone page's side padding (`px-3`). */
 const GAP = 12;
 const SIDE = 12;
-const CONFIGURED = ["mixin"];
+// A channel plugin that is set up, and WeCom, the one channel that is not a plugin, which is not.
+const CONFIGURED = ["plugin:discord"];
 const UNCONFIGURED = CHANNEL_ITEMS.map((item) => item.id).filter((id) => !CONFIGURED.includes(id));
 const THEME = { light: "aojashin", dark: "bunko" };
 
@@ -26,11 +27,26 @@ test("channel tiles and runtime rows have logos, with a distinct WeCom mark", ()
   expect(CHANNEL_LOGOS.wecom === CHANNEL_LOGOS.wechat).toBe(false);
 });
 
+const DISCORD = {
+  name: "channel-discord",
+  source: "builtin",
+  builtin: true,
+  enabled: true,
+  version: "0.1.0",
+  description: "",
+  skills: [],
+  hooks: [],
+  channel: { id: "discord", title: "Discord", entry: "channel.js", contact_protocols: ["discord", "discord_user"], capabilities: ["dm", "group"] },
+  config_fields: [{ key: "bot_token", label: "Bot Token", type: "secret", required: true }],
+  config: {},
+  config_secrets: { bot_token: { configured: true, source: "file" } },
+  config_missing: [],
+};
+
 function consoleSettings() {
   return {
     config_revision: "rev-1",
-    managed_runtimes: ["mixin"],
-    mixin: { keystore_file: "/keys/mixin.json", allowed_conversation_ids: ["42"] },
+    managed_runtimes: [],
     secret_fields: {},
     env_managed: {},
     config_values: {},
@@ -47,9 +63,13 @@ async function openChannels(width: number, options: { scheme?: "light" | "dark";
     width,
     height: 844,
     kv: { "mistermorph.theme": THEME[options.scheme ?? "light"], "mistermorph.fontSize": String(options.level ?? 2) },
-    api: { "GET /settings/console": { body: consoleSettings() } },
+    api: {
+      "GET /settings/console": { body: consoleSettings() },
+      "GET /settings/plugins": { body: { ok: true, active: true, items: [DISCORD] } },
+    },
   });
-  await app.waitFor("id:settings-channel-mixin");
+  await app.waitFor("id:settings-channel-plugin:discord");
+  await app.waitFor("id:settings-channel-wecom");
   await app.waitFor("text:/^configured$/i");
   return app;
 }
@@ -126,14 +146,14 @@ function expectGrid(app: App, group: string, ids: string[], columns: number, win
 test("a phone: a tile opens its channel, and its unsaved dot sits in the tile's other corner", async () => {
   const app = await openChannels(360);
   await settled(app, 3);
-  await app.press("id:settings-channel-mixin");
+  await app.press("id:settings-channel-plugin:discord");
   await app.waitFor("id:settings-channel-pane");
-  await app.type("id:settings-mixin-allowed_conversation_ids_text", "\n7");
+  await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-channel-close");
-  await app.waitFor("id:settings-channel-mixin-dirty");
+  await app.waitFor("id:settings-channel-plugin:discord-dirty");
   await settled(app, 3);
-  const tile = frame(app, "settings-channel-mixin")!;
-  const dot = frame(app, "settings-channel-mixin-dirty")!;
+  const tile = frame(app, "settings-channel-plugin:discord")!;
+  const dot = frame(app, "settings-channel-plugin:discord-dirty")!;
   inside(dot, tile, "the unsaved dot");
   check(dot.x + dot.width < tile.x + tile.width / 2 && dot.y < tile.y + tile.height / 4, "the unsaved dot top left", { dot, tile });
   expectGrid(app, "unconfigured", UNCONFIGURED, 3, 360);

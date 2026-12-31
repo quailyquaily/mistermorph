@@ -109,20 +109,6 @@ test("Models: on an Android phone the menu opens as a sheet and its items work",
   expect(app.texts()).toContain("Default model · Advanced settings");
 });
 
-test("Channels: a channel pane's top-right menu opens its advanced settings", async () => {
-  const { app } = await openConsole({
-    location: "/e/default/settings/channels",
-    api: { "GET /settings/console": { body: consoleSettings() } },
-  });
-  await app.waitFor("id:settings-channel-mixin");
-  await app.press("id:settings-channel-mixin");
-  await app.waitFor("id:settings-channel-pane");
-  await app.press("id:settings-channel-menu");
-  await app.waitFor("role:menuitem[Advanced settings]");
-  await app.press("role:menuitem[Advanced settings]");
-  await app.waitFor("id:settings-advanced");
-});
-
 test("Models on a phone: the top-right menu's rows are actions, none highlighted as it opens (FT137)", async () => {
   const { app } = await openConsole({
     location: "/e/default/settings/agent",

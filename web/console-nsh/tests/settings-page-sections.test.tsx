@@ -37,8 +37,7 @@ function agentSettings(overrides: Record<string, unknown> = {}) {
 function consoleSettings(overrides: Record<string, unknown> = {}) {
   return {
     config_revision: "rev-1",
-    managed_runtimes: ["mixin"],
-    mixin: { keystore_file: "/keys/mixin.json", allowed_conversation_ids: ["42"] },
+    managed_runtimes: ["wecom"],
     guard: { enabled: true, network: { url_fetch: { allowed_url_prefixes: ["https://"] } } },
     secret_fields: {},
     env_managed: {},
@@ -81,40 +80,43 @@ test("Tools: a switch joins the save bar and Save sends the tools", async () => 
   await app.waitUntil(() => app.texts().some((text) => text.includes('"name": "bash"')));
 });
 
+const WECOM_SET_UP = { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } };
+
 test("Channels: tiles by state; a channel's pane edits its draft, and Save sends one request", async () => {
   let body: any = null;
   const { app } = await openConsole({
     location: "/e/default/settings/channels",
     api: {
-      "GET /settings/console": { body: consoleSettings() },
+      "GET /settings/console": { body: consoleSettings({ field_states: WECOM_SET_UP }) },
+      "GET /settings/wecom": { body: { connection: "disabled" } },
       "PUT /settings/console": (request) => {
         body = request.json;
-        return { body: consoleSettings({ managed_runtimes: [] }) };
+        return { body: consoleSettings({ managed_runtimes: [], field_states: WECOM_SET_UP, config_values: { "wecom.confirmed_chat": true } }) };
       },
     },
   });
-  await app.waitFor("id:settings-channel-mixin");
-  // Mixin has its keystore: configured, and running in the console.
+  await app.waitFor("id:settings-channel-wecom");
+  // WeCom has its bot: configured, and running in the console.
   await app.waitFor("text:/^configured$/i");
-  expect(app.shows("id:settings-channel-mixin-running")).toBe(true);
-  await app.press("id:settings-channel-mixin");
+  expect(app.shows("id:settings-channel-wecom-running")).toBe(true);
+  await app.press("id:settings-channel-wecom");
   await app.waitFor("id:settings-channel-pane");
-  expect(app.value("id:settings-mixin-allowed_conversation_ids_text")).toBe("42");
-  await app.type("id:settings-mixin-allowed_conversation_ids_text", "\n7");
+  await app.waitFor("id:setting-wecom.confirmed_chat-switch");
+  await app.press("id:setting-wecom.confirmed_chat-switch");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.waitFor("id:settings-save-bar");
-  // Closing the pane keeps the draft; the tile says it is unsaved.
+  // Closing the pane keeps the draft.
   await app.press("id:settings-channel-close");
-  await app.waitFor("id:settings-channel-mixin-dirty");
+  await app.waitFor("id:settings-channel-pane", { state: "gone" });
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => body !== null);
-  expect(body.mixin.allowed_conversation_ids).toEqual(["42", "7"]);
+  expect(body.config_changes).toEqual({ "wecom.confirmed_chat": true });
   expect(body.managed_runtimes).toEqual([]);
   await app.waitFor("id:settings-save-bar", { state: "gone" });
 });
 
 test("Channels: WeCom's Run in Console switch alone saves, survives reload and can be turned off", async () => {
-  let runtimes = ["mixin"];
+  let runtimes = ["plugin:discord"];
   const writes: unknown[] = [];
   const settings = () => consoleSettings({
     managed_runtimes: runtimes,
@@ -131,7 +133,7 @@ test("Channels: WeCom's Run in Console switch alone saves, survives reload and c
   };
   for (const enable of [true, false]) {
     const { app } = await openConsole({ location: "/e/default/settings/channels", api });
-    await app.waitFor("id:settings-channel-mixin-running");
+    await app.waitFor("id:settings-channel-wecom");
     expect(app.shows("id:settings-channel-wecom-running")).toBe(!enable);
     await app.press("id:settings-channel-wecom");
     await app.waitFor("id:settings-channel-run-in-console-switch");
@@ -144,8 +146,8 @@ test("Channels: WeCom's Run in Console switch alone saves, survives reload and c
     expect(app.shows("id:settings-channel-wecom-running")).toBe(enable);
   }
   expect(writes).toEqual([
-    { config_revision: "rev-1", managed_runtimes: ["mixin", "wecom"] },
-    { config_revision: "rev-1", managed_runtimes: ["mixin"] },
+    { config_revision: "rev-1", managed_runtimes: ["wecom", "plugin:discord"] },
+    { config_revision: "rev-1", managed_runtimes: ["plugin:discord"] },
   ]);
 });
 
@@ -184,7 +186,7 @@ test("Channels: WeCom confirmed chat saves and reflects active runtime status", 
 });
 
 test("Channels: closing the WeCom pane keeps its draft and saves enable with restrictive config in one request", async () => {
-  let runtimes = ["mixin"];
+  let runtimes = ["plugin:discord"];
   let confirmedChat = false;
   let failNextSave = true;
   const writes: any[] = [];
@@ -236,11 +238,11 @@ test("Channels: closing the WeCom pane keeps its draft and saves enable with res
   await app.waitUntil(() => writes.length === 1);
   expect(writes[0]).toEqual({
     config_revision: "rev-1",
-    managed_runtimes: ["mixin", "wecom"],
+    managed_runtimes: ["wecom", "plugin:discord"],
     config_changes: { "wecom.confirmed_chat": true },
     reset: [],
   });
-  expect(runtimes).toEqual(["mixin"]);
+  expect(runtimes).toEqual(["plugin:discord"]);
   expect(confirmedChat).toBe(false);
   expect(app.shows("id:settings-save-bar")).toBe(true);
 
@@ -250,7 +252,7 @@ test("Channels: closing the WeCom pane keeps its draft and saves enable with res
   await app.waitFor("id:settings-save-bar", { state: "gone" });
   expect(writes[1]).toEqual({
     config_revision: "rev-1",
-    managed_runtimes: ["mixin", "wecom"],
+    managed_runtimes: ["wecom", "plugin:discord"],
     config_changes: { "wecom.confirmed_chat": true },
     reset: [],
   });
@@ -909,8 +911,8 @@ test("a save that needs a restart shows the banner, and Restart now restarts", a
       },
     },
   });
-  await app.waitFor("id:settings-channel-mixin");
-  await app.press("id:settings-channel-mixin");
+  await app.waitFor("id:settings-channel-wecom");
+  await app.press("id:settings-channel-wecom");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-save-bar-save");
   await app.waitFor("id:settings-restart-banner");
@@ -936,8 +938,8 @@ test("a restart refused while tasks run offers Restart anyway", async () => {
       },
     },
   });
-  await app.waitFor("id:settings-channel-mixin");
-  await app.press("id:settings-channel-mixin");
+  await app.waitFor("id:settings-channel-wecom");
+  await app.press("id:settings-channel-wecom");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-save-bar-save");
   // The banner is on the page, behind the channel's drawer.

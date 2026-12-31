@@ -167,6 +167,17 @@ func TestParseMixinIDs(t *testing.T) {
 	}
 }
 
+func TestParseMixinIdentityContactID(t *testing.T) {
+	if got, ok := ParseMixinIdentityContactID(" Mixin:@7000123 "); !ok || got != "7000123" {
+		t.Fatalf("ParseMixinIdentityContactID() = %q, %v", got, ok)
+	}
+	for _, bad := range []string{"mixin:@", "mixin:@70a", "mixin:7000123", "tg:@7000123", "mixin:@123456789012345678901", "mixin:773e5e77-4107-45c2-b648-8fc722ed77f5"} {
+		if got, ok := ParseMixinIdentityContactID(bad); ok {
+			t.Fatalf("ParseMixinIdentityContactID(%q) = %q, want none", bad, got)
+		}
+	}
+}
+
 func TestDiscordReferences(t *testing.T) {
 	if id, ok, err := ParseDiscordChatIDHint("discord:1234567890123"); !ok || err != nil || id != "1234567890123" {
 		t.Fatalf("chat hint = %q, %v, %v", id, ok, err)

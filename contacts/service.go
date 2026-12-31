@@ -725,6 +725,9 @@ func syntheticChatContact(contactID string) (Contact, bool, error) {
 			LarkChatIDs: []string{chatID},
 		}, true, nil
 	}
+	if number, ok := refid.ParseMixinIdentityContactID(value); ok {
+		return Contact{ContactID: "mixin:@" + number, Synthetic: true, Kind: KindHuman, Channel: ChannelMixin, MixinIdentityNumber: number}, true, nil
+	}
 	if chatID, ok, err := refid.ParseMixinChatIDHint(value); err != nil {
 		return Contact{}, false, err
 	} else if ok {
@@ -1079,7 +1082,11 @@ func hasMixinTarget(contact Contact) bool {
 			return true
 		}
 	}
-	_, ok := refid.ParseMixinContactID(contact.ContactID)
+	if _, ok := refid.ParseMixinContactID(contact.ContactID); ok {
+		return true
+	}
+	// A person named by Mixin ID: the running Mixin channel finds them.
+	_, ok := refid.ParseMixinIdentityContactID(contact.ContactID)
 	return ok
 }
 

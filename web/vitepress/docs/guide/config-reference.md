@@ -321,6 +321,8 @@ Lark / Feishu runs as the built-in `channel-lark` JavaScript channel plugin (con
 
 ## Mixin Messenger
 
+Mixin runs as the built-in `channel-mixin` plugin, configured in Console (**Settings › Channels › Mixin**), with `morph plugins config channel-mixin`, or with `MIXIN_KEYSTORE_JSON`. The keys below are those of the earlier Go runtime: `keystore_file` and `allowed_conversation_ids` are read for each plugin setting that has no value of its own, and the rest configure `morph mixin` and Console's `plugin:mixin` runner.
+
 - `mixin.keystore_file`
 - `mixin.allowed_conversation_ids`
 - `mixin.task_timeout`

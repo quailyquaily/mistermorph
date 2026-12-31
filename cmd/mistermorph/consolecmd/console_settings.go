@@ -30,11 +30,6 @@ const (
 	consoleGroupTriggerTalkative = "talkative"
 )
 
-type consoleMixinSettingsPayload struct {
-	KeystoreFile           string   `json:"keystore_file"`
-	AllowedConversationIDs []string `json:"allowed_conversation_ids"`
-}
-
 type consoleGuardURLFetchSettingsPayload struct {
 	AllowedURLPrefixes []string `json:"allowed_url_prefixes"`
 	DenyPrivateIPs     bool     `json:"deny_private_ips"`
@@ -63,13 +58,7 @@ type consoleGuardSettingsPayload struct {
 
 type consoleSettingsPayload struct {
 	ManagedRuntimes []string                    `json:"managed_runtimes"`
-	Mixin           consoleMixinSettingsPayload `json:"mixin"`
 	Guard           consoleGuardSettingsPayload `json:"guard"`
-}
-
-type consoleMixinSettingsUpdatePayload struct {
-	KeystoreFile           *string   `json:"keystore_file,omitempty"`
-	AllowedConversationIDs *[]string `json:"allowed_conversation_ids,omitempty"`
 }
 
 type consoleGuardURLFetchSettingsUpdatePayload struct {
@@ -103,7 +92,6 @@ type consoleSettingsUpdatePayload struct {
 	ConfigChanges   map[string]json.RawMessage           `json:"config_changes,omitempty"`
 	Reset           []string                             `json:"reset,omitempty"`
 	ManagedRuntimes *[]string                            `json:"managed_runtimes,omitempty"`
-	Mixin           *consoleMixinSettingsUpdatePayload   `json:"mixin,omitempty"`
 	Guard           *consoleGuardSettingsUpdatePayload   `json:"guard,omitempty"`
 	NewPassword     *string                              `json:"new_password,omitempty"`
 	ClearPassword   bool                                 `json:"clear_password,omitempty"`
@@ -112,7 +100,6 @@ type consoleSettingsUpdatePayload struct {
 }
 
 type consoleSettingsEnvManagedPayload struct {
-	Mixin map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
 }
 
 type consoleSettingsSecretFieldsPayload struct {
@@ -205,7 +192,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 	configsettings.ApplyRuntimeOverrides(&configView, s.cfg.runtimeOverrides)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"managed_runtimes": settings.ManagedRuntimes,
-		"mixin":            settings.Mixin,
 		"guard":            settings.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
 		"auth_profiles":    consoleAuthProfileSettingsFromDocument(doc),
@@ -322,7 +308,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	next := current
 	serialized := snapshot.Data
-	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Mixin != nil || req.Guard != nil
+	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Guard != nil
 	if hasLegacyUpdate {
 		next, err = normalizeConsoleSettingsUpdatePayload(current, req)
 		if err != nil {
@@ -472,7 +458,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":               true,
 		"managed_runtimes": next.ManagedRuntimes,
-		"mixin":            next.Mixin,
 		"guard":            next.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
 		"auth_profiles":    consoleAuthProfileSettingsFromDocument(doc),
@@ -532,18 +517,6 @@ func writeConsoleSettings(configPath string, values consoleSettingsPayload) ([]b
 	consoleNode := configbootstrap.EnsureMappingValue(root, consoleSettingsKey)
 	setMappingOrderedStringList(consoleNode, "managed_runtimes", values.ManagedRuntimes)
 
-	mixinNode := configbootstrap.EnsureMappingValue(root, "mixin")
-	configbootstrap.SetOrDeleteMappingScalar(mixinNode, "keystore_file", strings.TrimSpace(values.Mixin.KeystoreFile))
-	setMappingOrderedStringList(mixinNode, "allowed_conversation_ids", normalizeConsoleStringList(values.Mixin.AllowedConversationIDs))
-	for _, removedKey := range []string{
-		"group_trigger_mode",
-		"record_untriggered",
-		"addressing_confidence_threshold",
-		"addressing_interject_threshold",
-	} {
-		configbootstrap.DeleteMappingKey(mixinNode, removedKey)
-	}
-
 	guardNode := configbootstrap.EnsureMappingValue(root, "guard")
 	configbootstrap.SetMappingBoolValue(guardNode, "enabled", values.Guard.Enabled)
 	networkNode := configbootstrap.EnsureMappingValue(guardNode, "network")
@@ -571,10 +544,6 @@ func readConsoleSettingsFromReader(r interface {
 	managedKinds, _ := normalizeManagedRuntimeKinds(r.GetStringSlice("console.managed_runtimes"))
 	return consoleSettingsPayload{
 		ManagedRuntimes: managedKinds,
-		Mixin: consoleMixinSettingsPayload{
-			KeystoreFile:           strings.TrimSpace(r.GetString("mixin.keystore_file")),
-			AllowedConversationIDs: normalizeConsoleStringList(r.GetStringSlice("mixin.allowed_conversation_ids")),
-		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: r.GetBool("guard.enabled"),
 			Network: consoleGuardNetworkSettingsPayload{
@@ -602,10 +571,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 	}
 	return consoleSettingsPayload{
 		ManagedRuntimes: managedKinds,
-		Mixin: consoleMixinSettingsPayload{
-			KeystoreFile:           strings.TrimSpace(in.Mixin.KeystoreFile),
-			AllowedConversationIDs: normalizeConsoleStringList(in.Mixin.AllowedConversationIDs),
-		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: in.Guard.Enabled,
 			Network: consoleGuardNetworkSettingsPayload{
@@ -637,14 +602,6 @@ func normalizeConsoleSettingsUpdatePayload(
 			return consoleSettingsPayload{}, err
 		}
 		next.ManagedRuntimes = managedKinds
-	}
-	if in.Mixin != nil {
-		if in.Mixin.KeystoreFile != nil {
-			next.Mixin.KeystoreFile = strings.TrimSpace(*in.Mixin.KeystoreFile)
-		}
-		if in.Mixin.AllowedConversationIDs != nil {
-			next.Mixin.AllowedConversationIDs = normalizeConsoleStringList(*in.Mixin.AllowedConversationIDs)
-		}
 	}
 	if in.Guard != nil {
 		if in.Guard.Enabled != nil {
@@ -715,14 +672,6 @@ func buildConsoleSettingsResponseView(
 ) (consoleSettingsPayload, consoleSettingsEnvManagedPayload, consoleSettingsSecretFieldsPayload) {
 	envManaged := currentConsoleSettingsEnvManaged()
 	root, _ := configbootstrap.DocumentMapping(doc)
-	settings.Mixin, envManaged.Mixin = buildConsoleMixinSettingsResponseView(
-		settings.Mixin,
-		configbootstrap.FindMappingValue(root, "mixin"),
-		envManaged.Mixin,
-	)
-	if len(envManaged.Mixin) == 0 {
-		envManaged.Mixin = nil
-	}
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
 	return settings, envManaged, secretFields
 }
@@ -775,21 +724,6 @@ func consoleSettingsEnvManagedFields(node *yaml.Node, envManaged map[string]agen
 		return nil
 	}
 	return envManaged
-}
-
-func buildConsoleMixinSettingsResponseView(
-	settings consoleMixinSettingsPayload,
-	node *yaml.Node,
-	envManaged map[string]agentsettings.EnvManagedField,
-) (consoleMixinSettingsPayload, map[string]agentsettings.EnvManagedField) {
-	envManaged = applyConsoleSettingsYAMLEnvManaged(node, envManaged, "keystore_file")
-	if field, ok := envManaged["keystore_file"]; ok && strings.TrimSpace(field.Value) != "" {
-		settings.KeystoreFile = strings.TrimSpace(field.Value)
-	}
-	if len(envManaged) == 0 {
-		return settings, nil
-	}
-	return settings, envManaged
 }
 
 func applyConsoleSettingsYAMLEnvManaged(
@@ -867,9 +801,6 @@ func consoleSettingsShouldHideSensitiveField(node *yaml.Node, field string) bool
 
 func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 	var out consoleSettingsEnvManagedPayload
-	if field, ok := agentsettings.ManagedEnvField(false, "MISTER_MORPH_MIXIN_KEYSTORE_FILE"); ok {
-		out.Mixin = map[string]agentsettings.EnvManagedField{"keystore_file": field}
-	}
 	return out
 }
 

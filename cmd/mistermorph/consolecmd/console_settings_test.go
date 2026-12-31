@@ -494,87 +494,48 @@ func TestWriteConsoleSettingsPreservesOtherConfig(t *testing.T) {
 	}
 }
 
-func TestConsoleMixinSettingsRoundTrip(t *testing.T) {
+// Mixin is a plugin channel: Settings no longer writes a mixin section, and the keys an older
+// config file has there, which the built-in plugin still reads, stay as they are.
+func TestConsoleSettingsKeepLegacyMixinKeys(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
 		"mixin:\n"+
-			"  group_trigger_mode: talkative\n"+
-			"  record_untriggered: true\n"+
-			"  addressing_confidence_threshold: 0.7\n"+
-			"  addressing_interject_threshold: 0.8\n",
+			"  keystore_file: credentials/mixin.json\n"+
+			"  allowed_conversation_ids:\n"+
+			"    - conversation-a\n",
 	), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	serialized, err := writeConsoleSettings(configPath, consoleSettingsPayload{
-		ManagedRuntimes: []string{"mixin"},
-		Mixin: consoleMixinSettingsPayload{
-			KeystoreFile:           "credentials/mixin.json",
-			AllowedConversationIDs: []string{" conversation-a ", "conversation-a", "conversation-b"},
-		},
-	})
+	serialized, err := writeConsoleSettings(configPath, consoleSettingsPayload{ManagedRuntimes: []string{"mixin"}})
 	if err != nil {
 		t.Fatalf("writeConsoleSettings() error = %v", err)
 	}
-	for _, removedKey := range []string{
-		"group_trigger_mode",
-		"record_untriggered",
-		"addressing_confidence_threshold",
-		"addressing_interject_threshold",
-	} {
-		if strings.Contains(string(serialized), removedKey) {
-			t.Fatalf("serialized Mixin config retained removed key %q:\n%s", removedKey, serialized)
+	for _, kept := range []string{"keystore_file: credentials/mixin.json", "- conversation-a"} {
+		if !strings.Contains(string(serialized), kept) {
+			t.Fatalf("serialized config lost %q:\n%s", kept, serialized)
 		}
 	}
 	if err := os.WriteFile(configPath, serialized, 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-
 	got, err := readConsoleSettings(configPath)
 	if err != nil {
 		t.Fatalf("readConsoleSettings() error = %v", err)
 	}
-	if len(got.ManagedRuntimes) != 1 || got.ManagedRuntimes[0] != "mixin" {
-		t.Fatalf("managed runtimes = %#v, want [mixin]", got.ManagedRuntimes)
+	// The name the Go runtime had starts the plugin channel.
+	if len(got.ManagedRuntimes) != 1 || got.ManagedRuntimes[0] != "plugin:mixin" {
+		t.Fatalf("managed runtimes = %#v, want [plugin:mixin]", got.ManagedRuntimes)
 	}
-	if got.Mixin.KeystoreFile != "credentials/mixin.json" {
-		t.Fatalf("mixin settings = %#v", got.Mixin)
-	}
-	if len(got.Mixin.AllowedConversationIDs) != 2 || got.Mixin.AllowedConversationIDs[0] != "conversation-a" || got.Mixin.AllowedConversationIDs[1] != "conversation-b" {
-		t.Fatalf("allowed conversations = %#v", got.Mixin.AllowedConversationIDs)
-	}
-}
-
-func TestConsoleMixinSettingsDoNotExposeGroupTriggerMode(t *testing.T) {
-	t.Parallel()
-
-	encoded, err := json.Marshal(consoleSettingsPayload{Mixin: consoleMixinSettingsPayload{KeystoreFile: "mixin.json"}})
+	encoded, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var payload map[string]map[string]any
+	var payload map[string]any
 	if err := json.Unmarshal(encoded, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if _, found := payload["mixin"]["group_trigger_mode"]; found {
-		t.Fatal("Mixin settings unexpectedly expose group_trigger_mode")
-	}
-}
-
-func TestNormalizeConsoleSettingsUpdateMixin(t *testing.T) {
-	keystore := " credentials/new-mixin.json "
-	allowed := []string{" conversation-b ", "conversation-b"}
-	got, err := normalizeConsoleSettingsUpdatePayload(consoleSettingsPayload{
-		Mixin: consoleMixinSettingsPayload{KeystoreFile: "old.json", AllowedConversationIDs: []string{"conversation-a"}},
-	}, consoleSettingsUpdatePayload{
-		Mixin: &consoleMixinSettingsUpdatePayload{
-			KeystoreFile: &keystore, AllowedConversationIDs: &allowed,
-		},
-	})
-	if err != nil {
-		t.Fatalf("normalizeConsoleSettingsUpdatePayload() error = %v", err)
-	}
-	if got.Mixin.KeystoreFile != "credentials/new-mixin.json" || len(got.Mixin.AllowedConversationIDs) != 1 {
-		t.Fatalf("mixin settings = %#v", got.Mixin)
+	if _, found := payload["mixin"]; found {
+		t.Fatal("settings payload still has a mixin section")
 	}
 }
 
@@ -653,14 +614,15 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 // The telegram.*, slack.* and line.* keys are no longer settings of this page, and a bot
 // configured with them keeps running (internal/telegramlegacy, slacklegacy, linelegacy): an
 // update leaves them as they are.
-func TestHandleConsoleSettingsPutPartialMixinUpdatePreservesLegacyChannelKeys(t *testing.T) {
+func TestHandleConsoleSettingsPutPreservesLegacyChannelKeys(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
 		"console:\n  managed_runtimes: [telegram, slack]\n"+
 			"telegram:\n  bot_token: old-tg\n  allowed_chat_ids: [\"123\"]\n  group_trigger_mode: smart\n"+
 			"slack:\n  bot_token: old-bot\n  app_token: old-app\n  allowed_team_ids: [\"T123\"]\n  allowed_channel_ids: [\"C123\"]\n  group_trigger_mode: strict\n"+
 			"line:\n  channel_access_token: old-line\n  channel_secret: old-line-secret\n  allowed_group_ids: [\"Cg123\"]\n"+
-			"lark:\n  app_id: old-lark\n  app_secret: old-lark-secret\n",
+			"lark:\n  app_id: old-lark\n  app_secret: old-lark-secret\n"+
+			"mixin:\n  keystore_file: /old/keystore.json\n",
 	), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
@@ -680,7 +642,8 @@ func TestHandleConsoleSettingsPutPartialMixinUpdatePreservesLegacyChannelKeys(t 
 		"slack":{"bot_token":"new-bot","group_trigger_mode":"talkative"},
 		"line":{"channel_access_token":"new-line","channel_secret":"new-line-secret"},
 		"lark":{"app_secret":"new-lark-secret"},
-		"mixin":{"keystore_file":"/new/keystore.json"}
+		"mixin":{"keystore_file":"/new/keystore.json"},
+		"guard":{"enabled":true}
 	}`))
 	rec := httptest.NewRecorder()
 
@@ -694,20 +657,20 @@ func TestHandleConsoleSettingsPutPartialMixinUpdatePreservesLegacyChannelKeys(t 
 	if err != nil {
 		t.Fatalf("readConsoleSettings() error = %v", err)
 	}
-	if got.Mixin.KeystoreFile != "/new/keystore.json" {
-		t.Fatal("mixin keystore file not updated")
+	if !got.Guard.Enabled {
+		t.Fatal("guard not updated")
 	}
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"bot_token: old-tg", "allowed_chat_ids: [\"123\"]", "group_trigger_mode: smart", "- plugin:telegram", "- plugin:slack", "bot_token: old-bot", "app_token: old-app", "channel_access_token: old-line", "channel_secret: old-line-secret", "allowed_group_ids: [\"Cg123\"]", "app_id: old-lark", "app_secret: old-lark-secret"} {
+	for _, want := range []string{"bot_token: old-tg", "allowed_chat_ids: [\"123\"]", "group_trigger_mode: smart", "- plugin:telegram", "- plugin:slack", "bot_token: old-bot", "app_token: old-app", "channel_access_token: old-line", "channel_secret: old-line-secret", "allowed_group_ids: [\"Cg123\"]", "app_id: old-lark", "app_secret: old-lark-secret", "keystore_file: /old/keystore.json"} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("config lost %q:\n%s", want, raw)
 		}
 	}
-	if strings.Contains(string(raw), "new-tg") || strings.Contains(string(raw), "new-line") || strings.Contains(string(raw), "new-lark") {
-		t.Fatalf("a telegram, line or lark update in the request was written:\n%s", raw)
+	if strings.Contains(string(raw), "new-tg") || strings.Contains(string(raw), "new-line") || strings.Contains(string(raw), "new-lark") || strings.Contains(string(raw), "/new/keystore.json") {
+		t.Fatalf("a telegram, line, lark or mixin update in the request was written:\n%s", raw)
 	}
 }
 
@@ -764,13 +727,19 @@ func TestHandleConsoleSettingsPutPartialGuardUpdatePreservesChannels(t *testing.
 	}
 }
 
-func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
+// The channels the Console's settings once held (LINE, Lark, WeChat, Mixin) are plugins now: what
+// the environment gives their older keys is not part of the settings the Console is sent.
+func TestHandleConsoleSettingsGetLeavesOutLegacyChannelEnvValues(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
-		"mixin:\n  keystore_file: ${MISTER_MORPH_MIXIN_KEYSTORE_FILE}\n",
+		"line:\n  channel_access_token: ${MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN}\n"+
+			"lark:\n  app_secret: ${MISTER_MORPH_LARK_APP_SECRET}\n"+
+			"mixin:\n  keystore_file: ${MISTER_MORPH_MIXIN_KEYSTORE_FILE}\n",
 	), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
+	t.Setenv("MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN", "line-env-token")
+	t.Setenv("MISTER_MORPH_LARK_APP_SECRET", "lark-env-secret")
 	t.Setenv("MISTER_MORPH_MIXIN_KEYSTORE_FILE", "/env/keystore.json")
 
 	prevConfig, hadConfig := viper.Get("config"), viper.IsSet("config")
@@ -790,21 +759,19 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d (%s)", rec.Code, http.StatusOK, rec.Body.String())
 	}
-
-	var payload struct {
-		Mixin struct {
-			KeystoreFile string `json:"keystore_file"`
-		} `json:"mixin"`
-		EnvManaged consoleSettingsEnvManagedPayload `json:"env_managed"`
-	}
+	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if payload.Mixin.KeystoreFile != "/env/keystore.json" {
-		t.Fatalf("expected env-managed mixin keystore value, got %q", payload.Mixin.KeystoreFile)
+	for _, key := range []string{"line", "lark", "wechat", "mixin"} {
+		if _, ok := payload[key]; ok {
+			t.Fatalf("settings still hold %q: %s", key, rec.Body.String())
+		}
 	}
-	if got := payload.EnvManaged.Mixin["keystore_file"]; got.EnvName != "MISTER_MORPH_MIXIN_KEYSTORE_FILE" || got.Value != "/env/keystore.json" {
-		t.Fatalf("mixin keystore env = %#v", got)
+	for _, secret := range []string{"line-env-token", "lark-env-secret"} {
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Fatalf("settings expose %q: %s", secret, rec.Body.String())
+		}
 	}
 }
 

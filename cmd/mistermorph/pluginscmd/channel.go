@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/quailyquaily/mistermorph/internal/larklegacy"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"log/slog"
 	"net"
@@ -294,8 +295,13 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 	secrets, _ = larklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	secrets, _ = linelegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	secrets, _ = wechatlegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
+	secrets, _ = mixinlegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	if err := applyCLIConfigOverrides(plugin, values, &secrets, overrides); err != nil {
 		return nil, nil, err
+	}
+	if mixinlegacy.IsBuiltin(plugin) {
+		// A keystore given with --set holds private keys that are secrets of their own.
+		secrets = append(secrets, mixinlegacy.RedactSecrets(configString(values, mixinlegacy.KeystoreField))...)
 	}
 	var missing []string
 	for _, field := range plugin.Config {

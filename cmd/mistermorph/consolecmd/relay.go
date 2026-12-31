@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"github.com/quailyquaily/mistermorph/internal/larklegacy"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"net/http"
 	"strings"
@@ -86,6 +87,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			}
 			if wechatlegacy.IsBuiltin(p) {
 				return wechatlegacy.ConfigFallback(s.currentRuntimeConfigReader(), store, p)
+			}
+			if mixinlegacy.IsBuiltin(p) {
+				return mixinlegacy.ConfigFallback(store, p, s.currentRuntimeConfigReader())
 			}
 			return telegramlegacy.ConfigFallback(ctx, store, p, s.currentRuntimeConfigReader())
 		},

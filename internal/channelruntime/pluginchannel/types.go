@@ -165,6 +165,10 @@ type SendFileRequest struct {
 	ReplyTo  string `json:"replyTo,omitempty"`
 	// As is how to send the file: "file" (also when empty), "photo" or "voice".
 	As string `json:"as,omitempty"`
+	// Width and Height are a picture's size in pixels, given with As "photo" when the file is a
+	// PNG, JPEG or GIF the runtime could read the size of; 0 otherwise.
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
 }
 
 // The ways a file is sent (SendFileRequest.As).

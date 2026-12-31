@@ -74,6 +74,8 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 		{name: "line-same-id", channel: "line", prefixes: []string{"line_mine:"}, problem: `channel.id "line" is provided by the built-in plugin "channel-line"`},
 		{name: "line-user-prefix", channel: "line_other", prefixes: []string{"line_other:", "line_user:"}, problem: `channel contact prefix "line_user" is held by the built-in plugin "channel-line"`},
 		{name: "line-its-own", channel: "line_fine", prefixes: []string{"line_fine:", "line_fine_user:"}},
+		{name: "mixin-same-id", channel: "mixin", prefixes: []string{"mixin_mine:"}, problem: `channel.id "mixin" is provided by the built-in plugin "channel-mixin"`},
+		{name: "mixin-same-prefix", channel: "mixin_other", prefixes: []string{"mixin_other:", "mixin:"}, problem: `channel contact prefix "mixin" is held by the built-in plugin "channel-mixin"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeChannelPluginDir(t, root, "claim-"+tc.name, tc.channel, tc.prefixes, "")

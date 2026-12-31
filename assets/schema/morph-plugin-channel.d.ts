@@ -225,6 +225,13 @@ export interface SendFileRequest {
    * ("photo", capability `photos`) or as a voice message ("voice", capability `voice`).
    */
   as?: "file" | "photo" | "voice";
+  /**
+   * With "photo": the picture's width and height in pixels, when the file is a PNG, JPEG or GIF
+   * the runtime could read them from. A service that wants a picture's size with the message
+   * (Mixin) takes them from here; the module cannot read the file itself.
+   */
+  width?: number;
+  height?: number;
 }
 
 export interface TypingRequest {
@@ -513,11 +520,15 @@ export interface DownloadedMedia {
   md5?: string;
 }
 
-/** A press of an approval button, given to host.deliverApproval. */
+/**
+ * A press of an approval button, given to host.deliverApproval. Only the sender of the message
+ * the task came from decides its approval: a press by anybody else, or without `userId`, is
+ * refused (the promise rejects) and the approval stays open.
+ */
 export interface ApprovalClickEvent {
   /** The `approvalId` sendApproval was given. */
   approvalId: string;
-  /** Who pressed, as a `senderId`. */
+  /** Who pressed, as a `senderId`: written exactly as that person's messages give it. */
   userId: string;
   chatId?: string;
   approved: boolean;

@@ -2,6 +2,10 @@ package pluginchannel
 
 import (
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -80,4 +84,20 @@ func stageOutboundFile(cacheDir, channelID, filePath, filename string, maxBytes 
 		return "", func() {}, err
 	}
 	return resolved, discard, nil
+}
+
+// imageSize is the size in pixels of the picture at path, read from its header, or 0, 0 when the
+// file is not a PNG, JPEG or GIF. A service that lays a picture out before it has loaded (Mixin)
+// asks for it with the message.
+func imageSize(path string) (width, height int) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, 0
+	}
+	defer file.Close()
+	config, _, err := image.DecodeConfig(file)
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		return 0, 0
+	}
+	return config.Width, config.Height
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chatinfo"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
@@ -33,7 +34,7 @@ type runtimeSnapshot struct {
 	Telegram            telegramSnapshot
 	Slack               slacklegacy.Settings
 	PluginChannel       channelopts.PluginChannelConfig
-	Mixin               channelopts.MixinConfig
+	Mixin               mixinlegacy.Settings
 	WeChat              channelopts.WeChatConfig
 	WhatsApp            channelopts.WhatsAppConfig
 	MCPServers          []mcphost.ServerConfig

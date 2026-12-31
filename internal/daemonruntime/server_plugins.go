@@ -9,6 +9,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/larklegacy"
 	"github.com/quailyquaily/mistermorph/internal/linelegacy"
+	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
@@ -113,6 +114,15 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 			// WeChat's bot may still be where the Go runtime's QR login saved it (wechat.*).
 			if liveReader != nil && wechatlegacy.IsBuiltin(p) {
 				return wechatlegacy.ConfigFallback(agentsettings.NewReaderSnapshot(liveReader), store, p)
+			}
+			// The mixin.* keys of the Go runtime the built-in Mixin plugin replaced: shown as that
+			// plugin's settings until its owner saves others.
+			if mixinlegacy.IsBuiltin(p) {
+				var reader mixinlegacy.Reader
+				if liveReader != nil {
+					reader = agentsettings.NewReaderSnapshot(liveReader)
+				}
+				return mixinlegacy.ConfigFallback(store, p, reader)
 			}
 			return nil
 		},

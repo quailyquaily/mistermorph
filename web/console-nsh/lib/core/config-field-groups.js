@@ -279,7 +279,6 @@ function channelFields(channel, options = {}) {
 }
 
 export const CHANNEL_CONFIG_GROUPS = [
-  channelFields("mixin", { title: "Mixin", group: false }),
 ];
 
 // Group trigger fields, shown in the channel's pane under its trigger mode (not in Advanced).

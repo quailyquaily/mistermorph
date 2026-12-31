@@ -65,7 +65,6 @@ const HAND_WRITTEN_FIELDS = {
 
 // Each channel pane's own fields, by i18n key.
 const CHANNEL_FIELDS = {
-  mixin: ["settings_console_mixin_keystore_file_label", "settings_console_mixin_allowed_conversation_ids_label"],
 };
 
 function fieldEntries(groups, where, target) {
