@@ -9,6 +9,15 @@ description: Use the integration package provided by Mister Morph to embed an AI
 
 ## Minimal Example
 
+In a new directory, initialize a Go module and add the integration package.
+
+```bash
+go mod init example.com/my-agent
+go get github.com/quailyquaily/mistermorph/integration
+```
+
+Save the following program as `main.go`. Set `OPENAI_API_KEY` in your environment and run `go run .` from the module directory.
+
 ```go
 package main
 
@@ -48,6 +57,8 @@ Key calls:
 - `cfg.Set(...)`: overrides any setting from [Config Fields](/guide/config-reference).
 - `integration.NewChecked(cfg)`: validates configuration and builds an immutable runtime snapshot (`defer rt.Close()` cleans up warm coding CLI sessions and usage recorders).
 - `rt.RunTask(...)`: runs a one-shot task and returns the final output.
+
+Continue with [Embedding with Go](/guide/build-your-own-agent-advanced) or [register a custom tool](/developers/agent/tools).
 
 ## Working Demos in the Repository
 

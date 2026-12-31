@@ -68,3 +68,5 @@ Not every model call builds the full main-loop prompt or exposes the tool regist
 - **Narrow helper calls (`llm.Chat`)**: `plan_create` step generation, background topic title/icon generation, remote skill install safety review, and job reference / semantic deletion matching.
 
 For deeper implementation details, see [`docs/arch/prompt.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/prompt.md).
+
+[Customize the prompt in Go](/developers/agent/hooks)

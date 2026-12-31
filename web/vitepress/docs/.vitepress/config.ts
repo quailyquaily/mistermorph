@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitepress'
 import llmstxt, { copyOrDownloadAsMarkdownButtons } from 'vitepress-plugin-llms'
-import { createThemeConfig } from './sidebar'
+import { createThemeConfig, documentationSections } from './sidebar'
 
 const editLinkPattern = 'https://github.com/quailyquaily/mistermorph/edit/master/web/vitepress/docs/:path'
 
@@ -47,9 +47,10 @@ export default defineConfig({
     plugins: [
       llmstxt({
         excludeUnnecessaryFiles: false,
+        sidebar: documentationSections,
         customTemplateVariables: {
           title: 'Mister Morph Docs',
-          description: 'Structured docs for usage and developer embedding.'
+          description: 'User guides, Runtime API, Go embedding, plugin contracts and skills.'
         }
       })
     ]

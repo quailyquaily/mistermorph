@@ -612,3 +612,20 @@
     gap: 1rem;
   }
 }
+
+.morph-dev-link {
+  align-self: center;
+  padding: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--vp-c-text-2);
+}
+
+.morph-dev-link:hover,
+.morph-dev-link:focus-visible {
+  color: var(--vp-c-brand-1);
+}
+
+@media (max-width: 600px) {
+  .morph-dev-link { display: none; }
+}

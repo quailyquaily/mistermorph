@@ -1,4 +1,6 @@
-# VitePress Docs (web/docs)
+# VitePress docs
+
+Use pnpm 10.9.0 to match CI.
 
 ## Run locally
 
@@ -13,6 +15,16 @@ pnpm dev
 pnpm build
 pnpm serve
 ```
+
+## Developer documentation
+
+Both `pnpm dev` and `pnpm build` run `scripts/developer-docs.mjs` first. Restart the dev server after changing a source file outside VitePress.
+
+- `docs/runtime-api.*.openapi.yaml` in the repository generates the HTTP reference and supplies the downloads at `/openapi/control.yaml` and `/openapi/full.yaml`.
+- `docs/plugins.md` supplies the plugin reference. Keep the section headings in sync with the generator.
+- `assets/schema/` supplies the downloads at `/schema/` and the file list at `/schema/index.json`.
+
+Edit these sources directly. Git ignores the generated pages and downloads.
 
 ## Deploy To Cloudflare Workers
 

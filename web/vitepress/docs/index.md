@@ -23,10 +23,10 @@ hero:
     <article class="morph-home-route">
       <div class="morph-home-route-head">
         <h3 class="morph-home-route-title">Embed and extend</h3>
-        <p class="morph-home-route-copy">Start here when you want to reuse the Go core inside your own host, UI, or external system.</p>
+        <p class="morph-home-route-copy">Call the Runtime API, embed the Go engine or write a plugin or skill.</p>
       </div>
       <div class="morph-home-route-actions">
-        <a class="morph-home-route-primary" href="/guide/build-your-own-agent">Build with Core</a>
+        <a class="morph-home-route-primary" href="/developers/">Developers</a>
       </div>
     </article>
     <article class="morph-home-route">

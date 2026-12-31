@@ -45,9 +45,7 @@ func main() {
   }
   defer rt.Close()
 
-  // Your own tools, available to the Console's chats.
   reg := rt.NewRegistry()
-  _ = reg.Register(&OrderStatusTool{})
 
   ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
   defer stop()
@@ -57,7 +55,7 @@ func main() {
 }
 ```
 
-`OrderStatusTool` is any type that implements `tools.Tool`; see [Custom Tools](/guide/build-your-own-agent-advanced#custom-tools).
+To add tools to these chats, register them on `reg` before calling `ServeRuntimeAPI`. See [Custom Go tools](/developers/agent/tools).
 
 The API is served under `/runtime`, so the endpoint URL is `http://127.0.0.1:8790/runtime`.
 

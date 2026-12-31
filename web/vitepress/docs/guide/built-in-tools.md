@@ -152,3 +152,5 @@ cfg.BuiltinToolNames = []string{"read_file", "url_fetch", "job_manage"}
 ```
 
 For full parameter tables of every tool, see [`docs/tools.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/tools.md) and [Config Fields](/guide/config-reference).
+
+[Tool schemas](/developers/schemas#tool-parameters)

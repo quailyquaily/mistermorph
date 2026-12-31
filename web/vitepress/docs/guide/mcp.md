@@ -94,3 +94,5 @@ tools:
 3. List server tools and adapt them into the local tool registry (`mcp_<server>__<tool>`).
 4. If a connected `stdio` child process or remote `http` MCP session drops later, the host automatically reconnects and refreshes the session on subsequent tool calls.
 5. On shutdown (or when a plugin is disabled, reconfigured, or removed), close MCP sessions.
+
+[Bundle a server in a plugin](/developers/plugins/reference/mcp)

@@ -7,7 +7,7 @@ description: Exported functions, methods, struct fields, parameters, return valu
 
 This page lists the exported API of `github.com/quailyquaily/mistermorph/integration`.
 
-If you mainly want to see how to configure `integration.Config`, use `PreparedRun`, or connect Telegram / Slack, start with [Create Your Own AI Agent: Advanced](/guide/build-your-own-agent-advanced).
+If you mainly want to see how to configure `integration.Config`, use `PreparedRun`, or connect Telegram / Slack, start with [Embedding with Go](/guide/build-your-own-agent-advanced).
 
 ## Top-Level Functions
 

@@ -132,3 +132,5 @@ See also:
 - [Built-in Tools](/guide/built-in-tools)
 - [`docs/arch/agents.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/agents.md)
 - [Config Fields](/guide/config-reference)
+
+[Inspect child runs over HTTP](/developers/runtime/api/tasks#listTaskAgents)

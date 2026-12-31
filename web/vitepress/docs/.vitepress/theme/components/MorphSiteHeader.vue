@@ -24,13 +24,9 @@ const menuVisible = ref(false)
 const showSearch = ref(false)
 
 const navItems = computed(() => ((theme.value.nav ?? []) as NavItem[]).filter((item) => item.link))
-const sidebarGroups = computed(() => (theme.value.sidebar ?? []) as SidebarItem[])
 const referenceGroup = computed(() => {
-  return sidebarGroups.value.find((group) => {
-    return (group.items ?? []).some((item) => {
-      return item.link?.includes('integration-references') || item.link?.includes('config-reference')
-    })
-  })
+  const groups = theme.value.sidebar?.['/guide/'] as SidebarItem[] | undefined
+  return groups?.find(group => group.text === 'Reference')
 })
 
 const searchButtonLabel = computed(() => {
@@ -182,6 +178,7 @@ function normalizePath(value: string) {
       </div>
 
       <div class="morph-nav-actions">
+        <a class="morph-dev-link" :href="withBase('/developers/')">Developers</a>
         <button
           class="nav-primary-trigger nav-action-trigger morph-search-trigger"
           type="button"

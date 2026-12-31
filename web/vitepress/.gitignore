@@ -34,3 +34,10 @@ lerna-debug.log*
 *.njsproj
 *.sln
 *.sw?
+
+# Build-time copies from docs/ and assets/schema/
+docs/public/schema/
+docs/public/openapi/
+docs/developers/runtime/api/
+docs/developers/plugins/reference/
+docs/developers/schemas.md

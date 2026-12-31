@@ -6,6 +6,10 @@ on:
       - master
     paths:
       - "web/vitepress/**"
+      - "assets/schema/**"
+      - "docs/plugins.md"
+      - "docs/runtime-api.md"
+      - "docs/runtime-api.*.openapi.yaml"
       - ".github/workflows/deploy_docs.yml"
   workflow_dispatch:
 

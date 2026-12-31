@@ -2,6 +2,8 @@
 
 Online documentation site: [docs.mistermorph.com](https://docs.mistermorph.com) (VitePress source: [`../web/vitepress/`](../web/vitepress/README.md)).
 
+[Developers](https://docs.mistermorph.com/developers/) covers the Runtime API, Go embedding, plugins, skills and downloadable schemas.
+
 ## Start Here
 
 - [README](../README.md)

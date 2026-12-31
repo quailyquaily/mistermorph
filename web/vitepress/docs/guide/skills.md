@@ -140,3 +140,5 @@ In this setup, the skill and the LLM only see the profile id `jsonbill`. They ne
 Mistermorph resolves the real secret from the environment when loading config, then injects it into `url_fetch`. This avoids exposing API keys in prompts, `SKILL.md`, tool parameters, or logs.
 
 At the same time, `auth_profiles` can define request boundaries. For example, `url_prefixes` limits which URL prefixes that profile can access, while `methods`, `follow_redirects`, and `deny_private_ips` further constrain its behavior.
+
+[Write a skill](/developers/skills)

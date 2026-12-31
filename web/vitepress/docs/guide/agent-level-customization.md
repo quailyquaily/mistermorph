@@ -1,9 +1,11 @@
 ---
-title: Agent-Level Customization
+title: Agent engine
 description: Low-level customization beyond integration runtime APIs.
 ---
 
-# Agent-Level Customization
+<span id="agent-level-customization"></span>
+
+# Agent engine
 
 Use this page when you need behavior not exposed by `integration.Runtime`.
 
@@ -25,12 +27,16 @@ import (
 )
 
 func main() {
-  client := uniai.New(uniai.Config{
+  client, err := uniai.New(uniai.Config{
     Provider: "openai",
     Endpoint: "https://api.openai.com",
     APIKey:   os.Getenv("OPENAI_API_KEY"),
     Model:    "gpt-5.4",
   })
+
+  if err != nil {
+    panic(err)
+  }
 
   reg := tools.NewRegistry() // minimal example: no tools
 
@@ -63,48 +69,16 @@ func main() {
 - inject extra LLM request params
 - customize tool success/fallback handling
 
-## Inject Prompt Blocks with `PromptSpec`
+<span id="inject-prompt-blocks-with-promptspec"></span><span id="replace-prompt-builder"></span><span id="other-low-level-hooks-options"></span>
 
-```go
-spec := agent.DefaultPromptSpec()
-spec.Blocks = append(spec.Blocks, agent.PromptBlock{
-  Content: "[[ Project Policy ]]\nAlways include trace_id in external API calls.",
-})
+## Prompts and hooks
 
-engine := agent.New(client, reg, agentCfg, spec)
-```
-
-## Replace Prompt Builder
-
-```go
-engine := agent.New(
-  client,
-  reg,
-  agentCfg,
-  spec,
-  agent.WithPromptBuilder(func(reg *tools.Registry, task string) string {
-    return "your fully custom system prompt"
-  }),
-)
-```
-
-## Other Low-Level Hooks & Options
-
-- `agent.WithHook(...)` (runs once per step before the LLM call)
-- `agent.WithToolHooks(...)` (pre/post tool execution hooks)
-- `agent.WithStopHook(...)` (inspect or reject final answers before returning)
-- `agent.WithEngineToolsConfig(...)` (`spawn` / `coder` availability, role sets, concurrency)
-- `agent.WithCodeMode(...)` and `agent.WithToolSearch(...)`
-- `agent.WithGuard(...)`
-- `agent.WithParamsBuilder(...)`
-- `agent.WithOnToolSuccess(...)`
-- `agent.WithFallbackFinal(...)`
-- `agent.WithPlanStepUpdate(...)`
+[Configure the prompt and intercept tool calls](/developers/agent/hooks) or [supply your own model client](/developers/agent/providers).
 
 ## Scope Boundary
 
-- custom tool registration: [Create Your Own AI Agent: Advanced](/guide/build-your-own-agent-advanced)
-- Telegram channel integration: [Create Your Own AI Agent: Advanced](/guide/build-your-own-agent-advanced)
+- custom tool registration: [Custom Go tools](/developers/agent/tools)
+- Telegram channel integration: [Channel integration](/developers/agent/channels)
 
 ## Recommendation
 

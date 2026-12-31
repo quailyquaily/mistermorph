@@ -1,6 +1,6 @@
 // The site's sidebar and interface strings. The site is in English only.
 
-const sidebar = [
+const guide = [
   {
     text: 'Getting Started',
     items: [
@@ -16,7 +16,6 @@ const sidebar = [
       { text: 'TODO and Heartbeat', link: '/guide/todo-and-heartbeat' },
       { text: 'Skills', link: '/guide/skills' },
       { text: 'Plugins', link: '/guide/plugins' },
-      { text: 'Built-in Tools', link: '/guide/built-in-tools' },
       { text: 'Commands', link: '/guide/runtime-commands' },
       { text: 'Subagents', link: '/guide/subagents' },
       { text: 'MCP', link: '/guide/mcp' },
@@ -24,18 +23,9 @@ const sidebar = [
     ]
   },
   {
-    text: 'Developer',
+    text: 'Reference',
     items: [
-      { text: 'Create Your Own AI Agent', link: '/guide/build-your-own-agent' },
-      { text: 'Create Your Own AI Agent: Advanced', link: '/guide/build-your-own-agent-advanced' },
-      { text: 'Connect a Console to Your Program', link: '/guide/connect-console' },
-      { text: 'Agent-Level Customization', link: '/guide/agent-level-customization' }
-    ]
-  },
-  {
-    text: 'References',
-    items: [
-      { text: 'Integration API', link: '/guide/integration-references' },
+      { text: 'Built-in Tools', link: '/guide/built-in-tools' },
       { text: 'Config Fields', link: '/guide/config-reference' },
       { text: 'Filesystem Roots', link: '/guide/filesystem-roots' },
       { text: 'Environment Variables', link: '/guide/env-vars-reference' },
@@ -52,12 +42,81 @@ const sidebar = [
   }
 ]
 
+const developers = [
+  {
+    text: 'Developers',
+    items: [
+      { text: 'Overview', link: '/developers/' },
+      { text: 'Schemas and downloads', link: '/developers/schemas' },
+      { text: 'Examples', link: '/developers/examples' }
+    ]
+  },
+  {
+    text: 'Runtime API',
+    items: [
+      { text: 'Quickstart', link: '/developers/runtime/start' },
+      { text: 'Authentication', link: '/developers/runtime/authentication' },
+      { text: 'HTTP API reference', link: '/developers/runtime/api/' },
+      { text: 'API data types', link: '/developers/runtime/api/types' },
+      { text: 'WebSocket', link: '/developers/runtime/websocket' }
+    ]
+  },
+  {
+    text: 'Agent Development',
+    items: [
+      { text: 'Getting started', link: '/guide/build-your-own-agent' },
+      { text: 'Embedding with Go', link: '/guide/build-your-own-agent-advanced' },
+      { text: 'Custom tools', link: '/developers/agent/tools' },
+      { text: 'Prompts and hooks', link: '/developers/agent/hooks' },
+      { text: 'Custom LLM providers', link: '/developers/agent/providers' },
+      { text: 'Agent engine', link: '/guide/agent-level-customization' },
+      { text: 'Channel integration', link: '/developers/agent/channels' },
+      { text: 'Connecting to Console', link: '/guide/connect-console' },
+      { text: 'Go API reference', link: '/guide/integration-references' }
+    ]
+  },
+  {
+    text: 'Plugin Development',
+    items: [
+      { text: 'Getting started', link: '/developers/plugins/start' },
+      { text: 'Manifest', link: '/developers/plugins/reference/manifest' },
+      { text: 'Host API', link: '/developers/plugins/host' },
+      { text: 'Hooks', link: '/developers/plugins/reference/hooks' },
+      { text: 'Tools', link: '/developers/plugins/reference/tools' },
+      { text: 'Services', link: '/developers/plugins/reference/services' },
+      { text: 'Channels', link: '/developers/plugins/reference/channels' },
+      { text: 'Memory', link: '/developers/plugins/reference/memory' },
+      { text: 'Canvas', link: '/developers/plugins/reference/canvas' },
+      { text: 'Orchestration', link: '/developers/plugins/reference/orchestration' },
+      { text: 'Roles and jobs', link: '/developers/plugins/reference/roles' },
+      { text: 'MCP servers', link: '/developers/plugins/reference/mcp' },
+      { text: 'Lifecycle', link: '/developers/plugins/reference/lifecycle' },
+      { text: 'Validation', link: '/developers/plugins/reference/validation' }
+    ]
+  },
+  {
+    text: 'Skill Development',
+    items: [{ text: 'Writing a skill', link: '/developers/skills' }]
+  }
+]
+
+export const documentationSections = [...guide, ...developers]
+
+// Keep the published Go guide URLs while showing developer navigation on them.
+const sidebar = {
+  '/developers/': developers,
+  ...Object.fromEntries(developers.flatMap(group => group.items)
+    .filter(item => item.link.startsWith('/guide/')).map(item => [item.link, developers])),
+  '/guide/': guide
+}
+
 export function createThemeConfig(editLinkPattern: string) {
   return {
     nav: [
       { text: 'Home', link: '/' },
-      { text: 'Overview', link: '/guide/overview' },
-      { text: 'Developer', link: '/guide/build-your-own-agent' }
+      { text: 'Guide', link: '/guide/overview' },
+      { text: 'Developers', link: '/developers/' },
+      { text: 'Reference', link: '/guide/config-reference' }
     ],
     sidebar,
     docFooter: { prev: 'Previous', next: 'Next' },

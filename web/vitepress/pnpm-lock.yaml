@@ -11,6 +11,9 @@ importers:
 
   .:
     devDependencies:
+      js-yaml:
+        specifier: 3.14.2
+        version: 3.14.2
       vitepress:
         specifier: 1.6.4
         version: 1.6.4(@algolia/client-search@5.49.2)(@types/node@26.6.12)(postcss@8.5.8)(qrcode@1.5.4)(search-insights@2.17.3)

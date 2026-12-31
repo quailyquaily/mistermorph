@@ -74,6 +74,8 @@ CLI modes and configuration details: [docs/modes.md](docs/modes.md), [docs/confi
 
 Online docs site: [docs.mistermorph.com](https://docs.mistermorph.com) (source in [web/vitepress/](web/vitepress/README.md))
 
+[Developers](https://docs.mistermorph.com/developers/) covers the Runtime API, Go embedding, plugins, skills and downloadable schemas.
+
 Start here:
 
 - [Desktop & Mobile Apps](docs/app.md)

@@ -20,6 +20,7 @@ Mister Morph is an AI agent runtime available in three primary forms:
 - Get running on the command line: [Quickstart (CLI)](/guide/quickstart-cli)
 - Operate Web Console and messaging channels: [Runtime Modes](/guide/runtime-modes)
 - Delegate work to sub-agents and coding CLIs (`codex`, `claude`, `agy`, `grok`): [Subagents](/guide/subagents)
+- [Developers](/developers/) covers the Runtime API, plugins, skills, Go embedding and schemas.
 - Embed Mister Morph in a Go project: [Create Your Own AI Agent](/guide/build-your-own-agent) and [Connect a Console to Your Program](/guide/connect-console)
 - Configure models, secrets, and guard rails: [Config Patterns](/guide/config-patterns) and [Security and Guard](/guide/security-and-guard)
 - Browse repository architecture, channel, and release guides: [Repository Docs Map](/guide/docs-map)
