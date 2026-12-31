@@ -74,3 +74,13 @@ Compatibility gaps:
 FT15/FT16 prerequisite: satisfied downstream - neither path asserts *openai.Error, unwraps to an SDK cause, or reads a live response; tests use nil Err. Follow-ups when uniai drops SDK: local struct for that test chunk type; hand-rolled transports must keep filling Body/Code/Param/RetryAfter.
 
 Written outside worktree/TMPDIR (other than installs/caches): coder memory note ft411-uniai-http-errors.md and its MEMORY.md line under ~/.claude/projects/.../factory build clone memory/.
+
+## factory · review · 2026-12-31 09:36
+head: 69d48a0b2ed38e8d6ea678ef745e1e5bf4bbefef
+verdict: fix
+fix:
+- [P1] providers/xaioauth/client.go:128: chatWithToken passes req.DebugFn through unchanged, so simulated 403/404/429 upstream messages reach debug labels openai.responses.response, openai.responses.response.raw_text and openai_resp.chat.error and can be written to files by the request inspector. Redaction must cover debug output, not only the error finally returned.
+- [P1] providers/xaioauth/client.go:157: a stream error event mapped to *chat.HTTPError with StatusCode == 0 is returned verbatim by sanitizeInferenceResultError, and a simulated SSE error put the upstream sensitive message directly in the Chat error. A structured HTTPError with no status must also be sanitised, while preserving cancellation/timeout semantics of plain errors.
+notes:
+- [P3] internal/plugins/plugins_test.go:1120: on 31 December two extra badges unlock (4 of 64, expected 2); reproduced on origin/master, unrelated to this branch.
+- Tests: gofmt and go vet clean; go test ./providers/uniai ./providers/xaioauth ./llm ./internal/modelslibrary pass; full go test ./... fails only TestAchievementsHook above. Root and both demo modules are tidy-clean against v0.1.95. Installs: none. Not checked: no live provider calls or real OAuth credentials.
