@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  FT351 SPIKE PROBE. NOT BUILT, NOT SIGNED, NOT SHIPPED. See ../README.md.
+  What the extension is signed with, besides what its provisioning profile adds (its application
+  identifier and team). The group is PROPOSED: it is not registered in the Apple account, and the
+  app needs the same entitlement with the same group. With nsh the same value goes in nsh.json
+  (ios.extensions[].entitlements); this file is for a build that signs without nsh.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.application-groups</key>
+  <array>
+    <string>group.com.mistermorph.console</string>
+  </array>
+</dict>
+</plist>

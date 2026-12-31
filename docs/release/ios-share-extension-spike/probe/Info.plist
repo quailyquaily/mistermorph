@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  FT351 SPIKE PROBE. NOT BUILT, NOT SIGNED, NOT SHIPPED. See ../README.md.
+  The Info.plist of the dummy Share Extension's bundle (MorphShareProbe.appex). Written by hand on
+  Linux and never validated: Xcode adds keys of its own to an extension it builds (DTPlatformName,
+  DTSDKName and the like), and whether App Store Connect takes a bundle without them is not known.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Morph</string>
+  <key>CFBundleExecutable</key>
+  <string>MorphShareProbe</string>
+  <!-- It must start with the app's id (nsh.json "id"): nsh refuses one that does not. -->
+  <key>CFBundleIdentifier</key>
+  <string>com.mistermorph.console.share</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>MorphShareProbe</string>
+  <key>CFBundlePackageType</key>
+  <string>XPC!</string>
+  <!-- Placeholders: an extension's version and build must match its app's. -->
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>CFBundleSupportedPlatforms</key>
+  <array>
+    <string>iPhoneOS</string>
+  </array>
+  <key>MinimumOSVersion</key>
+  <string>15.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionAttributes</key>
+    <dict>
+      <!-- One web address, or text. No files, images or media: those keys are left out. -->
+      <key>NSExtensionActivationRule</key>
+      <dict>
+        <key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
+        <integer>1</integer>
+        <key>NSExtensionActivationSupportsText</key>
+        <true/>
+      </dict>
+    </dict>
+    <key>NSExtensionPointIdentifier</key>
+    <string>com.apple.share-services</string>
+    <!-- <Swift module>.<class>: the module is the name given to swiftc (-module-name). -->
+    <key>NSExtensionPrincipalClass</key>
+    <string>MorphShareProbe.ShareViewController</string>
+  </dict>
+</dict>
+</plist>
