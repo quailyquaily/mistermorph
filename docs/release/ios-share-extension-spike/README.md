@@ -101,6 +101,8 @@ Adding either block to `web/console-nsh/nsh.json` on `master` would break every 
 
 When `nsh.json` lists extensions, the script also checks the built app: `PlugIns/` holds that many `.appex` bundles, each passes `codesign --verify --strict`, and each has an `embedded.mobileprovision`. With no `ios.extensions`, as today, this check does not run.
 
+The check counts and verifies; it does not identify. An equal count does not show that the embedded `.appex` is the expected extension, that its profile is the one for its identifier, or that either bundle carries the App Group. Only the inspection of the IPA in [Owner steps, 4](#4-first-signed-build-no-upload) shows that, and Q1 needs it whatever this check says.
+
 This was exercised on Linux with stand-ins for `uname`, `sips`, `nsh`, `plutil`, `codesign` and `rustup`: one profile, two profiles, no profile, a missing profile file, and the three outcomes of the extension check. It has not run on macOS since the change.
 
 ## Q2 Handoff
@@ -189,7 +191,7 @@ Expected, to be confirmed:
 - With the activation rule above, Morph appears in the share sheet for one web address (Safari's Share) and for selected text. It does not appear for files, photos or several addresses.
 - The extension stages the content and completes. iOS does not switch to Morph. The user goes back to Morph by hand, and the FT410 check on return to the front puts the share in the composer.
 - The extension's last screen must say that the content is staged and where to go next. The probe uses: **"Staged in Morph — switch back to Morph to send"**. It must never say "sent": nothing is sent until the user presses Send in the app.
-- When staging fails (no container, a full disk), the extension says so and does not claim success.
+- When staging fails (no container, a full disk) or nothing readable came (the attachment could not be read and there was no text or title), the extension says so and does not claim success. The probe writes `ready` only after it kept a `text` or a `subject`.
 
 ## Owner steps
 
@@ -239,15 +241,42 @@ On the branch, and only there:
    ```
 
    These flags were not run. `_NSExtensionMain` as the entry point and `-application-extension` are the usual way to build an extension without Xcode. If nsh does not set the extension's version (NSH DOCS 0.12 says it does), set `CFBundleShortVersionString` and `CFBundleVersion` here to the app's.
-4. Decode the second profile in **Set up iOS signing**, and pass both in **Build Morph.ipa**:
+4. Give the job the extension's profile, in three places of `.github/workflows/build_ios.yml`. A shell variable set in one step is gone in the next: each step runs in a shell of its own, and only what a step writes to `$GITHUB_ENV` reaches the steps after it. That is how the app's profile already travels (`IOS_PROFILE_PATH`), and the extension's goes the same way as `IOS_EXTENSION_PROFILE_PATH`. Untested, like the rest of this section.
 
-   ```bash
-   ext_profile="${RUNNER_TEMP}/MorphShare.mobileprovision"
-   printf '%s' "${IOS_EXTENSION_PROVISIONING_PROFILE_BASE64}" | base64 --decode > "${ext_profile}"
+   1. Map the secret in the job's `env`, beside the other `IOS_*` lines. A secret that is not mapped is an empty string in every step:
 
-   web/console-nsh/scripts/build-ios.sh --sign "${CODESIGN_IDENTITY}" \
-     --profile "${IOS_PROFILE_PATH}" --profile "${ext_profile}" --out dist/Morph.ipa
-   ```
+      ```yaml
+      IOS_EXTENSION_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_EXTENSION_PROVISIONING_PROFILE_BASE64 }}
+      ```
+
+      Add the name to the list in **Check the iOS signing secrets** too, so a run without the secret warns and builds nothing, as it does for the others:
+
+      ```bash
+      for name in IOS_CERTIFICATE_BASE64 IOS_CERTIFICATE_PASSWORD IOS_CODESIGN_IDENTITY \
+        IOS_PROVISIONING_PROFILE_BASE64 IOS_EXTENSION_PROVISIONING_PROFILE_BASE64 \
+        IOS_APP_STORE_APP_ID IOS_API_KEY_BASE64 IOS_API_KEY_ID \
+        APPLE_API_ISSUER_ID; do
+      ```
+
+   2. In **Set up iOS signing**, after the lines that write `IOS_PROFILE_PATH`, decode the second profile, stop if it came out empty, and write its path to `$GITHUB_ENV`:
+
+      ```bash
+      ext_profile="${RUNNER_TEMP}/MorphShare.mobileprovision"
+      printf '%s' "${IOS_EXTENSION_PROVISIONING_PROFILE_BASE64}" | base64 --decode > "${ext_profile}"
+      test -s "${ext_profile}" || { echo "::error::the extension's provisioning profile is empty"; exit 1; }
+      echo "IOS_EXTENSION_PROFILE_PATH=${ext_profile}" >> "${GITHUB_ENV}"
+      ```
+
+   3. In **Build Morph.ipa**, pass both profiles, reading the second from the environment (`ext_profile` does not exist in this step). The two guards stop the build when the path is unset or the file is empty, so `build-ios.sh` never gets an empty `--profile`:
+
+      ```bash
+      : "${IOS_EXTENSION_PROFILE_PATH:?not set: Set up iOS signing did not write it to GITHUB_ENV}"
+      test -s "${IOS_EXTENSION_PROFILE_PATH}"
+      web/console-nsh/scripts/build-ios.sh --sign "${CODESIGN_IDENTITY}" \
+        --profile "${IOS_PROFILE_PATH}" --profile "${IOS_EXTENSION_PROFILE_PATH}" --out dist/Morph.ipa
+      ```
+
+      The app's own profile is passed as today. The rest of the step (the checksum line) stays.
 
 ### 4. First signed build: no upload
 
@@ -295,7 +324,7 @@ done
 plutil -extract NSExtension xml1 -o - "$appex/Info.plist"
 ```
 
-Q1's first half passes when all five hold. Record the job's URL and the output in the evidence table.
+Q1's first half passes when all five hold, read for each bundle by itself: the extension's identifier is `com.mistermorph.console.share`, its profile is the one for that identifier, and the App Group is in the signed entitlements of both. `build-ios.sh` passing its own check (a count of `.appex` bundles, a valid signature, a profile present) is not one of the five and does not stand in for them. Record the job's URL and the output in the evidence table.
 
 ### 5. Install: TestFlight, internal testers only
 
@@ -319,7 +348,7 @@ Fill in the right-hand column from real runs. "Pending" means no evidence exists
 
 | Slot | What counts | State |
 | --- | --- | --- |
-| Q1-a Embedded and signed | The five inspection results of step 4, with the job's URL | **Pending.** Blocked: no extension App ID, App Group or second profile (unverified in the Apple account); the workflow passes one profile; no macOS here. |
+| Q1-a Embedded and signed | The five inspection results of step 4, with the job's URL | **Pending.** Blocked: the extension App ID, App Group and second profile are not known to exist (the Apple account was not checked); the workflow maps no extension secret and passes one profile; no macOS here. |
 | Q1-b Installs | The TestFlight build installed on a device | **Pending.** Blocked on Q1-a and an upload. |
 | Q2 App Group read | A share staged by the extension shown in Morph's composer, read through `morph.share.pending` | **Pending.** Blocked: no iOS native reader, and how to attach one is open. |
 | Q3-a Share sheet offers Morph | Observed for a web address and for text, and not for a photo | **Pending.** Blocked: no device or simulator. |

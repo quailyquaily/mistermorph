@@ -109,6 +109,8 @@ codesign --verify --strict "$bundle"
 # App extensions (nsh.json's ios.extensions; none today, and then nothing is asked here): nsh
 # copies each into PlugIns/ and signs it with the profile for its identifier before the app. One
 # that is missing, unsigned or without its profile would only show at the upload, or on a device.
+# This counts and verifies, no more: it does not show that an .appex is the expected extension or
+# what it is entitled to. Inspect the IPA for that (docs/release/ios-share-extension-spike).
 extensions=$(node -e 'const e = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).ios?.extensions; console.log(Array.isArray(e) ? e.length : 0)' "$app/nsh.json")
 if [[ "$extensions" -gt 0 ]]; then
   appexes=()
