@@ -1,47 +1,53 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 3 with the agent | 384 done | 114 sent back
-Drawn Dec 31, 04:46 | https://github.com/quailyquaily/mistermorph
+5 at your gates | 2 with the agent | 384 done | 117 sent back
+Drawn Dec 31, 09:08 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (5)                                 never built
+BACKLOG (4)                                 never built
     FT351    5d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
     FT352    5d  iOS share extension: receive URLs and text into a new topic or
                  Solo
-    FT359    4d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
-                 execution path
-    FT406    8h  Recheck YAML and WebSocket dependencies after upstream uniai
+    FT406   12h  Recheck YAML and WebSocket dependencies after upstream uniai
                  changes
-    FT407    8h  Evaluate optional terminal syntax highlighting for headless
+    FT407   12h  Evaluate optional terminal syntax highlighting for headless
                  builds
 
-NEW (3)                                     avg stay 2h
-    FT402    1h  Replace native Go WeChat runtime and login endpoints with
-                 built-in channel-wechat JS plugin
-    FT403   45m  Replace native Go Mixin runtime with built-in channel-mixin JS
-                 plugin
-    FT400   13m  Replace native Go Lark/Feishu runtime with built-in
-                 channel-lark JS plugin and drop oapi-sdk-go (round 2)
+NEW (1)                                     avg stay 2h
+    FT411   14m  Upgrade uniai and migrate parameter recovery and xAI OAuth to
+                 chat.HTTPError
 
-REVIEW (0)                                  avg stay 31m
-    Nothing here
+REVIEW (1)                                  avg stay 31m
+    FT410    1m  iOS share: JS receiving side for a future native share target
+                 (no native code)
+                 ! Check the file: a section heading not in the form ## name ·
+                   YYYY-MM-DD HH:MM
 
-READY (2) [!]                               avg stay 5h
-  * FT405   30m  Remove stale WebP wrapper dependencies from Go demos after
+READY (5) [!]                               avg stay 5h
+  * FT405    4h  Remove stale WebP wrapper dependencies from Go demos after
                  FT391
                  > Check, then ship
-  * FT401    1m  Replace native Go LINE runtime with built-in channel-line JS
+  * FT401    4h  Replace native Go LINE runtime with built-in channel-line JS
                  webhook plugin (round 2)
+                 > Check, then ship
+  * FT402    3h  Replace native Go WeChat runtime and login endpoints with
+                 built-in channel-wechat JS plugin (round 2)
+                 > Check, then ship
+  * FT403    1h  Replace native Go Mixin runtime with built-in channel-mixin JS
+                 plugin (round 2)
+                 > Check, then ship
+  * FT400    1h  Replace native Go Lark/Feishu runtime with built-in
+                 channel-lark JS plugin and drop oapi-sdk-go (round 3)
                  > Check, then ship
 
 DONE (384)
-    FT404    6h  Remove goutils from provider options while preserving caller
+    FT404   10h  Remove goutils from provider options while preserving caller
                  data
-    FT408    6h  Passive Claude quota stream refresh and non-destructive window
+    FT408   10h  Passive Claude quota stream refresh and non-destructive window
                  merging
-    FT409    6h  Harden server-side Git execution and gate untrusted managed
+    FT409   10h  Harden server-side Git execution and gate untrusted managed
                  worktrees
-    FT391    7h  Replace native Go Telegram runtime with built-in
+    FT391   11h  Replace native Go Telegram runtime with built-in
                  channel-telegram JS plugin (round 3)
     ... 380 more in .factory/done/
 
