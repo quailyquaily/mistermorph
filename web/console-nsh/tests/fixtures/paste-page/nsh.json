@@ -4,5 +4,10 @@
   },
   "web": {
     "host": "./host.js"
+  },
+  "resolve": {
+    "alias": {
+      "morph-share-probe": "../../../lib/shareProbeStandIn.ts"
+    }
   }
 }

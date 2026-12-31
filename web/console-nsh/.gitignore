@@ -10,3 +10,6 @@ dist/
 /tests/fixtures/paste-page/host.js
 # The nsh-extra crate as `nsh check` and `nsh test` build it (nsh 0.8).
 /target/
+# The iOS share probe's build (docs/release/ios-share-extension-spike): the extension the workflow
+# compiles and the reader scripts/build-ios.sh copies in, on the runner only.
+/ios-spike/

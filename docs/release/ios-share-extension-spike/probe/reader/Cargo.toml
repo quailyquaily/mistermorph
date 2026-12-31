@@ -1,0 +1,23 @@
+# The FT352 probe's reader: an nshm (an ordinary crate with a `#[native_module]` entry) the iOS
+# probe build links into the app's runner, so the app's own JS can read what the share extension
+# staged in the App Group container. Not a dependency of the app's nsh.json: only the probe build
+# adds it (web/console-nsh/scripts/build-ios.sh, with IOS_SHARE_PROFILE_PATH set). See ../../README.md.
+[package]
+name = "morph-share-probe"
+description = "FT352 probe: reads the text and links the Morph share extension staged in the App Group container."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+keywords = ["nshm"]
+
+# Not a member of any workspace above it (the probe build copies the crate into the app's tree).
+[workspace]
+
+[dependencies]
+nsh-core = "0.10.1"
+
+# The App Group container's path, which only the system tells.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSFileManager", "NSString", "NSURL"] }
