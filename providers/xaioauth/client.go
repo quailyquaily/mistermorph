@@ -83,8 +83,8 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 		return llm.Result{}, err
 	}
 	result, err := c.chatWithToken(ctx, req, token.AccessToken)
-	if !isUnauthorized(err) {
-		return sanitizeInferenceResultError(result, err, req.Model)
+	if !errors.Is(err, ErrUnauthorized) {
+		return result, err
 	}
 
 	refreshed, refreshErr := xaiauth.RefreshRejectedToken(
@@ -99,15 +99,18 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 		}
 		return llm.Result{}, fmt.Errorf("%w; refresh failed: %v", ErrUnauthorized, refreshErr)
 	}
-	result, err = c.chatWithToken(ctx, req, refreshed.AccessToken)
-	if isUnauthorized(err) {
-		return llm.Result{}, ErrUnauthorized
-	}
-	return sanitizeInferenceResultError(result, err, req.Model)
+	// A second 401 comes back as ErrUnauthorized and is not refreshed again.
+	return c.chatWithToken(ctx, req, refreshed.AccessToken)
 }
 
+// chatWithToken runs one inference request. Nothing the service wrote about a failure leaves it:
+// the error it returns is already sanitised (sanitizeInferenceResultError), the debug output of
+// the request goes through a debugGate, and stream events carry model output only (llm.StreamEvent
+// has no error field; a stream that fails ends in the returned error).
 func (c *Client) chatWithToken(ctx context.Context, req llm.Request, accessToken string) (llm.Result, error) {
 	req.OnStream = withoutStreamCost(req.OnStream)
+	gate := newDebugGate(req.DebugFn)
+	req.DebugFn = gate.debugFn()
 
 	base, err := uniaiProvider.New(uniaiProvider.Config{
 		Provider:           "openai_resp",
@@ -125,39 +128,74 @@ func (c *Client) chatWithToken(ctx context.Context, req llm.Request, accessToken
 	if err != nil {
 		return llm.Result{}, err
 	}
-	return base.Chat(ctx, req)
+	result, err := base.Chat(ctx, req)
+	result, err = sanitizeInferenceResultError(result, err, req.Model)
+	gate.finish(err)
+	return result, err
 }
 
-// inferenceHTTPStatus returns the HTTP status the inference request was answered with. It comes
-// from the uniai HTTP error in err's chain, read by its fields alone: its cause and its body stay
-// out of what this package returns. The inner client drops that error when its text held the
-// access token, and keeps the status it saw as metadata; that status counts the same. An error
-// without a status (a transport failure, an error event of a stream) is not an HTTP answer.
-func inferenceHTTPStatus(err error) (status int, httpErr *uniaichat.HTTPError, ok bool) {
-	if errors.As(err, &httpErr) && httpErr != nil && httpErr.StatusCode > 0 {
-		return httpErr.StatusCode, httpErr, true
+// errUpstreamFailure stands for an error the service reported without an HTTP status: an error
+// event of a stream, or a response that ended as failed.
+var errUpstreamFailure = errors.New("xAI OAuth inference failed: the service reported an error while answering")
+
+// unstructuredUpstreamErrors are the starts of uniai's Responses errors that quote text the service
+// wrote and are not a chat.HTTPError: a response whose status is "failed", and the error event of
+// a stream once the inner client has replaced it (it does when the text held the access token,
+// which leaves the rest of the message in place).
+var unstructuredUpstreamErrors = []string{
+	"openai responses failed",
+	"openai responses stream error",
+}
+
+// upstreamFailure tells whether err is something the service answered, as opposed to a failure on
+// this side (a cancelled or expired context, a transport error, a request that was never sent),
+// and returns its HTTP status, 0 when it has none. It reads the uniai HTTP error in err's chain by
+// its fields alone: its cause and its body stay out of what this package returns. The inner client
+// drops that error when its text held the access token, and keeps the status it saw as metadata;
+// that status counts the same.
+func upstreamFailure(err error) (status int, httpErr *uniaichat.HTTPError, ok bool) {
+	if err == nil {
+		return 0, nil, false
 	}
-	if meta, found := llm.ExtractHTTPErrorMeta(err); found && meta.StatusCode > 0 {
-		return meta.StatusCode, nil, true
+	if errors.As(err, &httpErr) && httpErr != nil {
+		status, ok = httpErr.StatusCode, true
+	} else {
+		httpErr = nil
 	}
-	return 0, nil, false
+	if status <= 0 {
+		status = 0
+		if meta, found := llm.ExtractHTTPErrorMeta(err); found && meta.StatusCode > 0 {
+			status, ok = meta.StatusCode, true
+		}
+	}
+	if !ok {
+		text := err.Error()
+		for _, prefix := range unstructuredUpstreamErrors {
+			if strings.Contains(text, prefix) {
+				ok = true
+				break
+			}
+		}
+	}
+	return status, httpErr, ok
 }
 
-func isUnauthorized(err error) bool {
-	status, _, ok := inferenceHTTPStatus(err)
-	return ok && status == http.StatusUnauthorized
-}
-
+// sanitizeInferenceResultError turns what the inner client returned into what this package may
+// return. An error the service answered with is replaced by one written here, which keeps the
+// status, the wait of a rate limit and the model name, and none of the service's text. Any other
+// error is passed on as it is, so that errors.Is still finds a cancelled or expired context.
 func sanitizeInferenceResultError(result llm.Result, err error, model string) (llm.Result, error) {
 	result.Usage.Cost = nil
 	if err == nil {
 		return result, nil
 	}
-	status, httpErr, ok := inferenceHTTPStatus(err)
+	status, httpErr, ok := upstreamFailure(err)
 	if !ok {
 		return llm.Result{}, err
 	}
 	switch status {
+	case 0:
+		return llm.Result{}, errUpstreamFailure
 	case http.StatusUnauthorized:
 		return llm.Result{}, ErrUnauthorized
 	case http.StatusForbidden:

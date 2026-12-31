@@ -564,7 +564,7 @@ func TestSanitizeInferenceErrorIncludesSafeActionableDetails(t *testing.T) {
 	}
 }
 
-func TestIsUnauthorizedReadsWrappedHTTPError(t *testing.T) {
+func TestUnauthorizedIsReadFromWrappedHTTPError(t *testing.T) {
 	tests := []struct {
 		name string
 		err  error
@@ -581,20 +581,23 @@ func TestIsUnauthorizedReadsWrappedHTTPError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := isUnauthorized(tt.err); got != tt.want {
-				t.Fatalf("isUnauthorized() = %v, want %v", got, tt.want)
+			_, err := sanitizeInferenceResultError(llm.Result{}, tt.err, "grok-special")
+			if got := errors.Is(err, ErrUnauthorized); got != tt.want {
+				t.Fatalf("sanitised error = %v, is ErrUnauthorized = %v, want %v", err, got, tt.want)
 			}
 		})
 	}
 }
 
-// An error event of a stream is an HTTP error without a status: it is passed on as it is, like
-// any error that is not an HTTP answer.
-func TestSanitizeInferenceErrorPassesOnErrorsWithoutStatus(t *testing.T) {
+// An error that is not an answer of the service is passed on as it is: a deadline and a cancelled
+// context stay what they are to errors.Is.
+func TestSanitizeInferenceErrorPassesOnLocalErrors(t *testing.T) {
 	for _, cause := range []error{
-		fmt.Errorf("openai responses stream error: %w", &uniaichat.HTTPError{Provider: "openai_resp", Code: "server_error", Message: "overloaded"}),
 		context.DeadlineExceeded,
+		context.Canceled,
+		fmt.Errorf("Post %q: %w", "https://api.x.ai/v1/responses", context.DeadlineExceeded),
 		errors.New("dial tcp: connection refused"),
+		llm.WrapHTTPError(errors.New("connection reset"), "", llm.HTTPErrorMeta{RetryAfter: "3"}),
 	} {
 		cost := llm.UsageCost{Total: 1}
 		result, err := sanitizeInferenceResultError(llm.Result{Usage: llm.Usage{Cost: &cost}}, cause, "grok-special")
@@ -605,6 +608,66 @@ func TestSanitizeInferenceErrorPassesOnErrorsWithoutStatus(t *testing.T) {
 			t.Fatal("cost was kept")
 		}
 	}
+}
+
+// An error the service reported without an HTTP status (an error event of a stream, a response
+// that ended as failed) is replaced like one with a status: nothing of its text is returned.
+func TestSanitizeInferenceErrorReplacesUpstreamErrorsWithoutStatus(t *testing.T) {
+	const secret = "stream-secret-4410"
+	tests := []struct {
+		name  string
+		cause error
+	}{
+		{
+			name: "stream error event",
+			cause: fmt.Errorf("openai responses stream error: %w", &uniaichat.HTTPError{
+				Provider: "openai_resp",
+				Code:     "code-" + secret,
+				Param:    "param-" + secret,
+				Message:  "overloaded " + secret,
+				Body:     []byte("body " + secret),
+			}),
+		},
+		{
+			name:  "http error alone, without a cause",
+			cause: &uniaichat.HTTPError{Code: "server_error", Message: "overloaded " + secret},
+		},
+		{
+			name:  "stream error event the inner client replaced",
+			cause: errors.New("openai responses stream error: openai_resp: overloaded " + secret + " for Bearer [redacted]"),
+		},
+		{
+			name:  "failed response",
+			cause: errors.New("openai responses failed: " + secret),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cost := llm.UsageCost{Total: 1}
+			result, err := sanitizeInferenceResultError(llm.Result{Text: "partial", Usage: llm.Usage{Cost: &cost}}, tt.cause, "grok-special")
+			if !errors.Is(err, errUpstreamFailure) {
+				t.Fatalf("error = %v, want the generic upstream failure", err)
+			}
+			if result.Text != "" || result.Usage.Cost != nil {
+				t.Fatalf("result = %+v, want it empty", result)
+			}
+			for _, leaked := range []string{secret, "overloaded", "server_error", "code-", "param-"} {
+				if strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), leaked) {
+					t.Fatalf("error leaks %q: %q", leaked, err)
+				}
+			}
+			var httpErr *uniaichat.HTTPError
+			if errors.As(err, &httpErr) {
+				t.Fatal("the upstream HTTP error is still reachable from the returned error")
+			}
+		})
+	}
+	t.Run("a status seen on the wire still decides", func(t *testing.T) {
+		cause := llm.WrapHTTPError(&uniaichat.HTTPError{Message: secret}, "", llm.HTTPErrorMeta{StatusCode: http.StatusForbidden})
+		if _, err := sanitizeInferenceResultError(llm.Result{}, cause, "grok-special"); !errors.Is(err, ErrEntitlement) {
+			t.Fatalf("error = %v, want ErrEntitlement", err)
+		}
+	})
 }
 
 // A 401 whose body repeats the bearer token reaches this package without the HTTP error (the
@@ -675,12 +738,15 @@ func TestClientRefreshesAfterUnauthorizedThatEchoesTheToken(t *testing.T) {
 	alwaysReject = true
 	inferenceCount.Store(0)
 	refreshCount.Store(0)
+	debug := &debugRecorder{}
 	_, err = newClient().Chat(context.Background(), llm.Request{
 		Messages: []llm.Message{{Role: "user", Content: "hello"}},
+		DebugFn:  debug.record,
 	})
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("Chat() error = %v, want ErrUnauthorized", err)
 	}
+	debug.assertWithheld(t, 2, "upstream-detail", "access-", "refresh-", "invalid_token")
 	if strings.Contains(err.Error(), "access-") || strings.Contains(err.Error(), "upstream-detail") {
 		t.Fatalf("error leaks the response: %q", err)
 	}
@@ -778,24 +844,220 @@ func TestClientMapsUpstreamResponsesWithoutLeakingThem(t *testing.T) {
 			want:   []string{`"grok-special"`, "available model"},
 		},
 	}
+	type mode struct {
+		name   string
+		stream bool
+	}
+	for _, tt := range tests {
+		for _, m := range []mode{{name: "plain"}, {name: "streamed", stream: true}} {
+			t.Run(tt.name+"/"+m.name, func(t *testing.T) {
+				now := time.Date(2026, 7, 29, 6, 0, 0, 0, time.UTC)
+				stateDir := writeUsableToken(t, now, "access-secret", "refresh-secret")
+				var inferenceCount atomic.Int32
+				handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					inferenceCount.Add(1)
+					for k, v := range tt.header {
+						w.Header().Set(k, v)
+					}
+					w.WriteHeader(tt.status)
+					writeJSON(w, map[string]any{
+						"error": map[string]any{
+							"message": "refused " + bodySecret + " for " + r.Header.Get("Authorization"),
+							"type":    "some_error",
+							"code":    "code-" + bodySecret,
+						},
+					})
+				})
+				testhttp.WithDefaultTransport(t, handler)
+
+				client := New(Config{
+					StateDir: stateDir,
+					Model:    "grok-special",
+					OAuth: xaiauth.OAuthConfig{
+						ClientID: "mistermorph-test-client",
+						Scope:    testOAuthScope,
+						Now:      func() time.Time { return now },
+					},
+				})
+				debug := &debugRecorder{}
+				req := llm.Request{
+					Messages: []llm.Message{{Role: "user", Content: "hello"}},
+					DebugFn:  debug.record,
+				}
+				var events []llm.StreamEvent
+				if m.stream {
+					req.OnStream = func(event llm.StreamEvent) error {
+						events = append(events, event)
+						return nil
+					}
+				}
+				result, err := client.Chat(context.Background(), req)
+				if err == nil {
+					t.Fatal("Chat() error = nil")
+				}
+				if len(events) != 0 {
+					t.Fatalf("stream events = %#v, want none for a refused request", events)
+				}
+				debug.assertWithheld(t, 1, bodySecret, "access-secret", "refresh-secret", "refused", "some_error")
+				if got := inferenceCount.Load(); got != 1 {
+					t.Fatalf("inference count = %d, want 1 (no refresh, no retry)", got)
+				}
+				if result.Usage.Cost != nil {
+					t.Fatalf("cost = %+v, want none", result.Usage.Cost)
+				}
+				for _, want := range tt.want {
+					if !strings.Contains(err.Error(), want) {
+						t.Fatalf("error = %q, want %q", err, want)
+					}
+				}
+				if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
+					t.Fatalf("error = %v, want %v", err, tt.wantIs)
+				}
+				for _, secret := range []string{bodySecret, "access-secret", "refresh-secret", "refused"} {
+					if strings.Contains(err.Error(), secret) {
+						t.Fatalf("error leaks %q: %q", secret, err)
+					}
+				}
+				if strings.Contains(err.Error(), "retry after") != (len(tt.want) > 1 && strings.Contains(tt.want[1], "retry after")) {
+					t.Fatalf("error = %q, retry advice does not match the response", err)
+				}
+			})
+		}
+	}
+}
+
+// debugRecorder keeps what a request wrote to its debug callback.
+type debugRecorder struct {
+	entries []heldDebug
+}
+
+func (d *debugRecorder) record(label, payload string) {
+	d.entries = append(d.entries, heldDebug{label: label, payload: payload})
+}
+
+func (d *debugRecorder) labels() []string {
+	out := make([]string, 0, len(d.entries))
+	for _, entry := range d.entries {
+		out = append(out, entry.label)
+	}
+	return out
+}
+
+// assertWithheld checks the debug output of a call that failed: it holds the requests that were
+// sent as they were, a placeholder under each label of the failed responses, and none of leaked.
+func (d *debugRecorder) assertWithheld(t *testing.T, wantRequests int, leaked ...string) {
+	t.Helper()
+	requests, withheld := 0, 0
+	for _, entry := range d.entries {
+		for _, text := range leaked {
+			if strings.Contains(entry.payload, text) || strings.Contains(entry.label, text) {
+				t.Fatalf("debug output %q leaks %q: %s", entry.label, text, entry.payload)
+			}
+		}
+		if strings.HasSuffix(entry.label, ".request") {
+			requests++
+			if !strings.Contains(entry.payload, `"model"`) {
+				t.Fatalf("request debug output was not passed on: %s", entry.payload)
+			}
+			continue
+		}
+		if !strings.Contains(entry.payload, `"withheld"`) {
+			t.Fatalf("debug output %q of a failed request was passed on: %s", entry.label, entry.payload)
+		}
+		withheld++
+	}
+	if requests != wantRequests {
+		t.Fatalf("debug labels = %v, want %d request(s)", d.labels(), wantRequests)
+	}
+	// The inner layers report a failure under the response label and the error label at least.
+	if withheld < 2*wantRequests {
+		t.Fatalf("debug labels = %v, want the failure reported (as placeholders)", d.labels())
+	}
+	joined := strings.Join(d.labels(), " ")
+	for _, label := range []string{"openai.responses.response", "openai_resp.chat.error"} {
+		if !strings.Contains(joined, label) {
+			t.Fatalf("debug labels = %v, want %q among them", d.labels(), label)
+		}
+	}
+}
+
+// The service can fail after it answered 200: with an error event in the stream, or with a
+// response that ends as failed. Neither has an HTTP status, and what the service wrote reaches
+// neither the returned error, nor the debug output, nor the stream handler.
+func TestClientHidesUpstreamErrorsWithoutStatus(t *testing.T) {
+	const marker = "stream-marker-9920"
+	failed := func(t *testing.T, w http.ResponseWriter) {
+		writeSSEJSON(t, w, map[string]any{
+			"type":            "response.failed",
+			"sequence_number": 2,
+			"response": map[string]any{
+				"id":     "resp_failed",
+				"model":  "grok-4.5",
+				"object": "response",
+				"status": "failed",
+				"error":  map[string]any{"code": "server_error", "message": "failed " + marker},
+				"output": []any{},
+			},
+		})
+	}
+	tests := []struct {
+		name   string
+		stream bool
+		write  func(t *testing.T, w http.ResponseWriter, r *http.Request)
+	}{
+		{
+			name:   "stream error event",
+			stream: true,
+			write: func(t *testing.T, w http.ResponseWriter, r *http.Request) {
+				writeSSEJSON(t, w, map[string]any{
+					"type":            "error",
+					"sequence_number": 2,
+					"code":            "code-" + marker,
+					"param":           "param-" + marker,
+					"message":         "overloaded " + marker,
+				})
+			},
+		},
+		{
+			name:   "stream error event that repeats the token",
+			stream: true,
+			write: func(t *testing.T, w http.ResponseWriter, r *http.Request) {
+				writeSSEJSON(t, w, map[string]any{
+					"type":            "error",
+					"sequence_number": 2,
+					"code":            "server_error",
+					"message":         "overloaded " + marker + " for " + r.Header.Get("Authorization"),
+				})
+			},
+		},
+		{
+			name:   "failed response in a stream",
+			stream: true,
+			write:  func(t *testing.T, w http.ResponseWriter, r *http.Request) { failed(t, w) },
+		},
+		{
+			name:  "failed response",
+			write: func(t *testing.T, w http.ResponseWriter, r *http.Request) { failed(t, w) },
+		},
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			now := time.Date(2026, 7, 29, 6, 0, 0, 0, time.UTC)
+			now := time.Date(2026, 7, 29, 6, 30, 0, 0, time.UTC)
 			stateDir := writeUsableToken(t, now, "access-secret", "refresh-secret")
 			var inferenceCount atomic.Int32
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				inferenceCount.Add(1)
-				for k, v := range tt.header {
-					w.Header().Set(k, v)
-				}
-				w.WriteHeader(tt.status)
-				writeJSON(w, map[string]any{
-					"error": map[string]any{
-						"message": "refused " + bodySecret + " for " + r.Header.Get("Authorization"),
-						"type":    "some_error",
-						"code":    "code-" + bodySecret,
-					},
+				w.Header().Set("Content-Type", "text/event-stream")
+				writeSSEJSON(t, w, map[string]any{
+					"type":            "response.output_text.delta",
+					"output_index":    0,
+					"content_index":   0,
+					"sequence_number": 1,
+					"item_id":         "msg_1",
+					"delta":           "partial answer",
+					"logprobs":        []any{},
 				})
+				tt.write(t, w, r)
 			})
 			testhttp.WithDefaultTransport(t, handler)
 
@@ -808,36 +1070,157 @@ func TestClientMapsUpstreamResponsesWithoutLeakingThem(t *testing.T) {
 					Now:      func() time.Time { return now },
 				},
 			})
-			result, err := client.Chat(context.Background(), llm.Request{
+			debug := &debugRecorder{}
+			req := llm.Request{
 				Messages: []llm.Message{{Role: "user", Content: "hello"}},
-			})
-			if err == nil {
-				t.Fatal("Chat() error = nil")
+				DebugFn:  debug.record,
 			}
+			var events []llm.StreamEvent
+			if tt.stream {
+				req.OnStream = func(event llm.StreamEvent) error {
+					events = append(events, event)
+					return nil
+				}
+			}
+			result, err := client.Chat(context.Background(), req)
+			if !errors.Is(err, errUpstreamFailure) {
+				t.Fatalf("Chat() error = %v, want the generic upstream failure", err)
+			}
+			if result.Text != "" || result.Usage.Cost != nil {
+				t.Fatalf("result = %+v, want it empty", result)
+			}
+			leaked := []string{marker, "overloaded", "server_error", "access-secret", "refresh-secret"}
+			for _, text := range leaked {
+				if strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), text) {
+					t.Fatalf("error leaks %q: %q", text, err)
+				}
+				if strings.Contains(fmt.Sprintf("%+v", events), text) {
+					t.Fatalf("stream events leak %q: %+v", text, events)
+				}
+			}
+			debug.assertWithheld(t, 1, leaked...)
 			if got := inferenceCount.Load(); got != 1 {
 				t.Fatalf("inference count = %d, want 1 (no refresh, no retry)", got)
 			}
-			if result.Usage.Cost != nil {
-				t.Fatalf("cost = %+v, want none", result.Usage.Cost)
+		})
+	}
+}
+
+// A request that succeeds keeps its debug output, the response included.
+func TestClientPassesOnDebugOutputOfAnAnswer(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			now := time.Date(2026, 7, 29, 6, 45, 0, 0, time.UTC)
+			stateDir := writeUsableToken(t, now, "access-secret", "refresh-secret")
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeCompletedResponse(t, w, "the answer")
+			})
+			testhttp.WithDefaultTransport(t, handler)
+			client := New(Config{
+				StateDir: stateDir,
+				OAuth: xaiauth.OAuthConfig{
+					ClientID: "mistermorph-test-client",
+					Scope:    testOAuthScope,
+					Now:      func() time.Time { return now },
+				},
+			})
+			debug := &debugRecorder{}
+			req := llm.Request{
+				Messages: []llm.Message{{Role: "user", Content: "hello"}},
+				DebugFn:  debug.record,
 			}
-			for _, want := range tt.want {
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("error = %q, want %q", err, want)
+			if stream {
+				req.OnStream = func(llm.StreamEvent) error { return nil }
+			}
+			if _, err := client.Chat(context.Background(), req); err != nil {
+				t.Fatalf("Chat() error = %v", err)
+			}
+			if len(debug.entries) < 2 || debug.entries[0].label != "openai.responses.request" {
+				t.Fatalf("debug labels = %v, want the request first", debug.labels())
+			}
+			var response string
+			for _, entry := range debug.entries {
+				if strings.Contains(entry.payload, "access-secret") {
+					t.Fatalf("debug output %q holds the token", entry.label)
+				}
+				if strings.Contains(entry.payload, `"withheld"`) {
+					t.Fatalf("debug output %q of an answer was withheld", entry.label)
+				}
+				if entry.label == "openai.responses.response" {
+					response = entry.payload
 				}
 			}
-			if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
-				t.Fatalf("error = %v, want %v", err, tt.wantIs)
-			}
-			for _, secret := range []string{bodySecret, "access-secret", "refresh-secret", "refused"} {
-				if strings.Contains(err.Error(), secret) {
-					t.Fatalf("error leaks %q: %q", secret, err)
-				}
-			}
-			if strings.Contains(err.Error(), "retry after") != (len(tt.want) > 1 && strings.Contains(tt.want[1], "retry after")) {
-				t.Fatalf("error = %q, retry advice does not match the response", err)
+			if !strings.Contains(response, "the answer") {
+				t.Fatalf("debug labels = %v, response = %q, want the answer in it", debug.labels(), response)
 			}
 		})
 	}
+}
+
+func TestDebugGate(t *testing.T) {
+	const secret = "gate-secret"
+	t.Run("nobody listens", func(t *testing.T) {
+		gate := newDebugGate(nil)
+		if gate.debugFn() != nil {
+			t.Fatal("debugFn() is not nil without a listener")
+		}
+		gate.finish(errors.New("ignored"))
+	})
+	t.Run("an attempt that was retried is withheld, the answer is not", func(t *testing.T) {
+		debug := &debugRecorder{}
+		gate := newDebugGate(debug.record)
+		emit := gate.debugFn()
+		emit("openai.responses.request", `{"model":"a"}`)
+		emit("openai.responses.response", "400 "+secret)
+		emit("openai.responses.response.raw_text", "HTTP/1.1 400 "+secret)
+		emit("openai.responses.request", `{"model":"b"}`)
+		emit("tool_emulation.start", "started")
+		emit("openai.responses.response", "answer")
+		if len(debug.entries) != 5 {
+			t.Fatalf("debug labels = %v, want the answer held until the call ends", debug.labels())
+		}
+		gate.finish(nil)
+		want := []heldDebug{
+			{"openai.responses.request", `{"model":"a"}`},
+			{"openai.responses.response", withheldDebugPayload(nil)},
+			{"openai.responses.response.raw_text", withheldDebugPayload(nil)},
+			{"openai.responses.request", `{"model":"b"}`},
+			{"tool_emulation.start", "started"},
+			{"openai.responses.response", "answer"},
+		}
+		if fmt.Sprint(debug.entries) != fmt.Sprint(want) {
+			t.Fatalf("debug output = %v, want %v", debug.entries, want)
+		}
+	})
+	t.Run("a call that fails is withheld under every label", func(t *testing.T) {
+		debug := &debugRecorder{}
+		gate := newDebugGate(debug.record)
+		emit := gate.debugFn()
+		emit("openai.responses.request", `{"model":"a"}`)
+		for _, label := range []string{
+			"openai.responses.response",
+			"openai.responses.response.raw_text",
+			"openai.responses.stream.partial",
+			"openai.chat.stream.raw_error",
+			"openai_resp.chat.error",
+			"a.label.nobody.knows",
+		} {
+			emit(label, secret)
+		}
+		gate.finish(ErrEntitlement)
+		emit("late.label", secret)
+		if len(debug.entries) != 8 {
+			t.Fatalf("debug labels = %v, want all 8", debug.labels())
+		}
+		for _, entry := range debug.entries[1:] {
+			if strings.Contains(entry.payload, secret) || !strings.Contains(entry.payload, `"withheld"`) {
+				t.Fatalf("debug output %q = %s, want a placeholder", entry.label, entry.payload)
+			}
+		}
+		if !strings.Contains(debug.entries[1].payload, "entitlement") {
+			t.Fatalf("placeholder = %s, want the sanitised error in it", debug.entries[1].payload)
+		}
+	})
 }
 
 func writeUsableToken(t *testing.T, now time.Time, accessToken, refreshToken string) string {
