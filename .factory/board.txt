@@ -1,39 +1,40 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 2 with the agent | 389 done | 117 sent back
-Drawn Dec 31, 09:14 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 1 with the agent | 389 done | 117 sent back
+Drawn Dec 31, 09:17 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (4)                                 never built
     FT351    5d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
     FT352    5d  iOS share extension: receive URLs and text into a new topic or
                  Solo
-    FT406   12h  Recheck YAML and WebSocket dependencies after upstream uniai
+    FT406   13h  Recheck YAML and WebSocket dependencies after upstream uniai
                  changes
-    FT407   12h  Evaluate optional terminal syntax highlighting for headless
+    FT407   13h  Evaluate optional terminal syntax highlighting for headless
                  builds
 
 NEW (1)                                     avg stay 2h
-    FT411   20m  Upgrade uniai and migrate parameter recovery and xAI OAuth to
+    FT411   23m  Upgrade uniai and migrate parameter recovery and xAI OAuth to
                  chat.HTTPError
 
-REVIEW (1)                                  avg stay 31m
-    FT410    6m  iOS share: JS receiving side for a future native share target
+REVIEW (0)                                  avg stay 31m
+    Nothing here
+
+READY (1) [!]                               avg stay 5h
+  * FT410    1m  iOS share: JS receiving side for a future native share target
                  (no native code)
+                 > Check, then ship
                  ! Check the file: a section heading not in the form ## name ·
                    YYYY-MM-DD HH:MM
 
-READY (0)                                   avg stay 5h
-    Nothing here
-
 DONE (389)
-    FT400    1m  Replace native Go Lark/Feishu runtime with built-in
+    FT400    3m  Replace native Go Lark/Feishu runtime with built-in
                  channel-lark JS plugin and drop oapi-sdk-go (round 3)
-    FT401    1m  Replace native Go LINE runtime with built-in channel-line JS
+    FT401    3m  Replace native Go LINE runtime with built-in channel-line JS
                  webhook plugin (round 2)
-    FT402    1m  Replace native Go WeChat runtime and login endpoints with
+    FT402    3m  Replace native Go WeChat runtime and login endpoints with
                  built-in channel-wechat JS plugin (round 2)
-    FT403    1m  Replace native Go Mixin runtime with built-in channel-mixin JS
+    FT403    3m  Replace native Go Mixin runtime with built-in channel-mixin JS
                  plugin (round 2)
     ... 385 more in .factory/done/
 
