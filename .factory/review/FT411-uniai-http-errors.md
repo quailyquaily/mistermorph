@@ -1,0 +1,76 @@
+---
+branch: factory/FT411-uniai-http-errors
+round: 1
+---
+# Upgrade uniai and migrate parameter recovery and xAI OAuth to chat.HTTPError
+
+## factory · 2026-12-31 08:54
+
+The owner requested this downstream migration before quailyquaily/uniai FT15 and FT16 replace the OpenAI transport. This item is independent of FT406, which tracks YAML and WebSocket dependencies.
+
+### Scope
+
+- Upgrade github.com/quailyquaily/uniai from v0.1.94 to v0.1.95, keeping any newer compatible version already on master. Use a published module without a local replace. Apply the AGENTS.md model catalog checks for the bump. Keep unrelated dependencies and configuration unchanged.
+- In providers/uniai/param_heal.go use errors.As with *chat.HTTPError from github.com/quailyquaily/uniai/chat for status and structured recovery metadata. Use Code, Param, Message and bounded Body as appropriate. Preserve empty-body handling, retry limits, cancellation, and other providers' error paths. Do not depend on an SDK cause or read a live SDK response body.
+- In providers/xaioauth/client.go migrate both 401 checks and error sanitization. Refresh at most once, return ErrUnauthorized on a second 401, preserve the 403 entitlement and 404 model mapping, rate-limit advice and cost suppression. Keep tokens, raw bodies and sensitive messages out of user-visible errors and logs.
+- Handle RetryAfter in both paths. uniai can return seconds, an HTTP date or a duration such as 250ms. Preserve units and check malformed or absent values. Check for any other OpenAI SDK error assertions in the affected paths. Remove obsolete SDK imports and fixtures where unused. Keep AWS dependencies needed by other functionality.
+
+### Acceptance
+
+Use focused offline tests for both consumers with a wrapped chat.HTTPError whose Err is nil. Cover a recoverable 400, a nonrecoverable or empty response, 401 refresh success and repeated 401, and 429 with seconds and milliseconds. Verify existing 403 and 404 behavior and redaction. Include a representative mocked uniai HTTP response to check the actual mapping. Tests must still pass without an underlying *openai.Error.
+
+Run the repository formatting, vet and Go test checks. Report any compatibility gaps, including Bedrock error metadata after the SDK removal. In the ship report identify the merged revision and whether the downstream prerequisite for uniai FT15 and FT16 is satisfied. Those tasks remain on the separate uniai board.
+
+## factory · plan · 2026-12-31 09:16
+
+Behaviour:
+1. Bump github.com/quailyquaily/uniai from v0.1.94 to v0.1.95 (or a newer compatible version already on master, if any), via a published module with no local replace. Apply AGENTS.md model-catalog checks for the bump.
+2. providers/uniai/param_heal.go: replace *openai.Error assertions with *chat.HTTPError from github.com/quailyquaily/uniai/chat via errors.As, using Code, Param, Message and bounded Body. Wrapped HTTPError with nil Err must work. Preserve empty-body handling, retry limits, cancellation, and AWS/Bedrock and evaluate error paths. Do not read a live SDK response body (the old code read/restored apiErr.Response.Body; HTTPError carries Body instead).
+3. providers/xaioauth/client.go: migrate both 401 checks and sanitisation to *chat.HTTPError. Refresh at most once, return ErrUnauthorized on a second 401, preserve 403 entitlement, 404 model mapping, rate-limit advice and cost suppression. Keep tokens, raw bodies and sensitive messages out of user-visible errors/logs.
+4. RetryAfter in both paths: seconds, HTTP-date, and duration strings such as 250ms; preserve units, tolerate malformed/absent values. Check for any other OpenAI SDK error assertions in affected paths; remove obsolete SDK imports/fixtures where unused; keep AWS deps needed elsewhere.
+
+Design:
+- Single owner of HTTP-error shape is uniai's chat.HTTPError (StatusCode, Code, Param, Message, Body, RetryAfter, Err). Downstream code only reads it via errors.As; never unwraps to an SDK error and never touches a live response body.
+- param_heal keeps its existing precedence: llm.ExtractHTTPErrorMeta first, then chat.HTTPError, then AWS smithy, then evaluate.APIError, then text heuristics. Invariant: extraction is pure/side-effect free and bounded (Body already bounded by uniai; do not re-read streams).
+- xaioauth: 401 detection uses errors.As(*chat.HTTPError) with StatusCode==401 (works for wrapped and nil-Err). sanitize maps by StatusCode exactly as before; RetryAfter formatting keeps Retry-After-Ms precedence but must now source values from HTTPError.RetryAfter (and Ms if exposed) instead of Response.Header, preserving seconds/date/duration parsing of the raw string.
+- Invariants across errors/retries: refresh-on-401 happens at most once and only on 401; second 401 yields ErrUnauthorized with cost suppressed; non-HTTPError errors pass through existing sanitisation unchanged.
+
+Scope:
+- In: go.mod/go.sum uniai bump, providers/uniai/param_heal.go (+tests), providers/xaioauth/client.go (+tests), removal of now-unused openai-go imports/fixtures in those paths only, AGENTS.md model-catalog updates if the bump prices new models.
+- Out: FT406 YAML/WebSocket dependency work, uniai FT15/FT16 transport replacement, other providers, config changes, any change under never paths.
+
+Decisions:
+- Default to v0.1.95 exactly unless master already pins newer; do not chase latest beyond that without need.
+- If chat.HTTPError lacks a field the old *openai.Error path used (e.g. separate Retry-After-Ms), derive it from HTTPError fields (RetryAfter string parsing must handle ms duration strings) rather than adding a parallel SDK assertion; note any gap in the report.
+- Keep text-heuristic fallbacks in param_heal: they are the safety net for non-HTTPError-shaped errors.
+
+Checking:
+- Focused offline tests in both packages: wrapped chat.HTTPError with Err==nil; recoverable 400 (param heal strips the named optional param); nonrecoverable/empty-body response; 401 refresh success and repeated 401; 429 with seconds and with milliseconds (250ms); existing 403/404 behaviour and redaction (no token/body leak). One representative mocked uniai HTTP response exercising actual mapping.
+- Run repo test command: test -z "$(gofmt -l .)" && go vet ./... && go test ./... . Report compatibility gaps incl. Bedrock metadata after SDK removal, and whether the downstream prerequisite for uniai FT15/FT16 is satisfied.
+
+## factory · 2026-12-31 09:31
+
+Built on `factory/FT411-uniai-http-errors` (7c2904bae, 69d48a0b2) and pushed.
+
+- uniai bumped v0.1.94 -> v0.1.95 (published module, no local replace; demo/embed-go and demo/embed-console tidied). Pricing unchanged since v0.1.94, so no AGENTS.md model catalog edits were needed.
+- providers/uniai/param_heal.go reads *chat.HTTPError (Code, Param, Message, bounded Body, RetryAfter) via errors.As; live response-body read and openai-go import removed. Named Param is first candidate; refusal Code (e.g. unsupported_parameter) heals even without a rejection phrase. Precedence unchanged: llm metadata, chat.HTTPError, AWS smithy, evaluate.APIError, text heuristics.
+- providers/xaioauth/client.go: both 401 checks and sanitisation by chat.HTTPError status; refresh at most once, ErrUnauthorized on second 401; 403/404/429 and cost suppression preserved. Added fallback to the status the inner client recorded when a redacted error carries no HTTPError (token-bearing 401 previously skipped refresh and leaked upstream text).
+- RetryAfter: single-string field split back into seconds/ms metadata in param_heal (250ms -> ms, seconds/dates/unparseable kept); xaioauth prefers recorded Retry-After-Ms then Retry-After headers, falls back to HTTPError string, shows only parsed wait.
+- Tests: new providers/uniai/http_error_test.go; xaioauth tests rebuilt without *openai.Error fixtures. Covers wrapped HTTPError with nil Err, recoverable 400, nonrecoverable/empty, 401 refresh success and repeated 401, 429 seconds and milliseconds, 403/404 redaction, mocked uniai HTTP responses through real mapping.
+
+Installs: none beyond pinned uniai v0.1.95 module download.
+
+Tests: gofmt and go vet clean. Full `go test ./...` fails only on TestAchievementsHook in internal/plugins (date-dependent: on 31 December the extra badges make 4 of 64, test expects 2). Verified identical failure on origin/master (9543ba0ab) - pre-existing base failure, not caused by this branch. Failing line: plugins_test.go:1120: show = "Achievements: 4 of 64 ... Year's end ... Hat trick ..."
+
+Not checked: no live provider calls (mocked servers only); demos built, not run.
+
+Compatibility gaps:
+- Bedrock: uniai v0.1.95 serves Bedrock without AWS SDK; failures arrive as unexported text errors, neither chat.HTTPError nor awshttp.ResponseError, so the AWS branch no longer fires for Bedrock chat. Status/RetryAfter/Body still reach callers via the client's recorded response (pinned by TestBedrockHTTPFailureKeepsResponseMetadata); AWS error code only as text. 2xx event-stream exceptions not exercised.
+- uniai gives Retry-After precedence over Retry-After-Ms in its single field, reverse of old order; recorded headers hide this in real requests.
+- Empty and unavailable bodies both arrive as nil; with no code/message treated as known-empty, as before.
+- Error text changes: `openai: HTTP 400 code: message` replaces SDK `POST "url": 400 Bad Request {json}`.
+- One openai-go import remains in providers/uniai/client_test.go (stream chunk type, not an error fixture).
+
+FT15/FT16 prerequisite: satisfied downstream - neither path asserts *openai.Error, unwraps to an SDK cause, or reads a live response; tests use nil Err. Follow-ups when uniai drops SDK: local struct for that test chunk type; hand-rolled transports must keep filling Body/Code/Param/RetryAfter.
+
+Written outside worktree/TMPDIR (other than installs/caches): coder memory note ft411-uniai-http-errors.md and its MEMORY.md line under ~/.claude/projects/.../factory build clone memory/.
