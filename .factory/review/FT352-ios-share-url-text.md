@@ -1,3 +1,7 @@
+---
+branch: factory/FT352-ios-share-url-text
+round: 1
+---
 # iOS share extension: receive URLs and text into a new topic or Solo
 
 ## lyric · 2026-12-25 23:18
@@ -57,3 +61,38 @@ Moved to `backlog/`: the item cannot be built in this run. Its own gate says do 
 Requeued at the owner's request. FT351's signing probe is now on master at 1f6df43e3. The signed build verified the embedded extension, both profiles and both App Group entitlements (https://github.com/quailyquaily/mistermorph/actions/runs/52978855506/job/164032783387). See docs/release/ios-share-extension-spike/README.md.
 
 Start with the outstanding FT351 handoff check. Extend the isolated probe with a minimal native reader for the staged text and URL via morph.share.pending and morph.share.release, reusing FT410. Keep the probe out of release builds. Record what can be verified locally and what still requires macOS or device testing. Signing alone does not prove that the app reads the shared data. Retain the original prerequisite for the production feature.
+
+## factory · plan · 2027-01-01 00:45
+### Behaviour
+1. Gate check first, recorded in writing: FT351 signing evidence DOES prove embedded appex + both profiles + both App Group entitlements on the probe branch. It does NOT prove Q2 (main app reads staged content via host bridge) or Q3 (device share sheet). Therefore this build does NOT ship the production FT352 feature in release builds. It extends the isolated, opt-in probe only, and retains the FT352 production gate: FT352 the production feature stays gated until a probe build demonstrates pending -> draft on macos-15/device.
+2. Probe reader (the outstanding handoff check): a minimal native reader in the main app process that, when the probe build runs, reads what the probe extension staged and answers pending/release so the FT410 JS path can consume it. Opt-in only (workflow_dispatch share_probe=true, owner-run; workflow file is in never). Production nsh.json gains NO ios.extensions, NO entitlements; release builds unchanged.
+3. Reader contract mirrors Android SharedFiles + mobileHost: ready shares oldest-first from <AppGroup>/shared/<id>/ (id ^[0-9a-f]{8,40}$, ready file required), {id, files: [], text?, subject?} omitting empty, 64KiB/1KiB UTF-8-safe caps on read, 30min staging / 3-day ready expiry, pending never consumes, release deletes exactly once and refuses malformed ids.
+4. Consumption unchanged: FT410 JS routes Topics->new-topic draft / Solo->_solo draft, nothing auto-sent, no fetch/open/filter of URLs. Reader must not change JS semantics; prefer zero JS change if the hook sits below host.call.
+5. Empty/error: no container/dir/shares => pending []; errors must not crash the app.
+
+### Design
+State owner is the App Group shared/ directory (writer ready-last, reader pending-reads/release-deletes); pending is a pure function of it. Invariants: no ready => invisible; pending never consumes; release id-validated and idempotent; caps on write and read; production build has no reader wired. The iOS native hook for host.call is the open question: verify what nsh 0.10.1 packaged runner offers (local Rust nshm vs embed C ABI vs platform host). If none exists without a custom runner, ship isolated probe sources + an honest blocker doc, no fake stub. Manager-established facts for the coder to verify: packaged iOS runner registers no host handlers; an app-owned Rust nshm imported from JS (nsh-extra pattern) is proven in this repo.
+
+### Scope
+In: probe reader (pending+release), <=probe README evidence + owner steps, Linux reader-logic tests, ios_release.md one-liner only if false. Out: production feature in release builds, files, workflow edits (document for owner), Android changes, JS semantic changes, any unevidenced device/signing claim.
+
+### Decisions
+URL+text only, files: [] always. Probe-only via share_probe dispatch. Reader hook only if verified in nsh 0.10.1 sources. Keep FT351 subject semantics.
+
+### Checking
+Reader logic tests on Linux; nsh check + test.sh only if JS touched; bash-n/plist parse; plainly state no iOS compile/signed build/device/ share-sheet/App Group read check is possible on this Linux factory.
+
+## factory · 2027-01-01 01:25
+Built on `factory/FT352-ios-share-url-text` (commit `c09b1f66d`), pushed. Moved to `review/`. This extends the opt-in probe only and does NOT answer Q2 or Q3: the reader has never been compiled for iOS or run on a device, so the FT352 production feature stays gated. Production nsh.json has no ios.extensions, no entitlements and no reader dependency; release builds are unchanged.
+
+What changed:
+- `docs/release/ios-share-extension-spike/probe/reader/`: `src/store.rs` (std-only rules mirroring Android SharedFiles: ready shares oldest first, id `^[0-9a-f]{8,40}$`, pending never consumes, release deletes once and refuses non-ids, 64KiB text / 1KiB subject UTF-8-safe caps on read, 30min staging / 3-day ready expiry, symlinks not followed) and `src/lib.rs` (nshm `morph-share-probe`: ShareProbe.pending() JSON, ShareProbe.release(id) bool). Mechanism verified in nsh 0.10.1 cargo sources: packaged iOS runner registers no host handlers (nsh-ios-app main/lib, nsh-platform-ios app.rs, nsh-engine host_channel.rs:598-614, embed.rs:1530 is the custom-embedding API), so an app-owned Rust nshm imported from JS is the only hook without a custom runner.
+- `web/console-nsh/lib/mobileHost.ts`: probeShare asks the host channel first (Android unchanged), then the module; FT410 receiving code untouched. `lib/shareProbeStandIn.ts` + `lib/shareProbe.d.ts` stand-in/types reject in every non-probe build, so production is no share target as today. nsh.json gains only a resolve.alias; tests/fixtures/paste-page/nsh.json same alias.
+- `web/console-nsh/scripts/build-ios.sh`: only when IOS_SHARE_PROFILE_PATH is set (workflow share_probe run) copies the crate to ios-spike/reader, links it iOS-only via probe/link-reader.mjs, restores nsh.json on exit; ios-spike/ git-ignored. No workflow change needed or made.
+- Docs: probe README rewritten (status table, Linux evidence, not-checked list, eleven owner steps for the device run answering Q2/Q3); ios_release.md one-line wording fix; ShareViewController.swift header comment only.
+
+Decisions: no workflow change (build-ios.sh gating instead); JS changed only on the feature-detect path because no hook exists below host.call; non-id names in shared/ are skipped not deleted (deviation from Android); ids <12 hex digits treated as expired; probe builds answering [] advertise shareTarget (probe only); post-build binary-name check is a warning not a failure.
+
+Installs: none beyond pinned. nsh check downloaded TypeScript 7.0.2 into the throwaway HOME.
+
+Tests: reader store 12/12 (rustc --test and cargo test --offline, host target); link-reader node tests 3/3; nsh check clean; ios-share-probe.test.tsx 7/7; build-web.sh builds with stand-in; full console scripts/test.sh 278 files, 2 failed (chat-detail-panel, chat-escape-stop) — identical on base 1f6df43e3 export, pre-existing. build-ios.sh stubbed runs (ordinary vs probe, nsh.json restored on success and forced failure, verify.py issue noted). Manager Go gate: gofmt clean, go vet pass (GOTOOLCHAIN=go1.27.5), go test fails in consolecmd/plugins/workspace — no Go files changed on this branch, pre-existing/date-dependent as in FT351 (TestAchievementsHook etc.). Not checked: no Xcode/iOS SDK, aarch64-apple-ios target absent, nsh ios component unpublished for Linux; reader iOS shared_dir() uncompiled; whether nsh links the path dep with targets ios + alias and exposes ShareProbe.pending/release; Swift compile, signed build with reader, device install, share sheet, App Group read/delete in app process, TestFlight. UI was not looked at. Paths outside worktree/$TMPDIR: /tmp/mt.out recorded in outside list; coder also wrote memory notes under ~/.claude/projects (not factory-owned).
