@@ -21,6 +21,10 @@ on:
       version:
         description: Version, e.g. 0.3.80 (build number 3080; App Store Connect takes each build once)
         required: true
+      share_probe:
+        description: Build and verify the FT351 share extension (disables TestFlight)
+        type: boolean
+        default: false
       upload:
         description: Upload to TestFlight
         type: boolean
@@ -122,14 +126,49 @@ jobs:
           printf '%s' "${IOS_PROVISIONING_PROFILE_BASE64}" | base64 --decode > "${profile}"
           echo "IOS_PROFILE_PATH=${profile}" >> "${GITHUB_ENV}"
 
+      - name: Prepare the FT351 share probe
+        if: steps.secrets.outputs.ready == 'true' && inputs.share_probe
+        shell: bash
+        env:
+          SHARE_PROFILE: ${{ secrets.IOS_SHARE_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          share="$RUNNER_TEMP/MorphShare.mobileprovision"
+          printf '%s' "${SHARE_PROFILE:?Missing IOS_SHARE_PROVISIONING_PROFILE_BASE64}" | base64 --decode > "$share"
+          test -s "$share"
+          echo "IOS_SHARE_PROFILE_PATH=$share" >> "$GITHUB_ENV"
+
+          probe=docs/release/ios-share-extension-spike/probe
+          out=web/console-nsh/ios-spike/build/iphoneos/MorphShareProbe.appex
+          mkdir -p "$out"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios15.0 \
+            -module-name MorphShareProbe -parse-as-library -application-extension \
+            -O "$probe/ShareViewController.swift" -Xlinker -e -Xlinker _NSExtensionMain \
+            -o "$out/MorphShareProbe"
+          cp "$probe/Info.plist" "$out/Info.plist"
+
+          # Only this job's checkout gets the extension.
+          node <<'JS'
+          const fs = require("node:fs");
+          const file = "web/console-nsh/nsh.json";
+          const config = JSON.parse(fs.readFileSync(file, "utf8"));
+          const entitlements = { "com.apple.security.application-groups": ["group.com.mistermorph.console"] };
+          config.ios.entitlements = entitlements;
+          config.ios.extensions = [{ path: "ios-spike/build/iphoneos/MorphShareProbe.appex", entitlements }];
+          fs.writeFileSync(file, JSON.stringify(config));
+          JS
+
       - name: Build Morph.ipa
         if: steps.secrets.outputs.ready == 'true'
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
         run: |
+          profiles=(--profile "$IOS_PROFILE_PATH")
+          if [[ -n "${IOS_SHARE_PROFILE_PATH:-}" ]]; then
+            profiles+=(--profile "$IOS_SHARE_PROFILE_PATH")
+          fi
           web/console-nsh/scripts/build-ios.sh --sign "${CODESIGN_IDENTITY}" \
-            --profile "${IOS_PROFILE_PATH}" --out dist/Morph.ipa
+            "${profiles[@]}" --out dist/Morph.ipa
           (cd dist && shasum -a 256 Morph.ipa > Morph.ipa.sha256)
 
       - name: Upload iOS artifact
@@ -147,7 +186,7 @@ jobs:
       # (HTTP 409, "not a valid value for the attribute 'sourceFileChecksums'"). altool finds the
       # key as AuthKey_<id>.p8 in ~/.appstoreconnect/private_keys.
       - name: Upload to TestFlight
-        if: steps.secrets.outputs.ready == 'true' && inputs.upload
+        if: steps.secrets.outputs.ready == 'true' && !inputs.share_probe && inputs.upload
         shell: bash
         run: |
           mkdir -p ~/.appstoreconnect/private_keys
@@ -159,7 +198,7 @@ jobs:
       # external group (the repository variable IOS_TESTFLIGHT_GROUP, else "Beta"). Builds go out
       # on every tag; a submission refused while an earlier build is still in review only warns.
       - name: Send to external testers
-        if: steps.secrets.outputs.ready == 'true' && inputs.upload && inputs.submit
+        if: steps.secrets.outputs.ready == 'true' && !inputs.share_probe && inputs.upload && inputs.submit
         shell: bash
         timeout-minutes: 75
         env:

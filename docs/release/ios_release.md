@@ -78,7 +78,7 @@ An Apple Distribution certificate lasts one year. Part 12 covers renewing it.
 3. Fill in:
    - **Description**: `Morph`
    - **Bundle ID**: **Explicit**, `com.mistermorph.console` (the `id` in `web/console-nsh/nsh.json`)
-   - **Capabilities**: leave them all off. The app uses none of them.
+   - Enable **App Groups** and assign `group.com.mistermorph.console` for the [sharing probe](ios-share-extension-spike/README.md).
 4. Click **Continue**, then **Register**.
 
 ## Part 3: Create the App Store provisioning profile
@@ -279,6 +279,7 @@ The iOS app had never been built when this guide was written. These might show u
 - **Plain `http://` servers**: `morph console serve` has no TLS of its own, so a server reached directly on the local network is plain http, which iOS blocks by default (App Transport Security). `web/console-nsh/nsh.json` turns that off (`ios.infoPlist`: `NSAllowsArbitraryLoads`), with `NSLocalNetworkUsageDescription` for the local network prompt iOS shows on the first LAN connection. If the build prints `warning: Info.plist allows no plain http://`, nsh dropped that setting.
 - **Microphone text**: if the build prints `warning: Info.plist has no NSMicrophoneUsageDescription`, App Store Connect may reject the upload with ITMS-90683, and voice input can't ask for the microphone.
 - **Features from the Android app's own code**: voice recording, task notifications and saving files come from the Android app's Java (`web/console-nsh/android/src`), and iOS has nothing in their place. On iOS, saving files says it's unavailable and there are no task notifications.
+- **Sharing to Morph** is available only in the [FT351 signing probe](ios-share-extension-spike/README.md). Release builds omit the extension until the app can read staged shares.
 - **Shell version**: Settings → System → Updates shows the iOS app's version as Unknown (see [App](../app.md)).
 
 ## Troubleshooting

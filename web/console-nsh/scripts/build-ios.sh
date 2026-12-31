@@ -9,7 +9,10 @@
 # nsh.json's id.
 # `xcrun altool --upload-app` uploads it to TestFlight.
 #
-#   scripts/build-ios.sh --sign IDENTITY --profile FILE [--out FILE]
+#   scripts/build-ios.sh --sign IDENTITY --profile FILE [--profile FILE]... [--out FILE]
+#
+# --profile is given once for the app. An app with app extensions (nsh.json's ios.extensions; it
+# has none today) takes one more for each: nsh gives every bundle the profile for its identifier.
 #
 # The app is named Morph on the home screen, as on Android (nsh.json's name is the web console's).
 # Its icon is ios/AppIcon-1024.png (design/brand/generator/platforms.py). VERSION (0.3.80) sets the
@@ -21,14 +24,14 @@ name=Morph
 out="$app/dist-ios/$name.ipa"
 icon="$app/ios/AppIcon-1024.png"
 sign=""
-profile=""
+profiles=()
 args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) out="${2:?--out needs a file}"; shift 2 ;;
     --sign) sign="${2:?--sign needs an identity}"; shift 2 ;;
-    --profile) profile="${2:?--profile needs a .mobileprovision file}"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --profile) profiles+=("${2:?--profile needs a .mobileprovision file}"); shift 2 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -36,12 +39,16 @@ if [[ "$(uname -s)" != Darwin ]]; then
   echo "the iOS app builds on macOS only (nsh's iOS runtime and codesign); CI builds it on macos-15" >&2
   exit 1
 fi
-if [[ -z "$sign" || -z "$profile" ]]; then
+if [[ -z "$sign" || ${#profiles[@]} -eq 0 ]]; then
   echo "--sign (an \"Apple Distribution: …\" identity) and --profile (an App Store .mobileprovision) are required" >&2
   exit 1
 fi
-[[ -f "$profile" ]] || { echo "no provisioning profile at $profile" >&2; exit 1; }
-profile=$(cd "$(dirname "$profile")" && pwd)/$(basename "$profile")
+# nsh runs in the app's directory: each profile by its absolute path, as `--profile FILE` each.
+profile_args=()
+for profile in "${profiles[@]}"; do
+  [[ -f "$profile" ]] || { echo "no provisioning profile at $profile" >&2; exit 1; }
+  profile_args+=(--profile "$(cd "$(dirname "$profile")" && pwd)/$(basename "$profile")")
+done
 if [[ -n "${VERSION:-}" ]]; then
   version="${VERSION#v}"
   args+=(--app-version "$version")
@@ -71,7 +78,7 @@ trap 'rm -rf "$work"' EXIT
 node "$app/scripts/generate.mjs"
 "$app/scripts/nsh-types.sh"
 (cd "$app" && nsh package App.tsx --target ios --name "$name" --icon "$icon" \
-  --sign "$sign" --profile "$profile" --out "$work/out" ${args[@]+"${args[@]}"})
+  --sign "$sign" "${profile_args[@]}" --out "$work/out" ${args[@]+"${args[@]}"})
 
 ipas=()
 while IFS= read -r file; do ipas+=("$file"); done < <(find "$work/out" -maxdepth 2 -name '*.ipa')
@@ -99,6 +106,22 @@ if [[ "$(read_plist CFBundleIdentifier)" != "$id" ]]; then
   exit 1
 fi
 codesign --verify --strict "$bundle"
+# For app extensions listed in nsh.json, nsh
+# copies each into PlugIns/ and signs it with the profile for its identifier before the app. One
+# that is missing, unsigned or without its profile would only show at the upload, or on a device.
+extensions=$(node -e 'const e = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).ios?.extensions; console.log(Array.isArray(e) ? e.length : 0)' "$app/nsh.json")
+if [[ "$extensions" -gt 0 ]]; then
+  appexes=()
+  while IFS= read -r dir; do appexes+=("$dir"); done < <(find "$bundle/PlugIns" -maxdepth 1 -name '*.appex' 2>/dev/null)
+  if [[ ${#appexes[@]} -ne "$extensions" ]]; then
+    echo "nsh.json lists $extensions app extension(s), the app's PlugIns/ holds ${#appexes[@]}" >&2
+    exit 1
+  fi
+  for appex in "${appexes[@]}"; do
+    codesign --verify --strict "$appex"
+    [[ -f "$appex/embedded.mobileprovision" ]] || { echo "$(basename "$appex") has no embedded.mobileprovision: pass its profile with another --profile" >&2; exit 1; }
+  done
+fi
 # Not checked before on a device: the console server is usually plain http:// on the local network,
 # which App Transport Security blocks unless the app allows it, and voice input needs the
 # microphone's usage text (App Store Connect rejects an upload without it).
@@ -115,6 +138,11 @@ fi
 if [[ "$(read_plist ITSAppUsesNonExemptEncryption)" != false ]]; then
   echo "Info.plist does not set ITSAppUsesNonExemptEncryption to false (nsh.json's ios.infoPlist)" >&2
   exit 1
+fi
+
+if [[ -n "${IOS_SHARE_PROFILE_PATH:-}" ]]; then
+  python3 "$app/../../docs/release/ios-share-extension-spike/probe/verify.py" \
+    "$bundle" "${profiles[0]}" "$IOS_SHARE_PROFILE_PATH"
 fi
 
 mkdir -p "$(dirname "$out")"
