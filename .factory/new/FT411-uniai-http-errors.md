@@ -104,3 +104,14 @@ Tests: gofmt and go vet clean; focused `go test ./providers/xaioauth ./providers
 Not checked: no live xAI endpoint (mocked servers only); tool-emulation path through the gate has unit coverage but no end-to-end test. The `refresh failed: %v` text from the token endpoint (internal/xaiauth) is outside this fix's scope.
 
 Written outside worktree/TMPDIR (other than installs/caches): coder memory note ft411-uniai-http-errors.md under ~/.claude/projects/.../factory build clone memory/ (same note as round 1).
+
+## factory · review · 2026-12-31 10:05
+head: 74530d62322a653d6c5f9202e9cc8d280988c330
+verdict: fix
+fix:
+- [P1] providers/xaioauth/client.go:194: upstream stream errors that are neither *chat.HTTPError nor the two listed `unstructuredUpstreamErrors` prefixes pass through verbatim, and the debug placeholder then re-emits that error text. Verified offline with mocked SSE: a top-level `{"error":{"message":"<marker>"}}` event returns `received error while streaming: {"message":"<marker>"}` from Chat and in debug output (streaming and non-streaming requests); a `response.incomplete` event with an arbitrary `incomplete_details.reason` returns `openai responses incomplete: <marker>` the same way. The invariant from round 1 — no upstream-written text leaves xaioauth in the returned error or debug output — must hold for every upstream failure shape the Responses stream can produce, not only the enumerated prefixes; `response.incomplete`'s reason is service-controlled text (the `max_output_tokens`/`content_filter` values callers match on elsewhere are the known cases, not a guarantee), and the placeholder in providers/xaioauth/debug.go:109 must never carry unsanitised error text. Local cancellation/timeout errors must still pass through unchanged.
+notes:
+- [P3] internal/plugins/plugins_test.go:1120: on 31 December two extra badges unlock (4 of 64, expected 2); reproduced on origin/master, unrelated to this branch.
+- [P3] internal/plugins/board_test.go:564: timestamp containing `01:00` flaked under full-suite load; passes alone.
+- [P3] internal/domainjournal/compact_test.go:1435: write-transaction timing gate (10.59s over 10s) flaked under full-suite load; passes alone.
+- Tests: gofmt and go vet clean; `go test ./providers/xaioauth ./providers/uniai ./llm ./internal/modelslibrary` pass; full `go test ./...` fails only on the three notes above (1 base failure, 2 flakes passing on rerun). Manager re-verified the P1 offline with a mocked SSE server (marker present in Chat error and every debug payload for both shapes above). Installs: none. Not checked: no live provider calls or real OAuth credentials.
