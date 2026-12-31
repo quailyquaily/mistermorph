@@ -6,19 +6,16 @@ require github.com/quailyquaily/mistermorph v0.0.0
 
 require (
 	filippo.io/edwards25519 v1.1.1 // indirect
-	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.0 // indirect
 	github.com/MoeForge/moego v0.1.0-alpha.3 // indirect
 	github.com/MoeForge/moejs v0.1.1 // indirect
 	github.com/aws/aws-sdk-go-v2 v1.51.2 // indirect
-	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.14 // indirect
 	github.com/aws/aws-sdk-go-v2/config v1.34.3 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.3 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.20 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.20 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.20 // indirect
-	github.com/aws/aws-sdk-go-v2/service/bedrockruntime v1.55.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.32 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.20 // indirect
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.3 // indirect
@@ -47,7 +44,7 @@ require (
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/openai/openai-go/v3 v3.53.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
-	github.com/quailyquaily/uniai v0.1.94 // indirect
+	github.com/quailyquaily/uniai v0.1.95 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/sagikazarmark/locafero v0.11.0 // indirect
 	github.com/segmentio/asm v1.2.0 // indirect
