@@ -1407,6 +1407,17 @@ func TestMuseServerProcessRecognition(t *testing.T) {
 			busy:  true,
 		},
 		{
+			// A `muse-` name alone exempts nothing, in the startup window either.
+			name:  "a muse-named process the server starts at once",
+			procs: []proctrack.Proc{{PID: root, PPID: 1, Start: base, Name: "muse-bin-1.5.5-", Args: native}, {PID: root + 1, PPID: root, Start: base.Add(time.Second), Name: "muse-task", Args: []string{"/x/muse-task", "build"}}},
+			busy:  true,
+		},
+		{
+			name:  "the native binary not serving ACP beneath the launcher",
+			procs: []proctrack.Proc{bashLauncher, child(time.Second, native[0], "usage", "--json")},
+			busy:  true,
+		},
+		{
 			name:  "a shell command line that merely names muse",
 			procs: []proctrack.Proc{launcher("bash", "-c", "muse acp"), {PID: root + 1, PPID: root, Start: base.Add(2 * time.Minute), Name: "muse-bin-1.5.5-", Args: native}},
 			busy:  true,

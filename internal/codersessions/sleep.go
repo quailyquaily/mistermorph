@@ -516,7 +516,9 @@ func isStartupCoderHelper(p, rootProc proctrack.Proc, serverStart time.Time) boo
 	if strings.HasSuffix(exeBase, "-helper") || strings.HasSuffix(exeBase, "_helper") {
 		return true
 	}
-	for _, prefix := range []string{"codex-", "claude-", "agy-", "grok-", "copilot-", "muse-"} {
+	// No "muse-" here: Muse Code starts no helper of that name, and the one `muse-*` process there
+	// is, the launcher's `muse-bin-<version> acp`, is exempted above by its verified relationship.
+	for _, prefix := range []string{"codex-", "claude-", "agy-", "grok-", "copilot-"} {
 		if strings.HasPrefix(exeBase, prefix) {
 			return true
 		}
