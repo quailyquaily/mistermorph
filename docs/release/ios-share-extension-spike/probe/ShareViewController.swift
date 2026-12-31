@@ -123,7 +123,8 @@ final class ShareViewController: UIViewController {
 
     /// Writes one share: `<container>/shared/<id>/text`, `subject`, and `ready` last, so a reader
     /// never sees half of one. `<id>` is twelve hex digits of the time in milliseconds and sixteen
-    /// random ones, as SharedFiles.begin makes them: ids sort by when the share came.
+    /// random ones, as SharedFiles.begin makes them: ids sort by when the share came. Answers true
+    /// only when `text` or `subject` was kept and `ready` written; with neither, nothing is left.
     private static func stage(text: String, subject: String) -> Bool {
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
             // The entitlement is missing or the profile does not grant the group.
@@ -135,8 +136,14 @@ final class ShareViewController: UIViewController {
         let dir = container.appendingPathComponent("shared", isDirectory: true).appendingPathComponent(id, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try keep(text, at: dir.appendingPathComponent("text"), max: maxTextBytes)
-            try keep(subject, at: dir.appendingPathComponent("subject"), max: maxSubjectBytes)
+            let keptText = try keep(text, at: dir.appendingPathComponent("text"), max: maxTextBytes)
+            let keptSubject = try keep(subject, at: dir.appendingPathComponent("subject"), max: maxSubjectBytes)
+            guard keptText || keptSubject else {
+                // Nothing readable came (a failed attachment, no text, no title): an empty share
+                // is not staged, so the caller does not say "Staged".
+                try? FileManager.default.removeItem(at: dir)
+                return false
+            }
             try Data(String(now).utf8).write(to: dir.appendingPathComponent("ready"), options: .atomic)
             return true
         } catch {
@@ -145,13 +152,15 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    /// Keeps text within its bound; text that is empty or only white space is not kept.
-    private static func keep(_ value: String, at file: URL, max: Int) throws {
-        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    /// Keeps text within its bound; text that is empty or only white space is not kept. Answers
+    /// whether a file was written.
+    private static func keep(_ value: String, at file: URL, max: Int) throws -> Bool {
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         let bytes = Array(value.utf8)
         var end = min(bytes.count, max)
         // Not in the middle of a character: step back over UTF-8 continuation bytes.
         while end > 0, end < bytes.count, bytes[end] & 0xC0 == 0x80 { end -= 1 }
         try Data(bytes[0..<end]).write(to: file, options: .atomic)
+        return true
     }
 }
