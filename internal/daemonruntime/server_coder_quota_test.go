@@ -265,7 +265,7 @@ func TestCoderQuotaRoutesWithAgy(t *testing.T) {
 	}
 
 	code, payload, _ := call(http.MethodGet, "/stats/coder/quota")
-	if code != http.StatusOK || len(payload.Quotas) != 0 || len(payload.Available) != 5 || !payload.Available["agy"] || payload.Available["codex"] || payload.Available["claude"] {
+	if code != http.StatusOK || len(payload.Quotas) != 0 || len(payload.Available) != 6 || !payload.Available["agy"] || payload.Available["codex"] || payload.Available["claude"] {
 		t.Fatalf("GET = %d %+v", code, payload)
 	}
 	code, payload, body := call(http.MethodPost, "/stats/coder/quota/refresh")
@@ -361,7 +361,7 @@ func TestCoderQuotaRoutesLeaveGrokAlone(t *testing.T) {
 
 	// Listed with the other four, and nothing started before a refresh.
 	payload, _ := call(http.MethodGet, "/stats/coder/quota")
-	if len(payload.Available) != 5 || !payload.Available["grok"] || payload.Available["codex"] || len(payload.Quotas) != 0 || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
+	if len(payload.Available) != 6 || !payload.Available["grok"] || payload.Available["codex"] || len(payload.Quotas) != 0 || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
 		t.Fatalf("GET = %+v", payload)
 	}
 	if got := runs(); len(got) != 0 {
@@ -493,7 +493,7 @@ func TestCoderQuotaRoutesWithCopilot(t *testing.T) {
 	}
 
 	payload := call(http.MethodGet, "/stats/coder/quota")
-	if len(payload.Available) != 5 || !payload.Available["copilot"] {
+	if len(payload.Available) != 6 || !payload.Available["copilot"] {
 		t.Fatalf("GET = %+v", payload)
 	}
 	payload = call(http.MethodPost, "/stats/coder/quota/refresh")
@@ -518,6 +518,74 @@ func TestCoderQuotaRoutesWithCopilot(t *testing.T) {
 		payload = call(http.MethodPost, "/stats/coder/quota/refresh")
 		if payload.Notes["copilot"] != tc.want || len(payload.Errors) != 0 {
 			t.Fatalf("%s refresh = %+v", tc.mode, payload)
+		}
+	}
+}
+
+// Muse Code's allowance is not read yet: a refresh says so in a note (no sign-in, or an answer
+// that is not read), never in an error, and stores no quota.
+func TestCoderQuotaRoutesWithMuse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stand-in")
+	}
+	paths := testRuntimePaths(t.TempDir())
+	binDir := t.TempDir()
+	mode := filepath.Join(binDir, "mode")
+	seen := filepath.Join(binDir, "seen")
+	script := "#!/bin/sh\n" +
+		"[ \"$*\" = 'usage --json' ] || exit 64\n" +
+		"printf '%s %s %s\\n' \"$MUSE_NO_AUTO_UPDATE\" \"$TBH_DISABLE_TELEMETRY\" \"$MUSE_EXPERIMENTAL_REMOTE_MSP\" > '" + seen + "'\n" +
+		"case \"$(cat '" + mode + "' 2>/dev/null)\" in\n" +
+		"signedin) printf '{\"anything\":1}\\n' ;;\n" +
+		"broken) echo 'muse usage: the service did not answer' >&2; exit 1 ;;\n" +
+		"*) echo 'muse usage: not logged in: run `muse login` first' >&2; exit 1 ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(binDir, "muse"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	origEnv := coderEnvFromSettings
+	t.Cleanup(func() { coderEnvFromSettings = origEnv })
+	coderEnvFromSettings = func(settings agentsettings.Reader) shellenv.CoderEnv {
+		env := origEnv(settings)
+		env.DefaultDirs = func() []string { return []string{binDir} }
+		return env
+	}
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, RoutesOptions{Mode: "serve", AuthToken: "token", RuntimePaths: paths})
+	call := func(method, path string) coderQuotaPayload {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer token")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var payload coderQuotaPayload
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		return payload
+	}
+
+	payload := call(http.MethodGet, "/stats/coder/quota")
+	if len(payload.Available) != 6 || !payload.Available["muse"] || payload.Available["codex"] {
+		t.Fatalf("GET = %+v", payload)
+	}
+	for _, tc := range []struct {
+		mode, wantNote, wantError string
+	}{
+		{mode: "", wantNote: coderusage.ErrMuseSignIn.Error()},
+		{mode: "signedin", wantNote: coderusage.ErrMuseNoQuota.Error()},
+		{mode: "broken", wantError: "muse usage: muse usage: the service did not answer"},
+	} {
+		if err := os.WriteFile(mode, []byte(tc.mode), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		payload = call(http.MethodPost, "/stats/coder/quota/refresh")
+		if payload.Notes["muse"] != tc.wantNote || payload.Errors["muse"] != tc.wantError || len(payload.Quotas) != 0 {
+			t.Fatalf("mode %q refresh = %+v", tc.mode, payload)
+		}
+		if raw, err := os.ReadFile(seen); err != nil || string(raw) != "1 1 0\n" {
+			t.Fatalf("mode %q: muse's environment = %q, %v", tc.mode, raw, err)
 		}
 	}
 }

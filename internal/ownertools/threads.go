@@ -44,7 +44,7 @@ type ThreadRequest struct {
 	Role string
 	// RoleSetID, when non-empty, names the explicit role set Role was resolved from (e.g. "plugin:showcase").
 	RoleSetID string
-	// Coder optionally starts a new thread directly as a coding-CLI session ("codex", "claude", "agy", "grok", "copilot").
+	// Coder optionally starts a new thread directly as a coding-CLI session ("codex", "claude", "agy", "grok", "copilot", "muse").
 	Coder string
 	// ModelProfile optionally assigns one of llm.profiles (or "default") to a new thread; "" leaves
 	// the thread on its role's profile or the default route.
@@ -133,8 +133,8 @@ func (t *WorkThreadTool) ParameterSchema() string {
 		"topic_id":  prop("string", "An existing thread's topic ID, to give it more work instead of starting a new one."),
 		"coder": map[string]any{
 			"type":        "string",
-			"enum":        []string{taskdomain.TopicCoderCodex, taskdomain.TopicCoderClaude, taskdomain.TopicCoderAgy, taskdomain.TopicCoderGrok, taskdomain.TopicCoderCopilot},
-			"description": "Optional direct coding CLI ('codex', 'claude', 'agy', 'grok', or 'copilot') for a new thread when the user explicitly asks to run a dedicated coding-CLI session. A role that runs on a coding agent starts such a thread on it without this.",
+			"enum":        []string{taskdomain.TopicCoderCodex, taskdomain.TopicCoderClaude, taskdomain.TopicCoderAgy, taskdomain.TopicCoderGrok, taskdomain.TopicCoderCopilot, taskdomain.TopicCoderMuse},
+			"description": "Optional direct coding CLI ('codex', 'claude', 'agy', 'grok', 'copilot', or 'muse') for a new thread when the user explicitly asks to run a dedicated coding-CLI session. A role that runs on a coding agent starts such a thread on it without this.",
 		},
 		"model_profile": prop("string", "Optional model profile name (from list_model_profiles) to run the whole thread on a different model, cheaper or stronger than this topic's. Holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. Omit it to run a new thread on its role's model profile, else on the one this run is on."),
 		"worktree": map[string]any{
@@ -215,7 +215,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	if rawCoder := stringParam(params, "coder"); rawCoder != "" {
 		validCoder, ok := taskdomain.ValidTopicCoderBackend(rawCoder)
 		if !ok {
-			return "", fmt.Errorf("unsupported coder %q (must be codex, claude, agy, grok, or copilot)", rawCoder)
+			return "", fmt.Errorf("unsupported coder %q (must be codex, claude, agy, grok, copilot, or muse)", rawCoder)
 		}
 		coder = validCoder
 	}

@@ -26,6 +26,8 @@ const (
 	coderBackendGrok = coderusage.BackendGrok
 	// GitHub Copilot CLI, GitHub's terminal agent.
 	coderBackendCopilot = coderusage.BackendCopilot
+	// Muse Code, Meta's terminal agent.
+	coderBackendMuse = coderusage.BackendMuse
 )
 
 type coderTool struct {
@@ -97,7 +99,7 @@ func (t *coderTool) Description() string {
 	if limit == 1 {
 		concurrencyNote = "Multiple coder and spawn calls made in one turn wait and run in call order, up to 1 worker at a time shared with spawn; each call still returns when its worker ends. "
 	}
-	return "Delegate a repository coding task to local Codex, Claude Code (cc), Antigravity (agy), Grok Build (grok), or GitHub Copilot CLI (copilot) when the user explicitly asks for that CLI. " +
+	return "Delegate a repository coding task to local Codex, Claude Code (cc), Antigravity (agy), Grok Build (grok), GitHub Copilot CLI (copilot), or Muse Code (muse) when the user explicitly asks for that CLI. " +
 		"Each coder keeps one session per coder and working directory within this run, or within a Console conversation, so a later task can build on an earlier one. " +
 		concurrencyNote +
 		"Two calls in one turn that target the same coder and working directory share that session and run one after the other in call order, while calls for different coders or different working directories run concurrently. " +
@@ -116,8 +118,8 @@ func (t *coderTool) ParameterSchema() string {
 		"properties": map[string]any{
 			"coder": map[string]any{
 				"type":        "string",
-				"enum":        []string{coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok, coderBackendCopilot},
-				"description": "CLI backend to run: use codex for Codex CLI; use claude for Claude Code or cc; use agy for the Antigravity CLI (Google's agy); use grok for Grok Build (xAI's grok CLI); use copilot for GitHub Copilot CLI.",
+				"enum":        []string{coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok, coderBackendCopilot, coderBackendMuse},
+				"description": "CLI backend to run: use codex for Codex CLI; use claude for Claude Code or cc; use agy for the Antigravity CLI (Google's agy); use grok for Grok Build (xAI's grok CLI); use copilot for GitHub Copilot CLI; use muse for Muse Code (Meta's muse CLI).",
 			},
 			"task": map[string]any{
 				"type":        "string",
@@ -262,7 +264,8 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 // result and the activity: Claude Code reports its quota during the task; Codex's is read from its
 // app server and the Antigravity CLI's from its /usage after the task (no quota used); a Grok Build
 // run reports none and none is read after it (its plan's limit is read on a refresh of the quota
-// routes), so its line has no quota part. A quota that
+// routes), so its line has no quota part; neither does a Muse Code run's, whose allowance is not
+// read at all yet (coderusage.ReadMuseQuota). A quota that
 // cannot be read is left out: nothing is made up, and the run's own outcome stands. It returns ""
 // when there is nothing to say.
 func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coderusage.Run, quota *coderusage.Quota) string {
@@ -287,6 +290,9 @@ func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coder
 					quota = &read
 				}
 			}
+		case coderBackendMuse:
+			// No quota is read after a Muse Code run: its allowance is not read yet
+			// (coderusage.ReadMuseQuota), so the read would only start a process.
 		}
 	}
 	if quota != nil {
@@ -347,7 +353,7 @@ func coderRequestFromParams(ctx context.Context, params map[string]any, roots pa
 	if backend == "" {
 		return CoderRequest{}, fmt.Errorf("missing required param: coder")
 	}
-	if backend != coderBackendCodex && backend != coderBackendClaude && backend != coderBackendAgy && backend != coderBackendGrok && backend != coderBackendCopilot {
+	if backend != coderBackendCodex && backend != coderBackendClaude && backend != coderBackendAgy && backend != coderBackendGrok && backend != coderBackendCopilot && backend != coderBackendMuse {
 		return CoderRequest{}, fmt.Errorf("unsupported coder: %s", backend)
 	}
 	task, _ := params["task"].(string)

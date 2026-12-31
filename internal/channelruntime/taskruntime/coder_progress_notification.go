@@ -156,6 +156,8 @@ func coderProgressText(run *coderProgressRun, now time.Time) string {
 		name = "Grok Build"
 	case "copilot":
 		name = "GitHub Copilot CLI"
+	case "muse":
+		name = "Muse Code"
 	}
 	text := fmt.Sprintf("%s is still working (%s so far", name, coderProgressMinutes(now.Sub(run.started)))
 	quiet := now.Sub(run.lastActive)

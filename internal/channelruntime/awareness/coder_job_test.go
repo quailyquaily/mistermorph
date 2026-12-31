@@ -277,3 +277,9 @@ func TestCoderBackendDisplayNameCopilot(t *testing.T) {
 		t.Fatalf("coderBackendDisplayName(copilot) = %q, want GitHub Copilot CLI", got)
 	}
 }
+
+func TestCoderBackendDisplayNameMuse(t *testing.T) {
+	if got := coderBackendDisplayName(taskdomain.TopicCoderMuse); got != "Muse Code" {
+		t.Fatalf("coderBackendDisplayName(muse) = %q, want Muse Code", got)
+	}
+}

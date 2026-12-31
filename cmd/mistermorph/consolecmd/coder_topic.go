@@ -598,6 +598,9 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 			if read, quotaErr := coderusage.ReadCopilotQuota(context.WithoutCancel(ctx), command, env); quotaErr == nil {
 				usageQuota = &read
 			}
+		case coderusage.BackendMuse:
+			// No quota is read after a Muse Code run: its allowance is not read yet
+			// (coderusage.ReadMuseQuota), so the read would only start a process.
 		}
 	}
 	usageWriter.recordTurn(ctx, usageRun, usageQuota)

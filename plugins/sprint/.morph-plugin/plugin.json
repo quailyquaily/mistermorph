@@ -30,7 +30,7 @@
       "key": "generator_coder",
       "type": "string",
       "label": "Generator coding CLI",
-      "description": "Run the Generator in an external coding CLI (codex, claude, agy, grok, copilot) instead of the agent's engine. Empty: the agent's engine.",
+      "description": "Run the Generator in an external coding CLI (codex, claude, agy, grok, copilot, muse) instead of the agent's engine. Empty: the agent's engine.",
       "placeholder": "codex"
     },
     {

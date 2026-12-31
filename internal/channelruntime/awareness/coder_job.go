@@ -54,6 +54,8 @@ func coderBackendDisplayName(backend string) string {
 		return "Grok Build"
 	case taskdomain.TopicCoderCopilot:
 		return "GitHub Copilot CLI"
+	case taskdomain.TopicCoderMuse:
+		return "Muse Code"
 	default:
 		return backend
 	}
@@ -564,6 +566,9 @@ func runDirectCoderAwarenessTask(ctx context.Context, d Dependencies, opts aware
 			if read, quotaErr := coderusage.ReadCopilotQuota(context.WithoutCancel(runCtx), command, env); quotaErr == nil {
 				usageQuota = &read
 			}
+		case coderusage.BackendMuse:
+			// No quota is read after a Muse Code run: its allowance is not read yet
+			// (coderusage.ReadMuseQuota), so the read would only start a process.
 		}
 	}
 	usageWriter.recordTurn(runCtx, usageRun, usageQuota)

@@ -49,7 +49,7 @@
       "key": "engineer_coder",
       "type": "string",
       "label": "Engineer coding CLI",
-      "description": "Run engineers in an external coding CLI (claude, codex, agy, grok, copilot) unless the Lead names another. Empty: the agent's engine.",
+      "description": "Run engineers in an external coding CLI (claude, codex, agy, grok, copilot, muse) unless the Lead names another. Empty: the agent's engine.",
       "placeholder": "codex"
     },
     {

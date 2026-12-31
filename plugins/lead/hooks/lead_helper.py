@@ -21,7 +21,7 @@ import time
 
 DATA = os.environ.get("MORPH_PLUGIN_DATA") or os.environ.get("CLAUDE_PLUGIN_DATA") or ""
 STATE = os.path.join(DATA, "state.json")
-CODERS = ["claude", "codex", "agy", "grok", "copilot"]
+CODERS = ["claude", "codex", "agy", "grok", "copilot", "muse"]
 SKIP_DIRS = {"node_modules", "vendor", "dist", "build", "target", "__pycache__", "venv"}
 CHURN_DAYS = 30
 MAX_AREAS = 12
