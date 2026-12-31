@@ -4,6 +4,8 @@
 
 > 更新（2026-12-31）：Lark / Feishu 的 Go 运行时（`internal/channelruntime/lark`）已由内置 `channel-lark` 插件取代，`github.com/larksuite/oapi-sdk-go/v3` 及其间接依赖 `github.com/gogo/protobuf` 已从 go.mod 移除。下文关于 Lark 的条目和数字描述的是审计时的 `a32b51c12`，所引文件已不存在。
 
+> 更新（2026-12-31）：uniai 升到 v0.1.95 后，[参数自愈](../../providers/uniai/param_heal.go) 和 [xAI OAuth](../../providers/xaioauth/client.go) 只通过 `chat.HTTPError` 读取上游 HTTP 错误，生产代码不再导入 `github.com/openai/openai-go/v3`（只剩 `providers/uniai/client_test.go` 用它的流式分块类型）。uniai 的 Bedrock 路径不再使用 AWS SDK，`aws/protocol/eventstream` 和 `service/bedrockruntime` 两个间接依赖已从 go.mod 移除。下文相关条目描述的是审计时的状态。
+
 **建议先合并 Telegram 的两条 WebP 编码路径，再确认外部调用方是否还传入 `structs.JSONMap`。** 两项合并试编后，Linux 产物中的外部模块从 99 个降至 95 个，减少 140 KiB，约占 0.14%。主要收益是减少重复实现和类型分支。如果目标是缩小服务端产物，语法高亮和 Lark 长连接更值得单独评估。
 
 ## 统计范围

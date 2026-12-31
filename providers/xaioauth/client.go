@@ -4,16 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/mistermorph/internal/xaiauth"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiProvider "github.com/quailyquaily/mistermorph/providers/uniai"
 	uniaiapi "github.com/quailyquaily/uniai"
+	uniaichat "github.com/quailyquaily/uniai/chat"
 )
 
 var (
@@ -82,8 +83,7 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 		return llm.Result{}, err
 	}
 	result, err := c.chatWithToken(ctx, req, token.AccessToken)
-	var apiErr *openai.Error
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+	if !isUnauthorized(err) {
 		return sanitizeInferenceResultError(result, err, req.Model)
 	}
 
@@ -100,8 +100,7 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 		return llm.Result{}, fmt.Errorf("%w; refresh failed: %v", ErrUnauthorized, refreshErr)
 	}
 	result, err = c.chatWithToken(ctx, req, refreshed.AccessToken)
-	apiErr = nil
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
+	if isUnauthorized(err) {
 		return llm.Result{}, ErrUnauthorized
 	}
 	return sanitizeInferenceResultError(result, err, req.Model)
@@ -129,55 +128,111 @@ func (c *Client) chatWithToken(ctx context.Context, req llm.Request, accessToken
 	return base.Chat(ctx, req)
 }
 
+// inferenceHTTPStatus returns the HTTP status the inference request was answered with. It comes
+// from the uniai HTTP error in err's chain, read by its fields alone: its cause and its body stay
+// out of what this package returns. The inner client drops that error when its text held the
+// access token, and keeps the status it saw as metadata; that status counts the same. An error
+// without a status (a transport failure, an error event of a stream) is not an HTTP answer.
+func inferenceHTTPStatus(err error) (status int, httpErr *uniaichat.HTTPError, ok bool) {
+	if errors.As(err, &httpErr) && httpErr != nil && httpErr.StatusCode > 0 {
+		return httpErr.StatusCode, httpErr, true
+	}
+	if meta, found := llm.ExtractHTTPErrorMeta(err); found && meta.StatusCode > 0 {
+		return meta.StatusCode, nil, true
+	}
+	return 0, nil, false
+}
+
+func isUnauthorized(err error) bool {
+	status, _, ok := inferenceHTTPStatus(err)
+	return ok && status == http.StatusUnauthorized
+}
+
 func sanitizeInferenceResultError(result llm.Result, err error, model string) (llm.Result, error) {
 	result.Usage.Cost = nil
 	if err == nil {
 		return result, nil
 	}
-	var apiErr *openai.Error
-	if !errors.As(err, &apiErr) {
+	status, httpErr, ok := inferenceHTTPStatus(err)
+	if !ok {
 		return llm.Result{}, err
 	}
-	switch apiErr.StatusCode {
+	switch status {
 	case http.StatusUnauthorized:
 		return llm.Result{}, ErrUnauthorized
 	case http.StatusForbidden:
 		return llm.Result{}, ErrEntitlement
 	case http.StatusTooManyRequests:
-		if retryAfter := formatRetryAfter(apiErr.Response); retryAfter != "" {
+		if retryAfter := formatRetryAfter(retryAfterValues(err, httpErr)); retryAfter != "" {
 			return llm.Result{}, fmt.Errorf("xAI OAuth inference was rate limited (HTTP 429); retry after %s", retryAfter)
 		}
 		return llm.Result{}, fmt.Errorf("xAI OAuth inference was rate limited (HTTP 429)")
 	case http.StatusNotFound:
 		return llm.Result{}, fmt.Errorf("xAI OAuth model %q is unavailable for this account; select an available model", strings.TrimSpace(model))
 	default:
-		return llm.Result{}, fmt.Errorf("xAI OAuth inference failed with HTTP %d", apiErr.StatusCode)
+		return llm.Result{}, fmt.Errorf("xAI OAuth inference failed with HTTP %d", status)
 	}
 }
 
-func formatRetryAfter(response *http.Response) string {
-	if response == nil {
-		return ""
+// retryAfterValues returns the Retry-After and Retry-After-Ms values of a rate-limited request.
+// The inner client records both headers as the response arrived; the HTTP error itself carries
+// one value, which stands in when nothing was recorded.
+func retryAfterValues(err error, httpErr *uniaichat.HTTPError) (retryAfter, retryAfterMS string) {
+	if meta, ok := llm.ExtractHTTPErrorMeta(err); ok && (strings.TrimSpace(meta.RetryAfter) != "" || strings.TrimSpace(meta.RetryAfterMS) != "") {
+		return meta.RetryAfter, meta.RetryAfterMS
 	}
-	if raw := strings.TrimSpace(response.Header.Get("Retry-After-Ms")); raw != "" {
-		if milliseconds, err := strconv.ParseFloat(raw, 64); err == nil && milliseconds > 0 {
-			return (time.Duration(milliseconds * float64(time.Millisecond))).String()
+	if httpErr == nil {
+		return "", ""
+	}
+	return httpErr.RetryAfter, ""
+}
+
+// formatRetryAfter renders how long to wait, with Retry-After-Ms first. retryAfter may be seconds,
+// an HTTP date, or a duration with a unit such as "250ms" (how uniai writes a Retry-After-Ms
+// header); a value that is none of these gives "". Only the parsed wait is returned, never the
+// raw text.
+func formatRetryAfter(retryAfter, retryAfterMS string) string {
+	if raw := strings.TrimSpace(retryAfterMS); raw != "" {
+		if wait := scaledWait(raw, time.Millisecond); wait > 0 {
+			return wait.String()
 		}
 	}
-	raw := strings.TrimSpace(response.Header.Get("Retry-After"))
+	raw := strings.TrimSpace(retryAfter)
 	if raw == "" {
 		return ""
 	}
-	if seconds, err := strconv.ParseFloat(raw, 64); err == nil && seconds > 0 {
-		return (time.Duration(seconds * float64(time.Second))).String()
+	if _, err := strconv.ParseFloat(raw, 64); err == nil {
+		if wait := scaledWait(raw, time.Second); wait > 0 {
+			return wait.String()
+		}
+		return ""
+	}
+	if wait, err := time.ParseDuration(raw); err == nil {
+		if wait > 0 {
+			return wait.String()
+		}
+		return ""
 	}
 	if deadline, err := http.ParseTime(raw); err == nil {
-		wait := time.Until(deadline)
-		if wait > 0 {
+		if wait := time.Until(deadline); wait > 0 {
 			return wait.Round(time.Second).String()
 		}
 	}
 	return ""
+}
+
+// scaledWait reads raw as a count of unit, and returns 0 for anything but a positive wait that a
+// Duration can hold.
+func scaledWait(raw string, unit time.Duration) time.Duration {
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(value) || value <= 0 {
+		return 0
+	}
+	nanos := value * float64(unit)
+	if nanos >= float64(math.MaxInt64) {
+		return 0
+	}
+	return time.Duration(nanos)
 }
 
 func withoutStreamCost(handler llm.StreamHandler) llm.StreamHandler {
