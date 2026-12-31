@@ -8,6 +8,8 @@
 // server, or for a Solo this agent does not have, asks first. A share's files stay in the host until they are sent,
 // removed or discarded (an upload alone lets none go); the share that waits behind another is taken
 // once that one is in its composer or answered; Solo is judged missing only on a loaded topic list.
+// A share the host was given while the app was away, and told the app nothing of, is taken when the
+// app comes back to the front (shown and focused), once; a host that is no share target is never asked.
 import { expect, test } from "nsh/test";
 import { type ApiHandler, type ApiRequest, MOBILE_SERVER_KEY, openConsole } from "./harness";
 
@@ -32,6 +34,8 @@ interface Opened {
   fail?: Set<string>;
   /** How many of the first loads of the topic list fail. */
   topicsFail?: number;
+  /** What the host offers, when not a share target's. */
+  features?: string[];
 }
 
 async function open(options: Opened = {}) {
@@ -61,7 +65,7 @@ async function open(options: Opened = {}) {
   const opened = await openConsole({
     location: options.location ?? "/e/default/chat/topic-1",
     kv: options.kv,
-    features: FEATURES,
+    features: options.features ?? FEATURES,
     api,
     host: {
       "morph.share.pending": () => waiting,
@@ -85,8 +89,25 @@ async function open(options: Opened = {}) {
       },
     },
   });
-  return { ...opened, tasks, released, uploads, topicLoads: () => topicLoads, share: (next: unknown[]) => ((waiting = next), opened.app.host.send("morph.share.arrived", {})) };
+  return {
+    ...opened,
+    tasks,
+    released,
+    uploads,
+    topicLoads: () => topicLoads,
+    share: (next: unknown[]) => ((waiting = next), opened.app.host.send("morph.share.arrived", {})),
+    /** The host is given a share and tells the app nothing: the app was away, and no activity brought it back. */
+    stage: (next: unknown[]) => void (waiting = next),
+    /** How often the host was asked what waits. */
+    asked: () => opened.app.host.calls().filter((call) => call.name === "morph.share.pending").length,
+  };
 }
+
+type Console = Awaited<ReturnType<typeof openConsole>>["app"];
+/** The app leaves the front, as when the user goes to another app. */
+const leave = (app: Console) => app.host.send("morph.visibility", { visible: false, focused: false });
+/** The user comes back to the app: it is shown and takes input again. */
+const comeBack = (app: Console) => app.host.send("morph.visibility", { visible: true, focused: true });
 
 const lastLocation = (app: Awaited<ReturnType<typeof openConsole>>["app"]) => {
   const writes = app.host.calls().filter((call) => call.name === "morph.history");
@@ -442,6 +463,146 @@ test("a share that waits brings the chat page forward from another page", async 
   await app.waitFor("id:chat-composer-files");
   await app.waitUntil(() => uploads.length === 2);
   expect(lastLocation(app)).toBe("/e/default/chat");
+});
+
+/* ---------- back in front: a share the running app was told nothing of ---------- */
+
+test("a share made while the app was away is taken when the app comes back to the front, with no restart and once", async () => {
+  const { app, tasks, released, uploads, stage, asked } = await open({ shares: [] });
+  await app.waitFor("id:chat-composer-input");
+  await app.waitUntil(() => asked() >= 1);
+  await leave(app);
+  stage([PAGE]);
+  await app.wait(300);
+  // Away, and told nothing: the app has not asked again, and nothing changed.
+  const before = asked();
+  expect(app.value("id:chat-composer-input")).toBe("");
+  expect(released).toEqual([]);
+  // Shown but not taking input (a system question over the app) is not back yet.
+  await app.host.send("morph.visibility", { visible: true, focused: false });
+  await app.wait(300);
+  expect(asked()).toBe(before);
+  expect(released).toEqual([]);
+
+  await comeBack(app);
+  await app.waitUntil(() => app.value("id:chat-composer-input") === "Example page\nhttps://example.com/page?a=1");
+  // A new topic's draft, as a share the app was told of.
+  expect(lastLocation(app)).toBe("/e/default/chat");
+  await app.waitUntil(() => released.length === 1);
+  expect(released).toEqual(["share-7"]);
+
+  // Coming back again, and again, adds nothing.
+  await leave(app);
+  await comeBack(app);
+  await leave(app);
+  await comeBack(app);
+  await app.wait(400);
+  expect(app.value("id:chat-composer-input")).toBe("Example page\nhttps://example.com/page?a=1");
+  expect(released).toEqual(["share-7"]);
+  expect(uploads).toHaveLength(0);
+  expect(tasks).toHaveLength(0);
+});
+
+test("in Solo mode a share made while the app was away goes to Solo's own draft when the app comes back", async () => {
+  const { app, tasks, released, stage } = await open({ kv: SOLO, location: "/e/default/chat/thread-1", shares: [] });
+  await app.waitFor("id:chat-composer-input");
+  await leave(app);
+  stage([{ id: "share-7", files: [], text: "remember the milk" }]);
+  await comeBack(app);
+  await app.waitUntil(() => app.value("id:chat-composer-input") === "remember the milk");
+  expect(lastLocation(app)).toBe("/e/default/chat/_solo");
+  await app.waitUntil(() => released.length === 1);
+  await leave(app);
+  await comeBack(app);
+  await app.wait(300);
+  expect(app.value("id:chat-composer-input")).toBe("remember the milk");
+  expect(tasks).toHaveLength(0);
+  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  await app.press("id:chat-composer-send");
+  await app.waitUntil(() => tasks.length === 1);
+  expect(tasks[0].topic_id).toBe("_solo");
+  expect(tasks[0].started_from).toBeUndefined();
+  expect(tasks[0].task).toBe("remember the milk");
+});
+
+test("a draft that has words keeps them when the app comes back to a share: its words follow", async () => {
+  const { app, tasks, released, stage } = await open({ shares: [], location: "/e/default/chat" });
+  await app.waitFor("id:chat-composer-input");
+  await app.type("id:chat-composer-input", "my own words");
+  await leave(app);
+  stage([PAGE]);
+  await comeBack(app);
+  await app.waitUntil(() => released.length === 1);
+  expect(app.value("id:chat-composer-input")).toBe("my own words\nExample page\nhttps://example.com/page?a=1");
+  await leave(app);
+  await comeBack(app);
+  await app.wait(300);
+  expect(app.value("id:chat-composer-input")).toBe("my own words\nExample page\nhttps://example.com/page?a=1");
+  expect(tasks).toHaveLength(0);
+});
+
+test("files with a caption that the host still keeps are attached once, however often the app comes back", async () => {
+  const { app, tasks, released, uploads, stage } = await open({ shares: [] });
+  await app.waitFor("id:chat-composer-input");
+  await leave(app);
+  stage([{ ...SHARE, text: "look at this" }]);
+  await comeBack(app);
+  await app.waitFor("id:chat-composer-files");
+  await app.waitUntil(() => uploads.length === 2);
+  expect(app.value("id:chat-composer-input")).toBe("look at this");
+  // The host lists the share until its files are sent: each return finds it again, and takes it no second time.
+  await leave(app);
+  await comeBack(app);
+  await comeBack(app);
+  await app.wait(400);
+  expect(uploads.map((upload) => upload.id)).toEqual(["share-1/1", "share-1/2"]);
+  expect(app.count("role:button[Remove from task: report.pdf]")).toBe(1);
+  expect(app.value("id:chat-composer-input")).toBe("look at this");
+  expect(released).toEqual([]);
+  expect(tasks).toHaveLength(0);
+});
+
+test("a share that is asked about when the app comes back is asked about once, and is not lost", async () => {
+  // Solo chosen, an agent without Solo: the share is taken and waits for the answer.
+  const { app, uploads, stage } = await open({ kv: SOLO, topics: [TOPICS[0]], shares: [] });
+  await app.waitFor("id:chat-composer-input");
+  await leave(app);
+  stage([SHARE]);
+  await comeBack(app);
+  await app.waitFor("id:chat-share-question");
+  await leave(app);
+  await comeBack(app);
+  await app.wait(300);
+  expect(app.count("id:chat-share-question")).toBe(1);
+  expect(uploads).toHaveLength(0);
+  await app.press("Attach");
+  await app.waitFor("id:chat-composer-files");
+  await app.waitUntil(() => uploads.length === 2);
+  await leave(app);
+  await comeBack(app);
+  await app.wait(300);
+  expect(uploads).toHaveLength(2);
+  expect(app.count("id:chat-share-question")).toBe(0);
+});
+
+test("a host that is no share target is never asked, at the start or when the app comes back", async () => {
+  const { app, tasks, released, uploads, asked } = await open({ shares: [PAGE], features: ["pickFile", "saveFile"] });
+  await app.waitFor("id:chat-composer-input");
+  await leave(app);
+  await comeBack(app);
+  await app.host.send("morph.visibility", { visible: true, focused: false });
+  await comeBack(app);
+  await app.wait(400);
+  expect(asked()).toBe(0);
+  expect(app.value("id:chat-composer-input")).toBe("");
+  expect(app.count("id:chat-share-question")).toBe(0);
+  expect(app.count("id:chat-composer-files")).toBe(0);
+  // Still the topic that was open: nothing was brought forward.
+  expect(lastLocation(app)).not.toBe("/e/default/chat");
+  expect(app.texts().some((text) => /shared|share/i.test(text))).toBe(false);
+  expect(released).toEqual([]);
+  expect(uploads).toHaveLength(0);
+  expect(tasks).toHaveLength(0);
 });
 
 /* ---------- the phone app: its own host, and the native part's answers ---------- */

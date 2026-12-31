@@ -372,8 +372,11 @@ function voiceRelease(id: string) {
 
 /* ---------- files other apps shared (the native part) ---------- */
 
-// Whether the native part answers `morph.share.*` (android/src/.../ShareReceiveActivity.java,
-// SharedFiles.java): asked once at boot. An APK without it, or the iOS app, is no share target.
+// Whether the native part answers `morph.share.*`: asked once at boot (`probeShare`), and the
+// answer alone decides, not the platform. Today the only native part that answers is Android's
+// (android/src/.../ShareReceiveActivity.java, SharedFiles.java); an app whose native part does not
+// answer (an APK without it, the iOS app as it is built today) is no share target, and nothing
+// here is asked of it again.
 let nativeShare = false;
 // The shared files the app was told of: their bytes stay in the native part's store, which uploads
 // them itself and deletes each once the app lets it go.
