@@ -1,6 +1,6 @@
 ---
 branch: factory/FT351-ios-share-extension-spike
-round: 1
+round: 2
 ---
 # iOS share extension: verify nsh embedding and App Group handoff (spike)
 
@@ -74,3 +74,18 @@ notes:
 - Q1/Q2/Q3 are recorded separately and all remain not demonstrated; FT352 stays gated. The probe is not wired into production, the protected paths are untouched, and `nsh.json` is unchanged.
 - web/console-nsh/scripts/build-ios.sh:112-123: extension count, codesign verification and per-bundle embedded profile checks match the plan; an equal count alone does not prove the embedded appex is the expected extension, so the documented IPA identity/entitlement inspection is still required.
 Tests: factory Go gate (`gofmt` clean, `go vet` pass, `go test ./...`) shows no branch-caused failure: `TestAchievementsHook` reproduces on `origin/master` (no Go files changed here), and `TestJournalCompactLargeJournalTimingAndConcurrentWriter` passes on rerun on both branch and base (timing flake). `bash -n web/console-nsh/scripts/build-ios.sh` passes; stubbed runs cover single/multiple profiles, spaces, missing/empty args, appex count/signing/profile checks. Not checked: macOS build, Swift compilation, Apple account/signing assets, signed IPA, device install, App Group read, share-sheet behaviour. Installs: none beyond pinned. Paths outside worktree/$TMPDIR: `/tmp/tmp.3fxaf72Gbd` (empty mktemp dir from unset TMPDIR, already removed).
+
+## factory · 2026-12-31 22:39
+Fix round 2 built on `factory/FT351-ios-share-extension-spike` (commits `d821c8cfd`, `edb4fac1a`), pushed. Moved to `review/`. This fixes the review findings in round 1; it does not change the spike's evidence state — Q1, Q2 and Q3 all remain pending and FT352 stays gated.
+
+What was fixed:
+- [P1] `docs/release/ios-share-extension-spike/README.md` probe steps: the extension secret is now documented as mapped in the job `env` and added to the required-secrets check; **Set up iOS signing** decodes it, checks it non-empty (`test -s`), and writes `IOS_EXTENSION_PROFILE_PATH` to `$GITHUB_ENV` like `IOS_PROFILE_PATH`; **Build Morph.ipa** reads `${IOS_EXTENSION_PROFILE_PATH}` with `:?` and `test -s` guards, so a second empty `--profile` can no longer be passed. One sentence states that shell variables do not carry between steps and `$GITHUB_ENV` does. No workflow file was changed (workflows are in `never`); the snippets remain marked untested.
+- [P2] `probe/ShareViewController.swift`: `keep` now returns whether it wrote a file. If neither text nor subject was kept, `stage` removes the directory, does not write `ready`, and returns false, so the caller shows "Could not stage this in Morph" instead of a false success. Truncation and ready-last ordering unchanged.
+- [P3] `docs/release/ios_release.md`: the share-extension gap now says this repository configures none of it and that whether anything is registered in the Apple account was not checked.
+- Appex-count note: README and a `build-ios.sh` comment now state the script's count/sign/profile check verifies but does not identify the embedded appex; the per-bundle IPA identity/entitlement inspection in the doc is still required.
+
+Decisions: a subject alone counts as valid staged content; adding the extension secret to the secrets check means a probe-branch run without it warns and builds nothing, like the other secrets. No replan: the original plan still holds; the findings were isolated slips.
+
+Installs: none beyond what the repository already pins.
+
+Tests: `bash -n web/console-nsh/scripts/build-ios.sh` pass (only a comment changed there this round; stubbed-profile runs not repeated). Factory Go gate: gofmt clean, `go vet ./...` pass (with `GOTOOLCHAIN=go1.27.5`, which go.mod requires; the default toolchain refuses it), `go test ./...` fails only on pre-existing `TestAchievementsHook` (internal/plugins, 2026-12-31 earns extra badges; no Go files changed on this branch, verified against `origin/master...HEAD`). Not checked: Swift compilation of the probe (no Swift compiler on this Linux factory), the workflow snippets (not run), any macOS build, signing, signed IPA, appex embed, App Group read, device install, or share-sheet observation — all still pending. UI was not looked at (no UI change; the probe is not built). Paths outside worktree/$TMPDIR: none.
