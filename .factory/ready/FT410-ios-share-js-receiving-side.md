@@ -92,3 +92,11 @@ Tests:
 - Go factory test (`gofmt` clean, `go vet ./...` pass, `go test ./...`): one pre-existing failure, `TestAchievementsHook` in `internal/plugins` (earned-badge count on 2026-12-31). It reproduces identically on unmodified `origin/master` (`eac2ec28a`) and this branch changes no Go files, so it is not caused by this item; left for the review/base to see, not fixed here.
 
 Not checked: no device, no signing, no App Group — there is still no iOS native part, so iOS users still cannot share to Morph. FT351/FT352 remain the gate for real iOS sharing; this item only removes the JS-side blockers (foreground pickup and permanent platform wording) so a future native part needs no JS rework. The Console UI was not looked at on a device (this change is reachability only; the harness renders the same UI the existing tests drive).
+
+## factory · review · 2026-12-31 09:17
+head: 2a44b2cf5b709618dca9e17a71a885d7cb5cbbf6
+verdict: pass
+notes:
+- [P3] web/console-nsh/tests/chat-share-target.test.tsx:478: the pending-call baseline is recorded after `leave(app)`, so a future regression that queries pending on going to background (before a share is staged) could still pass; invariant: going to background or visible-but-unfocused must not trigger a pending query. Current implementation holds; test-coverage gap only.
+- [P3] internal/plugins/plugins_test.go:1120: `TestAchievementsHook` fails identically on this head and on `origin/master` (2026-12-31 earns extra year-end/hat-trick badges: 4 of 64 vs expected 2); baseline failure, not caused by this branch (no Go files changed).
+Tests in review: `nsh check` clean; `web/console-nsh/scripts/test.sh` 278 files 0 failed (259s, after the script's own retries; two first-pass UI flakes — `chat-solo-threads-popup` JS budget timeout, `mobile-nav-sink` expected true to be false — passed on rerun with no causal link to this diff); `chat-share-target.test.tsx` 35/35. Diff is 4 files (incomingShares.ts, mobileHost.ts comment, docs/app.md, test file), no `never` paths, no ios/ native artifacts or `ios.extensions`, `git diff --check` clean. No installs. Not checked: no device/signing/App Group — iOS users still cannot share; FT351/FT352 remain the gate. Review made no file changes; worktree clean at the reviewed head. Outside dir: test script Chrome symlinks under /tmp (auto-removed).
