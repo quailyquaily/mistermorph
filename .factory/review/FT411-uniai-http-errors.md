@@ -1,6 +1,6 @@
 ---
 branch: factory/FT411-uniai-http-errors
-round: 1
+round: 2
 ---
 # Upgrade uniai and migrate parameter recovery and xAI OAuth to chat.HTTPError
 
@@ -84,3 +84,23 @@ fix:
 notes:
 - [P3] internal/plugins/plugins_test.go:1120: on 31 December two extra badges unlock (4 of 64, expected 2); reproduced on origin/master, unrelated to this branch.
 - Tests: gofmt and go vet clean; go test ./providers/uniai ./providers/xaioauth ./llm ./internal/modelslibrary pass; full go test ./... fails only TestAchievementsHook above. Root and both demo modules are tidy-clean against v0.1.95. Installs: none. Not checked: no live provider calls or real OAuth credentials.
+
+## factory · 2026-12-31 09:58
+
+Fix round 2 built on `factory/FT411-uniai-http-errors` (74530d623) and pushed. No new plan: the round 1 plan still holds; both P1 findings shared one root cause (xaioauth sanitised only the finally returned error) and are isolated to providers/xaioauth, so the fix reworks that boundary rather than the plan.
+
+- Design rework: `chatWithToken` is now the single exit point. It sanitises the error and gates debug output itself; `Chat` only checks `errors.Is(err, ErrUnauthorized)` for the one refresh. `isUnauthorized`/`inferenceHTTPStatus` replaced by `upstreamFailure`.
+- P1 debug leak: new `debugGate` in providers/xaioauth/debug.go. uniai reuses the label `openai.responses.response` for a good answer and for error text, so label filtering cannot work; the gate passes `*.request` and `tool_emulation.*` immediately, holds every other payload until the call ends, forwards held payloads verbatim on success, and on failure (or when another attempt starts) replaces them with a placeholder under the same label carrying the sanitised error. Debug richness on failures (partial stream text, attempt, force_json) is given up; noted in the code comment.
+- P1 status-less stream errors: a `*chat.HTTPError` with any status, including 0, is replaced by a generic upstream-failure error with none of the upstream Message/Body/Code/Param. A wire status still takes precedence. Context and plain transport errors pass through as the same error value.
+- Two further leak paths closed: `openai responses failed: <msg>` (plain fmt.Errorf in uniai) and a stream error event echoing the token whose HTTPError was replaced by the inner client; both matched by text prefix, pinned by mocked-server tests that will fail if uniai wording changes. `openai responses incomplete: <reason>` still passes through (reason treated as enumerated).
+- OnStream unchanged beyond Cost stripping: llm.StreamEvent has no field that can carry an error string.
+
+Tests: new/updated offline mocked-server tests in providers/xaioauth (403, 404, 429 seconds/250ms/both headers/unreadable, plain and streamed; 401 refresh-once and second-401; stream error event incl. token-echoing, response.failed streamed and plain; marker string absent from error, stream events and every debug payload; success-path debug preserved; gate unit tests; mutation-checked). `TestSanitizeInferenceErrorPassesOnErrorsWithoutStatus` split into passes-on-local-errors and replaces-upstream-errors-without-status.
+
+Installs: none.
+
+Tests: gofmt and go vet clean; focused `go test ./providers/xaioauth ./providers/uniai ./llm ./internal/modelslibrary` pass (verified again by the manager). Full `go test ./...` fails only on TestAchievementsHook in internal/plugins (date-dependent on 31 December: 4 of 64 vs expected 2), reproduced on origin/master in round 1 - pre-existing base failure, not caused by this branch. Failing line: plugins_test.go:1120.
+
+Not checked: no live xAI endpoint (mocked servers only); tool-emulation path through the gate has unit coverage but no end-to-end test. The `refresh failed: %v` text from the token endpoint (internal/xaiauth) is outside this fix's scope.
+
+Written outside worktree/TMPDIR (other than installs/caches): coder memory note ft411-uniai-http-errors.md under ~/.claude/projects/.../factory build clone memory/ (same note as round 1).
