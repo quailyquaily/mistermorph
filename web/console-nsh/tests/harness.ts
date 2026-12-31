@@ -122,6 +122,11 @@ export interface ConsoleOptions {
    * headless tests can drive an inline `<WebView>`'s page messages (tests/canvasProbeConsole.tsx).
    */
   canvasProbe?: boolean;
+  /**
+   * The console with a reader behind the iOS share probe's module (tests/shareProbeConsole.tsx):
+   * the test's `host` answers `morph.fixture.share.pending` and `morph.fixture.share.release`.
+   */
+  shareProbe?: boolean;
   /** Stand-ins for native module exports (`open`'s `modules` option, e.g. `{ nsh: { "WebView.available": () => false } }`). */
   modules?: Record<string, Record<string, {} | null | ((...args: any[]) => unknown)>>;
 }
@@ -230,7 +235,9 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
   const routes = { ...defaults(options), ...(options.api || {}) };
   // A bare "*" is a GET of any URL; each method needs its own catch-all.
   const network = Object.fromEntries(["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => [`${method} *`, answer]));
-  const entry = options.canvasProbe
+  const entry = options.shareProbe
+    ? "./shareProbeConsole.tsx"
+    : options.canvasProbe
     ? "./canvasProbeConsole.tsx"
     : options.popupProbe
     ? "./popupProbeConsole.tsx"

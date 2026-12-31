@@ -63,6 +63,10 @@
 // and the iOS app do not answer, and a failed connection is then only "unreachable".
 import { Buffer } from "buffer";
 import { effect, host, lifecycle, locale, Picker, signal, Storage, untracked } from "nsh";
+// The FT352 probe's reader of the iOS share extension's hand-over: an nshm only the iOS probe build
+// links (docs/release/ios-share-extension-spike); everywhere else this is lib/shareProbeStandIn.ts,
+// which has no reader (nsh.json `resolve.alias`).
+import { ShareProbe } from "morph-share-probe";
 import {
   buildRedactedPairingRef,
   encodeMultipartFormData,
@@ -377,7 +381,14 @@ function voiceRelease(id: string) {
 // (android/src/.../ShareReceiveActivity.java, SharedFiles.java); an app whose native part does not
 // answer (an APK without it, the iOS app as it is built today) is no share target, and nothing
 // here is asked of it again.
+//
+// The packaged iOS app has no host channel to answer on (nsh 0.10.1's runner registers no handlers
+// and gives an app no way to), so the FT352 probe's reader is a native module instead
+// (`ShareProbe`, text and links only, never files): when the host channel does not answer, the
+// module is asked, and where it answers it is asked from then on (`moduleShare`). Only the iOS
+// probe build links it; in every other build its stand-in rejects, and nothing changes.
 let nativeShare = false;
+let moduleShare = false;
 // The shared files the app was told of: their bytes stay in the native part's store, which uploads
 // them itself and deletes each once the app lets it go.
 const shareFiles = new Set<string>();
@@ -385,6 +396,13 @@ const shareFiles = new Set<string>();
 async function probeShare(): Promise<boolean> {
   try {
     await host.call("morph.share.pending", {});
+    return true;
+  } catch {
+    // Not the host channel: the probe's reader, where the app has one.
+  }
+  try {
+    await ShareProbe.pending();
+    moduleShare = true;
     return true;
   } catch {
     return false;
@@ -398,7 +416,8 @@ async function probeShare(): Promise<boolean> {
  */
 async function sharePending() {
   if (!nativeShare) return [];
-  const answer = await host.call("morph.share.pending", {}, { timeout: 15000 });
+  // The reader answers as JSON text, the same list.
+  const answer = moduleShare ? JSON.parse(await ShareProbe.pending()) : await host.call("morph.share.pending", {}, { timeout: 15000 });
   const shares: {
     id: string;
     files: { id: string; name: string; size: number; type: string; preview: string; shared: boolean; refused?: string }[];
@@ -484,6 +503,10 @@ async function shareUpload(data: { id: string; url: string; method?: string; hea
 function shareRelease(id: string) {
   shareFiles.delete(id);
   for (const fileID of [...shareFiles]) if (fileID.startsWith(`${id}/`)) shareFiles.delete(fileID);
+  if (moduleShare) {
+    if (id) void ShareProbe.release(id).catch((error: Error) => console.warn("shared files: release failed:", error?.message || error));
+    return null;
+  }
   if (nativeShare && id) void host.call("morph.share.release", { id }).catch((error: Error) => console.warn("shared files: release failed:", error?.message || error));
   return null;
 }

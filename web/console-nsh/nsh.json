@@ -78,7 +78,8 @@
   },
   "resolve": {
     "alias": {
-      "nsh-extra": "./lib/speechStandIn.ts"
+      "nsh-extra": "./lib/speechStandIn.ts",
+      "morph-share-probe": "./lib/shareProbeStandIn.ts"
     }
   }
 }

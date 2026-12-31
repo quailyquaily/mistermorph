@@ -14,6 +14,10 @@
 # --profile is given once for the app. An app with app extensions (nsh.json's ios.extensions; it
 # has none today) takes one more for each: nsh gives every bundle the profile for its identifier.
 #
+# With IOS_SHARE_PROFILE_PATH (the share probe: docs/release/ios-share-extension-spike, a manual
+# run of the workflow alone sets it) the build also links the probe's reader of staged shares, an
+# nshm with Rust, for this build only; nsh.json is as it was afterwards. No other build has it.
+#
 # The app is named Morph on the home screen, as on Android (nsh.json's name is the web console's).
 # Its icon is ios/AppIcon-1024.png (design/brand/generator/platforms.py). VERSION (0.3.80) sets the
 # version and the build number (3080), as for Android; App Store Connect takes each build once.
@@ -31,7 +35,7 @@ while [[ $# -gt 0 ]]; do
     --out) out="${2:?--out needs a file}"; shift 2 ;;
     --sign) sign="${2:?--sign needs an identity}"; shift 2 ;;
     --profile) profiles+=("${2:?--profile needs a .mobileprovision file}"); shift 2 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -74,7 +78,25 @@ if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx a
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+restore() {
+  if [[ -f "$work/nsh.json" ]]; then
+    cp "$work/nsh.json" "$app/nsh.json"
+    rm -rf "$app/ios-spike/reader"
+  fi
+  rm -rf "$work"
+}
+trap restore EXIT
+
+# The share probe alone: the reader of what the extension staged, linked into the iOS runner as an
+# nshm (lib/mobileHost.ts imports it; elsewhere the import is lib/shareProbeStandIn.ts). nsh takes
+# a crate inside the app's directory, so it is copied in for the build.
+if [[ -n "${IOS_SHARE_PROFILE_PATH:-}" ]]; then
+  cp "$app/nsh.json" "$work/nsh.json"
+  rm -rf "$app/ios-spike/reader"
+  mkdir -p "$app/ios-spike"
+  cp -R "$app/../../docs/release/ios-share-extension-spike/probe/reader" "$app/ios-spike/reader"
+  node "$app/../../docs/release/ios-share-extension-spike/probe/link-reader.mjs" "$app/nsh.json" ios-spike/reader
+fi
 node "$app/scripts/generate.mjs"
 "$app/scripts/nsh-types.sh"
 (cd "$app" && nsh package App.tsx --target ios --name "$name" --icon "$icon" \
@@ -143,6 +165,14 @@ fi
 if [[ -n "${IOS_SHARE_PROFILE_PATH:-}" ]]; then
   python3 "$app/../../docs/release/ios-share-extension-spike/probe/verify.py" \
     "$bundle" "${profiles[0]}" "$IOS_SHARE_PROFILE_PATH"
+  # The reader's module is named in the runner that links it. Only told: what the name looks like
+  # in a release binary was never seen (the probe's README lists it among the open checks).
+  executable="$bundle/$(read_plist CFBundleExecutable)"
+  if grep -aq "morph-share-probe" "$executable" 2>/dev/null; then
+    echo "share probe: the app's runner names the reader (morph-share-probe)"
+  else
+    echo "warning: share probe: morph-share-probe was not found in $executable: the reader may not be linked" >&2
+  fi
 fi
 
 mkdir -p "$(dirname "$out")"

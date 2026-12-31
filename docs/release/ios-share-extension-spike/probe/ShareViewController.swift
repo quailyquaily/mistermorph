@@ -1,4 +1,4 @@
-// FT351 signing probe. The app does not yet read staged shares.
+// FT351 signing probe. The probe build's app reads what this stages with reader/ (FT352).
 
 import UIKit
 import UniformTypeIdentifiers
