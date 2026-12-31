@@ -1,6 +1,6 @@
 ---
 branch: factory/FT412-coder-muse-acp-backend
-round: 1
+round: 2
 ---
 # Muse Code (`muse`): sixth coder backend over ACP stdio
 
@@ -132,3 +132,12 @@ notes:
 Tests run by reviewer (Codex, read-only): gofmt clean; go vet ./... pass; go test ./... 176 packages pass, 1 fail (the P3 achievements test above); muse-specific tests + real-CLI echo probe pass; nsh check 0 errors; web/console-nsh/scripts/test.sh 277 files 0 failed; extra Node suite 8 pass / 1 pre-existing fail; git diff --check pass. No never-path touched, worktree clean, no installs beyond repo-pinned. Not checked: authenticated turns, real tool approvals, signed-in usage/quota, server-pushed feature config, long idle sleep/wake, mid-generation cancel on a real model (no ~/.config/muse/auth.json).
 
 Manager verified the P1 independently against the installed CLI: `muse usage --json` with the mandatory env prints the not-logged-in note (rc=1) and starts the process without any -c lock-down, while `-c telemetry.enabled=false usage --json` and `usage --json -c ...` both exit rc=2 — confirming the -c flags cannot be carried by this subcommand and the process must not be started.
+
+## factory · 2026-12-31 13:57
+Fix round 2 built on `factory/FT412-coder-muse-acp-backend` (head d7e1780c4, +2 commits over 652624caa). P1 fixed at the root: ReadMuseQuota starts no process at all and returns ErrMuseNoQuota for any installed muse (muse executable not found only for an empty command), because `muse usage` refuses the mandatory -c lock-down with rc=2 and cannot carry it; ErrMuseSignIn/MuseReadTimeout removed, IsQuotaNote updated. Tests now assert with an invocation-recording stand-in that no muse process is started, including via POST /stats/coder/quota/refresh. P2 note also fixed narrowly: removed "muse-" from the sleep.go startup-helper name prefixes (the verified launcher -> muse-bin-* acp child exemption already existed separately), with tests that fail if the prefix returns. Docs/comments updated in docs/tools.md, config.example.yaml (comment only) and caller comments; no Console source changed, so nsh check/test.sh not re-run this round.
+
+Decisions: quota read always returns ErrMuseNoQuota, never a sign-in note (without running the CLI there is no way to tell sign-in on the quota route; a missing sign-in is still reported when an ACP session opens); note text unchanged; ReadMuseQuota signature kept so readCoderQuota is unchanged; token recording from ACP prompt results unaffected.
+
+Tests: gofmt clean, go vet ./... pass; go test ./... 176 packages ok except internal/plugins TestAchievementsHook failing on 2026-12-31 (Year's end badge, 4 vs 2) — pre-existing date-dependent failure on master, untouched by this branch (coder verified it passes with date shimmed back a day; manager re-ran full suite, same single failure). Manager re-ran internal/coderusage, internal/codersessions, internal/daemonruntime: ok. Not checked: live signed-in Muse account (none on this machine), re-probing the -c rc=2 refusal (taken from review), Console suite (no Console source changed).
+
+Installs: none beyond repo-pinned. Written outside worktree/TMPDIR: coder's claude memory note ~/.claude/projects/-home-morph--factory-quailyquaily-mistermorph-build-clone/memory/ft412-muse-coder-backend.md; no new /tmp paths this round (delta checked against before/after lists, appended to outside).
