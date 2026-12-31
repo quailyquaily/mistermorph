@@ -117,7 +117,7 @@ func TestWriteCompactionArchiveWorkspaceAndCacheFallbackAndNoRoots(t *testing.T)
 			"- message_count: 3",
 			firstAlias,
 			"read_file",
-			"start_line",
+			"offset",
 			"grep",
 			"name=bash tool_call_id=call_42",
 			"Tool Result (tool_call_id: call_42)",

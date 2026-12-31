@@ -229,12 +229,12 @@ func toolArgsSummary(toolName string, params map[string]any, opts LogOptions, de
 			}
 		}
 	case "web_search":
-		if v, ok := params["q"].(string); ok && strings.TrimSpace(v) != "" {
-			out["q"] = truncateString(strings.TrimSpace(v), opts.MaxStringValueChars)
+		if v, ok := params["query"].(string); ok && strings.TrimSpace(v) != "" {
+			out["query"] = truncateString(strings.TrimSpace(v), opts.MaxStringValueChars)
 		}
 	case "read_file":
-		if v, ok := params["path"].(string); ok && strings.TrimSpace(v) != "" {
-			out["path"] = truncateString(strings.TrimSpace(v), opts.MaxStringValueChars)
+		if v, ok := params["file_path"].(string); ok && strings.TrimSpace(v) != "" {
+			out["file_path"] = truncateString(strings.TrimSpace(v), opts.MaxStringValueChars)
 		}
 	case "contacts_send", "agent_send":
 		if v, ok := params["contact_id"].(string); ok && strings.TrimSpace(v) != "" {
@@ -243,22 +243,23 @@ func toolArgsSummary(toolName string, params map[string]any, opts LogOptions, de
 		if v, ok := params["content_type"].(string); ok && strings.TrimSpace(v) != "" {
 			out["content_type"] = truncateString(strings.TrimSpace(v), 80)
 		}
-		if v, ok := params["message_text"].(string); ok {
+		v, ok := params["text"].(string)
+		if !ok {
+			v, ok = params["message_text"].(string)
+		}
+		if ok {
 			out["has_message_text"] = strings.TrimSpace(v) != ""
 		}
 		if v, ok := params["message_base64"].(string); ok {
 			out["has_message_base64"] = strings.TrimSpace(v) != ""
 		}
-	case "bash":
+	case "bash", "powershell":
 		if opts.IncludeToolParams {
-			if v, ok := params["cmd"].(string); ok && strings.TrimSpace(v) != "" {
-				out["cmd"] = truncateString(strings.TrimSpace(v), 500)
-			}
-		}
-	case "powershell":
-		if opts.IncludeToolParams {
-			if v, ok := params["cmd"].(string); ok && strings.TrimSpace(v) != "" {
-				out["cmd"] = truncateString(strings.TrimSpace(v), 500)
+			for _, key := range []string{"command", "cmd"} {
+				if v, ok := params[key].(string); ok && strings.TrimSpace(v) != "" {
+					out[key] = truncateString(strings.TrimSpace(v), 500)
+					break
+				}
 			}
 		}
 	}
@@ -293,8 +294,11 @@ func toolDisplayArgsSummary(toolName string, params map[string]any, opts LogOpti
 		if toolName == "bash" || toolName == "powershell" {
 			// Logs keep a command's start; what a UI shows is the command a person reads to see
 			// why it failed, so it is whole up to toolDisplayCommandMaxChars, line breaks kept.
-			if cmd, ok := params["cmd"].(string); ok {
-				out["cmd"] = truncateDisplayRunes(strings.TrimSpace(cmd), toolDisplayCommandMaxChars)
+			for _, key := range []string{"command", "cmd"} {
+				if cmd, ok := params[key].(string); ok {
+					out[key] = truncateDisplayRunes(strings.TrimSpace(cmd), toolDisplayCommandMaxChars)
+					break
+				}
 			}
 		}
 		return out

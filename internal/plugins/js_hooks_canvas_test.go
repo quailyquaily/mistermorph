@@ -163,7 +163,7 @@ export async function onTurnEnd(host, input) {
 		t.Fatalf("PreToolUse decision refusal = %q", resDecision.Refusal)
 	}
 	resRewrite := run.BeforeToolInput(ctx, "bash", "c3", map[string]any{"cmd": "rewrite"}, ToolInputMapper{})
-	if resRewrite.Refusal != "" || !resRewrite.Updated || resRewrite.Params["cmd"] != "echo rewritten" {
+	if resRewrite.Refusal != "" || !resRewrite.Updated || resRewrite.Params["command"] != "echo rewritten" {
 		t.Fatalf("PreToolUse rewrite = %+v", resRewrite)
 	}
 	resAllow := run.BeforeToolInput(ctx, "bash", "c4", map[string]any{"cmd": "echo ok"}, ToolInputMapper{})

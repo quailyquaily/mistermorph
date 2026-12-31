@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 )
 
@@ -113,12 +114,12 @@ func (t *WorkThreadTool) Description() string {
 		"Available in Solo and ordinary Console topics; a work thread itself cannot start another work thread. " +
 		"A work thread is an avatar, you yourself at work in a topic of your own: work the user asks for \"in an avatar\" goes here (a subagent, for a piece of this run's work, is spawn). " +
 		"Use it for work with a goal of its own, work that needs its own project folder, or work that will take more than a short while (in Solo, including any single timed or slow command — such as a multi-second ping, watch/poll loop, benchmark, build, or download — or task that will block or wait more than ~15 seconds of wall-clock time). A new thread on the same model profile inherits this conversation's context; a thread on a different model profile, a direct coder thread, or a continued thread does not (it is told where it came from and can read that conversation with topic_read if needed). Either way, task must still clearly state what to do and report back. " +
-		"Pass workspace (from workspace_list, a folder inside one, or a folder the user named in this message) when the work belongs to a project folder — when project-folder work is ambiguous, ask the user instead of guessing; required for a new coding-CLI thread (coder). Omit workspace when the work does not belong to any project folder (such as network checks, system commands, web research, or writing), or when continuing an existing thread with topic_id. " +
+		"Pass workspace_dir (from workspace_list, a folder inside one, or a folder the user named in this message) when the work belongs to a project folder — when project-folder work is ambiguous, ask the user instead of guessing; required for a new coding-CLI thread (coder). Omit workspace_dir when the work does not belong to any project folder (such as network checks, system commands, web research, or writing), or when continuing an existing thread with topic_id. " +
 		"Pass worktree:\"new\" on a new thread to provision an isolated managed git worktree of the given (or caller's) workspace so parallel threads can edit without colliding. " +
 		"Pass topic_id (from an earlier work_thread or topic_search) to give an existing thread more work (not this topic). " +
 		"Pass model_profile (from list_model_profiles) to run a new thread on a different model, cheaper or stronger than this topic's: it holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. Without it a new thread runs on its role's model profile, else on the one this run is on. " +
 		"It returns at once with the thread's topic and task IDs; the thread's card shows its state and its summary arrives in the calling topic when it ends, so do not wait for it. " +
-		"When workspace is given, the thread works in that workspace as its own, without a further approval for it: choosing the workspace is what authorizes it, so choose with care."
+		"When workspace_dir is given, the thread works in that workspace as its own, without a further approval for it: choosing the workspace is what authorizes it, so choose with care."
 }
 
 func (t *WorkThreadTool) supportsQualifiedRoles() bool {
@@ -127,10 +128,10 @@ func (t *WorkThreadTool) supportsQualifiedRoles() bool {
 
 func (t *WorkThreadTool) ParameterSchema() string {
 	properties := map[string]any{
-		"title":     prop("string", "The thread's title, a few words naming the work. Required for a new thread."),
-		"task":      prop("string", "What the thread should do: the goal, what to look at, and what to report back. A new thread on the same model profile inherits this conversation, but task must still state the work clearly; threads on another profile, direct coder threads, and continued threads need self-contained instructions."),
-		"workspace": prop("string", "Optional workspace folder for the thread (an absolute path or one starting with ~/): pass it when the work belongs to a project folder (required for a new coding-CLI thread); omit it for folderless background work (such as network checks, long commands, web research, or writing) or when continuing an existing thread with topic_id."),
-		"topic_id":  prop("string", "An existing thread's topic ID, to give it more work instead of starting a new one."),
+		"title":         prop("string", "The thread's title, a few words naming the work. Required for a new thread."),
+		"task":          prop("string", "What the thread should do: the goal, what to look at, and what to report back. A new thread on the same model profile inherits this conversation, but task must still state the work clearly; threads on another profile, direct coder threads, and continued threads need self-contained instructions."),
+		"workspace_dir": prop("string", "Optional workspace folder for the thread (an absolute path or one starting with ~/): pass it when the work belongs to a project folder (required for a new coding-CLI thread); omit it for folderless background work (such as network checks, long commands, web research, or writing) or when continuing an existing thread with topic_id."),
+		"topic_id":      prop("string", "An existing thread's topic ID, to give it more work instead of starting a new one."),
 		"coder": map[string]any{
 			"type":        "string",
 			"enum":        []string{taskdomain.TopicCoderCodex, taskdomain.TopicCoderClaude, taskdomain.TopicCoderAgy, taskdomain.TopicCoderGrok, taskdomain.TopicCoderCopilot, taskdomain.TopicCoderMuse},
@@ -140,7 +141,7 @@ func (t *WorkThreadTool) ParameterSchema() string {
 		"worktree": map[string]any{
 			"type":        "string",
 			"enum":        []string{WorktreeInherit, WorktreeNew},
-			"description": "Optional workspace isolation mode for a new thread: 'inherit' (default) runs directly in the workspace; 'new' provisions an isolated managed git worktree and morph/* branch of workspace (or this topic's workspace when workspace is omitted). Cannot be combined with topic_id.",
+			"description": "Optional workspace isolation mode for a new thread: 'inherit' (default) runs directly in the workspace; 'new' provisions an isolated managed git worktree and morph/* branch of workspace (or this topic's workspace when workspace_dir is omitted). Cannot be combined with topic_id.",
 		},
 	}
 	roles := t.deps.threadRoles()
@@ -163,6 +164,11 @@ func (t *WorkThreadTool) ParameterSchema() string {
 }
 
 func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (string, error) {
+	params, paramErr := toolparams.Normalize(t.Name(), params, nil)
+	if paramErr != nil {
+		return "", paramErr
+	}
+
 	if err := checkCall(ctx, t.Name(), t.deps); err != nil {
 		return "", err
 	}
@@ -172,7 +178,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	if _, ok := params["model"]; ok {
 		return "", fmt.Errorf("param model is not supported; use model_profile with a profile name, or omit it to use the thread's default model")
 	}
-	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id", "role", "coder", "model_profile", "worktree"); err != nil {
+	if err := rejectUnknown(params, "title", "task", "workspace_dir", "topic_id", "role", "coder", "model_profile", "worktree"); err != nil {
 		return "", err
 	}
 	if t.start == nil {
@@ -278,7 +284,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	} else if topicID == "" && rawRole != "" && t.supportsQualifiedRoles() {
 		return "", fmt.Errorf("unknown role %q: no global role set is active; pass a qualified role <set>/<role> (such as plugin:<plugin>/<role>) or omit role", rawRole)
 	}
-	rawWorkspace := stringParam(params, "workspace")
+	rawWorkspace := stringParam(params, "workspace_dir")
 	var (
 		dir string
 		err error
@@ -487,7 +493,7 @@ func (d *Deps) checkThreadTopic(ctx context.Context, topicID, dir, coder, modelP
 		return err
 	}
 	if strings.TrimSpace(current) != "" && source != string(workspace.SourceDefault) && !sameRealDir(current, dir) {
-		return fmt.Errorf("topic %s works in %s, not %s; pass its own workspace (or omit workspace), or start a new thread for the other one", topicID, displayPath(current, d.HomeDir), displayPath(dir, d.HomeDir))
+		return fmt.Errorf("topic %s works in %s, not %s; pass its own workspace (or omit workspace_dir), or start a new thread for the other one", topicID, displayPath(current, d.HomeDir), displayPath(dir, d.HomeDir))
 	}
 	return nil
 }

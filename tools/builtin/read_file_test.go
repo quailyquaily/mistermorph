@@ -172,7 +172,7 @@ func TestReadFileTool_UnpagedTruncationPreservesUTF8Boundary(t *testing.T) {
 	if !utf8.ValidString(out) || strings.ContainsRune(out, utf8.RuneError) {
 		t.Fatalf("invalid UTF-8 in truncated output: %q", out)
 	}
-	want := "中中中\n... [truncated at 10 bytes of 30; pass start_line and end_line to read specific ranges]"
+	want := "中中中\n... [truncated at 10 bytes of 30; pass offset and limit to read specific ranges]"
 	if out != want {
 		t.Fatalf("got %q, want %q", out, want)
 	}
@@ -202,6 +202,14 @@ func TestReadFileTool_LinePagination(t *testing.T) {
 	// Small MaxBytes (much smaller than the ~45 KB file) to verify streaming works on files > MaxBytes.
 	tool := NewReadFileTool(4096)
 
+	t.Run("one_based_offset", func(t *testing.T) {
+		for offset, first := range map[int]int{0: 1, 1: 1, 10: 10} {
+			out, err := tool.Execute(context.Background(), map[string]any{"file_path": bigFile, "offset": offset, "limit": 2})
+			if err != nil || !strings.HasPrefix(out, fmt.Sprintf("Showing lines %d-%d of 2500:", first, first+1)) {
+				t.Fatalf("offset %d: %q, %v", offset, out, err)
+			}
+		}
+	})
 	t.Run("explicit_range", func(t *testing.T) {
 		out, err := tool.Execute(context.Background(), map[string]any{
 			"path":       bigFile,
@@ -248,9 +256,9 @@ func TestReadFileTool_LinePagination(t *testing.T) {
 	t.Run("caps_at_2000_lines_per_call", func(t *testing.T) {
 		wideTool := NewReadFileTool(1 << 20)
 		out, err := wideTool.Execute(context.Background(), map[string]any{
-			"path":       bigFile,
-			"start_line": 100,
-			"end_line":   2500,
+			"path":   bigFile,
+			"offset": 100,
+			"limit":  2401,
 		})
 		if err != nil {
 			t.Fatalf("Execute error: %v", err)
@@ -319,6 +327,9 @@ func TestReadFileTool_LinePagination(t *testing.T) {
 
 	t.Run("invalid_line_ranges_return_error", func(t *testing.T) {
 		badCases := []map[string]any{
+			{"file_path": bigFile, "offset": -1},
+			{"file_path": bigFile, "limit": 0},
+			{"file_path": bigFile, "start_line": 1, "offset": 0},
 			{"path": bigFile, "start_line": 0},
 			{"path": bigFile, "start_line": -2},
 			{"path": bigFile, "start_line": 10, "end_line": 9},

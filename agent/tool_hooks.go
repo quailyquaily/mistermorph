@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -48,6 +49,7 @@ var hookAliasPairs = []hookAliasPair{
 }
 
 type toolSchemaInfo struct {
+	name                   string
 	hasProperties          bool
 	hasAdditionalProps     bool
 	hasPatternProps        bool
@@ -68,6 +70,7 @@ func inspectToolSchema(tool tools.Tool) toolSchemaInfo {
 	if tool == nil {
 		return info
 	}
+	info.name = tool.Name()
 	rawStr := strings.TrimSpace(tool.ParameterSchema())
 	if rawStr == "" || rawStr == "{}" {
 		return info
@@ -173,7 +176,7 @@ func (info toolSchemaInfo) canonicalize(updated map[string]any) (map[string]any,
 		out[actual] = aliasVal
 		delete(out, alias)
 	}
-	return out, nil
+	return toolparams.Normalize(info.name, out, func(key string) bool { return info.properties[key] })
 }
 
 func (info toolSchemaInfo) validate(params map[string]any) error {

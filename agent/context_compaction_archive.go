@@ -414,7 +414,7 @@ func renderCompactionArchiveMarkdown(seq int, now time.Time, entries []compactio
 			fmt.Fprintf(&buf, "  - %s\n", p)
 		}
 	}
-	buf.WriteString("\n> Usage: Do not load the entire archive at once. Search with `grep`/`bash` (for example by `tool_call_id`, git SHA, file path, or error text) and inspect ranges with `read_file` (`start_line`/`end_line`).\n")
+	buf.WriteString("\n> Usage: Do not load the entire archive at once. Search with `grep`/`bash` (for example by `tool_call_id`, git SHA, file path, or error text) and inspect ranges with `read_file` (`offset`/`limit`).\n")
 
 	fileCap := compactionArchiveFileMaxBytes
 	footerBytes := len(compactionArchiveFileTruncFooter)
@@ -1277,7 +1277,7 @@ func buildCompactionArchivesEnvelopeNote(archivePaths []string) string {
 		return ""
 	}
 	return fmt.Sprintf(
-		"Lossless Markdown transcripts of compacted messages and cleared tool outputs are saved in: %s. For exact lines, identifiers, SHAs, stack traces, or full tool outputs, search with grep/bash (e.g. by tool_call_id) or inspect line ranges with read_file(start_line, end_line) instead of reading whole archives at once.",
+		"Lossless Markdown transcripts of compacted messages and cleared tool outputs are saved in: %s. For exact lines, identifiers, SHAs, stack traces, or full tool outputs, search with grep/bash (e.g. by tool_call_id) or inspect line ranges with read_file(offset, limit) instead of reading whole archives at once.",
 		strings.Join(latest, ", "),
 	)
 }

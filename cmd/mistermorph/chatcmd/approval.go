@@ -92,11 +92,15 @@ func chatApprovalData(record guard.ApprovalRecord, supplied ...map[string]any) c
 	for key := range params {
 		keys = append(keys, key)
 	}
+	commandKey := "command"
+	if _, ok := params[commandKey]; !ok {
+		commandKey = "cmd"
+	}
 	sort.Slice(keys, func(i, j int) bool {
-		if keys[i] == "cmd" {
-			return keys[j] != "cmd"
+		if keys[i] == commandKey {
+			return keys[j] != commandKey
 		}
-		if keys[j] == "cmd" {
+		if keys[j] == commandKey {
 			return false
 		}
 		return keys[i] < keys[j]
@@ -108,7 +112,7 @@ func chatApprovalData(record guard.ApprovalRecord, supplied ...map[string]any) c
 			value: strings.Join(formatChatToolValueLines(params[key]), "\n"),
 		})
 	}
-	if command, ok := params["cmd"].(string); ok && strings.TrimSpace(command) != "" {
+	if command, ok := params[commandKey].(string); ok && strings.TrimSpace(command) != "" {
 		prefix := "$ "
 		if strings.EqualFold(data.tool, "powershell") {
 			prefix = "PS> "

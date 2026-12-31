@@ -52,14 +52,14 @@ func (t *PowerShellTool) Name() string { return "powershell" }
 
 func (t *PowerShellTool) Description() string {
 	return "Runs a PowerShell command and returns stdout/stderr. " +
-		"For the `cmd` and `cwd`, supports path aliases workspace_dir, file_cache_dir, and file_state_dir. When workspace_dir is attached, powershell defaults to cwd=workspace_dir."
+		"For the `command` and `cwd`, supports path aliases workspace_dir, file_cache_dir, and file_state_dir. When workspace_dir is attached, powershell defaults to cwd=workspace_dir."
 }
 
 func (t *PowerShellTool) ParameterSchema() string {
 	s := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"cmd": map[string]any{
+			"command": map[string]any{
 				"type":        "string",
 				"description": "PowerShell command to execute.",
 			},
@@ -72,7 +72,7 @@ func (t *PowerShellTool) ParameterSchema() string {
 				"description": "Optional timeout in seconds.",
 			},
 		},
-		"required": []string{"cmd"},
+		"required": []string{"command"},
 	}
 	addKeepRunningParam(s)
 	if t.elevationOffered() {

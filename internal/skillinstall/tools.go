@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
 
 // ToolDeps wire the install tools to the running agent. Options is resolved per call so config
@@ -40,21 +42,26 @@ func (t *PreviewTool) Name() string { return PreviewToolName }
 func (t *PreviewTool) Deferred() bool { return t.deps.Deferred }
 
 func (t *PreviewTool) Description() string {
-	return "Preview a skill before installing it. Pass `link` (a GitHub repository, folder or SKILL.md link, or an https link to a SKILL.md) or `store_id` (a Morph Skill Store skill). " +
+	return "Preview a skill before installing it. Pass `url` (a GitHub repository, folder or SKILL.md link, or an https link to a SKILL.md) or `store_id` (a Morph Skill Store skill). " +
 		"Downloads and pins the skill, runs a separate safety review, and returns what it does, its files, requirements and risks. Installs nothing. " +
 		"Use it only when the user asks to install a skill. Then call skill_install with the returned values: its approval card shows the user this preview with every risk, and approving installs the skill. " +
 		"If the preview fails, tell the user why and stop: never install the skill another way (git clone, bash, write_file), since that skips the user's approval."
 }
 
 func (t *PreviewTool) ParameterSchema() string {
-	return `{"type":"object","properties":{"link":{"type":"string","description":"GitHub or https SKILL.md link to install from."},"store_id":{"type":"string","description":"Morph Skill Store skill id."}},"additionalProperties":false}`
+	return `{"type":"object","properties":{"url":{"type":"string","description":"GitHub or https SKILL.md link to install from."},"store_id":{"type":"string","description":"Morph Skill Store skill id."}},"additionalProperties":false}`
 }
 
 func (t *PreviewTool) Execute(ctx context.Context, params map[string]any) (string, error) {
-	link := strings.TrimSpace(stringParam(params, "link"))
+	params, paramErr := toolparams.Normalize(t.Name(), params, nil)
+	if paramErr != nil {
+		return "", paramErr
+	}
+
+	link := strings.TrimSpace(stringParam(params, "url"))
 	storeID := strings.TrimSpace(stringParam(params, "store_id"))
 	if (link == "") == (storeID == "") {
-		return "", errors.New("pass exactly one of link or store_id")
+		return "", errors.New("pass exactly one of url or store_id")
 	}
 	opts, err := t.deps.Options(ctx)
 	if err != nil {

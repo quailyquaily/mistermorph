@@ -267,7 +267,7 @@ logging:
   include_thoughts: true
   # If true, logs tool_call parameters (redacted and truncated).
   include_tool_params: true
-  # Even if include_tool_params=false, logs a small per-tool args summary (for example url_fetch.url, web_search.q, contacts_send/agent_send.contact_id).
+  # Even if include_tool_params=false, logs a small per-tool args summary (for example url_fetch.url, web_search.query, contacts_send/agent_send.contact_id).
   # For bash, the full command is only logged when include_tool_params=true.
   # If true, logs loaded SKILL.md contents (truncated).
   include_skill_contents: false
@@ -585,7 +585,7 @@ tools:
     timeout: "60s"
     # Per-stream (stdout/stderr) inline model budget in bytes. Streams exceeding this budget keep
     # 30% head + 70% tail with a middle elision marker and spill full output (up to 8 MiB) to
-    # file_cache_dir/shell-output/ for inspection via read_file start_line/end_line.
+    # file_cache_dir/shell-output/ for inspection via read_file offset/limit.
     max_output_bytes: 30000
     # Denylist for sensitive local files. If a command references one of these paths, the tool errors.
     # (Best-effort string match; not a full sandbox.)
@@ -650,7 +650,7 @@ tools:
     timeout: "60s"
     # Per-stream (stdout/stderr) inline model budget in bytes. Streams exceeding this budget keep
     # 30% head + 70% tail with a middle elision marker and spill full output (up to 8 MiB) to
-    # file_cache_dir/shell-output/ for inspection via read_file start_line/end_line.
+    # file_cache_dir/shell-output/ for inspection via read_file offset/limit.
     max_output_bytes: 30000
     # Denylist for sensitive local files. If a command references one of these paths, the tool errors.
     # agent.db, jobs.db and config.yaml.imported, and the SQLite -wal/-shm/-journal files of those and

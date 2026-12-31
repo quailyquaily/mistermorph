@@ -66,7 +66,10 @@ func configureChatSessionCallbacks(sess *chatSession, logger *slog.Logger) {
 		if call.Name != "write_file" {
 			return
 		}
-		path, _ := call.Params["path"].(string)
+		path, ok := call.Params["file_path"].(string)
+		if !ok {
+			path, _ = call.Params["path"].(string)
+		}
 		_, resolvedPath, err := builtin.ResolveWritePath(pathroots.New(sess.workspaceDir, sess.fileCacheDir, sess.fileStateDir), path)
 		if err != nil {
 			return
@@ -135,7 +138,10 @@ func configureChatSessionCallbacks(sess *chatSession, logger *slog.Logger) {
 			return
 		}
 
-		path, _ := call.Params["path"].(string)
+		path, ok := call.Params["file_path"].(string)
+		if !ok {
+			path, _ = call.Params["path"].(string)
+		}
 		_, resolvedPath, err := builtin.ResolveWritePath(pathroots.New(sess.workspaceDir, sess.fileCacheDir, sess.fileStateDir), path)
 		if err != nil {
 			return

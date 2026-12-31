@@ -13,8 +13,7 @@
 // spelling the command takes it in: abbreviated (`--outp`), with its value (`--output=f`, `-of`)
 // and in a cluster of short options (`-uo`).
 //
-// A shell call's command is the one the tool runs: its `cmd`. A call that also carries a `command`
-// saying something else is refused (`shellCommandOf`).
+// Hooks may receive both `command` and its legacy alias `cmd`. They must agree.
 //
 // Pure functions: no host, no state. hooks.js asks `checkTool` for the tool calls of a Lead and
 // `checkWorkerTool` for those of a worker.
@@ -508,11 +507,7 @@ const FIELDS_DIFFER = "a shell call whose `command` and `cmd` differ";
 /**
  * The command a shell tool call will run, out of the two fields it may come in.
  *
- * The tool runs `cmd` and nothing else; `command` is the name hooks know it by, filled in from
- * `cmd` when the call has none. A call may carry both, so `cmd` is the one read, and a call whose
- * two fields say different things is refused whatever each of them says: one of them is not what
- * will run. So is a `command` beside a `cmd` that is not text (that call runs nothing). Every
- * check of a shell call's command, the Lead's and a worker's, reads it through here.
+ * Check both names so a hook cannot approve a different command from the one the tool runs.
  * @param {unknown} toolInput
  * @returns {{ command: string | undefined, conflict: string }} `conflict` is empty, or what is wrong with the pair.
  */

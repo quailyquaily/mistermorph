@@ -16,6 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/todo"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
 )
@@ -104,7 +105,7 @@ func (t *JobManageTool) ParameterSchema() string {
 				"description": "Action: add_once|add_recurring|get|update|delete. " +
 					"get returns the job with this id, with its triggers, uses and join (bash_env values are left out, only their names are listed). " +
 					"update edits an existing job by id in place: pass only the fields to change; every omitted field " +
-					"(including bash_env, workspace_dir, schedule, tz, chat_id, title, triggers, uses and join) keeps its current value, and the id stays the same. " +
+					"(including bash_env, workspace_dir, schedule, timezone, chat_id, title, triggers, uses and join) keeps its current value, and the id stays the same. " +
 					"Do not delete and re-add a task to edit it.",
 			},
 			"content": map[string]any{
@@ -116,17 +117,17 @@ func (t *JobManageTool) ParameterSchema() string {
 				"type":        "string",
 				"description": "Optional short task title. When omitted on add, a default title is used. For update, \"\" resets it to the default title.",
 			},
-			"at": map[string]any{
+			"run_at": map[string]any{
 				"type": "string",
 				"description": "One-time schedule for add_once, in YYYY-MM-DD HH:mm. " +
-					"For update, setting at alone makes the task one-time and clears its cron.",
+					"For update, setting run_at alone makes the task one-time and clears its cron.",
 			},
 			"cron": map[string]any{
 				"type": "string",
 				"description": "Five-field numeric cron expression for add_recurring. " +
-					"For update, setting cron alone makes the task recurring and clears its at.",
+					"For update, setting cron alone makes the task recurring and clears its run_at.",
 			},
-			"tz": map[string]any{
+			"timezone": map[string]any{
 				"type":        "string",
 				"description": "Optional IANA timezone or UTC offset, for example Asia/Tokyo or UTC+8. Omit to use runtime local timezone. For update, \"\" clears it.",
 			},
@@ -154,19 +155,19 @@ func (t *JobManageTool) ParameterSchema() string {
 			"add_triggers": map[string]any{
 				"type": "array",
 				"description": "Triggers to add to the job, for update, add_once and add_recurring: more ways the job starts, beside the ones it has. " +
-					"Each is {\"kind\": \"schedule\", \"cron\": \"0 9 * * *\", \"tz\": \"UTC\"} (or \"at\" instead of \"cron\"), " +
+					"Each is {\"kind\": \"schedule\", \"cron\": \"0 9 * * *\", \"timezone\": \"UTC\"} (or \"run_at\" instead of \"cron\"), " +
 					"{\"kind\": \"poke\"} (POST /poke/{job_id} starts the job; one per job), or " +
 					"{\"kind\": \"message\", \"channel\": \"telegram\", \"chat_id\": \"tg:-1001234567890\"} (a message in that chat starts the job). " +
-					"The job's at, cron and tz are its first schedule trigger. Each new trigger gets an id, which the result shows.",
+					"The job's run_at, cron and timezone are its first schedule trigger. Each new trigger gets an id, which the result shows.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"kind":    map[string]any{"type": "string", "enum": []string{cronstore.TriggerSchedule, cronstore.TriggerPoke, cronstore.TriggerMessage}},
-						"at":      map[string]any{"type": "string", "description": "schedule: one time, YYYY-MM-DD HH:mm. Exactly one of at and cron."},
-						"cron":    map[string]any{"type": "string", "description": "schedule: five-field numeric cron expression."},
-						"tz":      map[string]any{"type": "string", "description": "schedule: IANA timezone or UTC offset."},
-						"channel": map[string]any{"type": "string", "description": "message: the channel, such as telegram, slack or agentlink."},
-						"chat_id": map[string]any{"type": "string", "description": "message: the chat whose messages start the job, such as tg:-1001234567890."},
+						"kind":     map[string]any{"type": "string", "enum": []string{cronstore.TriggerSchedule, cronstore.TriggerPoke, cronstore.TriggerMessage}},
+						"run_at":   map[string]any{"type": "string", "description": "schedule: one time, YYYY-MM-DD HH:mm. Exactly one of run_at and cron."},
+						"cron":     map[string]any{"type": "string", "description": "schedule: five-field numeric cron expression."},
+						"timezone": map[string]any{"type": "string", "description": "schedule: IANA timezone or UTC offset."},
+						"channel":  map[string]any{"type": "string", "description": "message: the channel, such as telegram, slack or agentlink."},
+						"chat_id":  map[string]any{"type": "string", "description": "message: the chat whose messages start the job, such as tg:-1001234567890."},
 					},
 					"required":             []string{"kind"},
 					"additionalProperties": false,
@@ -227,6 +228,11 @@ func (t *JobManageTool) ParameterSchema() string {
 }
 
 func (t *JobManageTool) Execute(ctx context.Context, params map[string]any) (string, error) {
+	params, paramErr := toolparams.Normalize(t.Name(), params, nil)
+	if paramErr != nil {
+		return "", paramErr
+	}
+
 	if !t.Enabled {
 		return "", fmt.Errorf("job_manage tool is disabled")
 	}
@@ -266,11 +272,11 @@ func (t *JobManageTool) Execute(ctx context.Context, params map[string]any) (str
 		if chatIDErr != nil {
 			return "", chatIDErr
 		}
-		at, atErr := parseJobManageString(params, "at")
+		at, atErr := parseJobManageString(params, "run_at")
 		if atErr != nil {
 			return "", atErr
 		}
-		tz, tzErr := parseJobManageOptionalString(params, "tz")
+		tz, tzErr := parseJobManageOptionalString(params, "timezone")
 		if tzErr != nil {
 			return "", tzErr
 		}
@@ -337,7 +343,7 @@ func (t *JobManageTool) Execute(ctx context.Context, params map[string]any) (str
 		if cronErr != nil {
 			return "", cronErr
 		}
-		tz, tzErr := parseJobManageOptionalString(params, "tz")
+		tz, tzErr := parseJobManageOptionalString(params, "timezone")
 		if tzErr != nil {
 			return "", tzErr
 		}

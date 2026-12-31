@@ -816,7 +816,7 @@ func TestWorkThreadQualifiedRoleSchemaExecutionAndPreToolUseValidation(t *testin
 				updated := map[string]any{
 					"title":     call.Params["title"],
 					"task":      call.Params["task"],
-					"workspace": call.Params["workspace"],
+					"workspace": call.Params["workspace_dir"],
 					"role":      "plugin:legion/inspector",
 				}
 				return agent.ToolHookBeforeResult{

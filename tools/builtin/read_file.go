@@ -10,11 +10,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
 
 const maxPagedReadLines = 2000
@@ -40,57 +40,62 @@ func NewReadFileToolWithDenyPaths(maxBytes int64, denyPaths []string, roots path
 func (t *ReadFileTool) Name() string { return "read_file" }
 
 func (t *ReadFileTool) Description() string {
-	return "Reads a local file from disk and returns its content (truncated to a maximum size), or a 1-indexed line range via start_line/end_line."
+	return "Reads a local file from disk and returns its content (truncated to a maximum size), or a range of lines via one-based offset and limit."
 }
 
 func (t *ReadFileTool) ParameterSchema() string {
 	s := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"path": map[string]any{
+			"file_path": map[string]any{
 				"type":        "string",
 				"description": "File path to read. Supports aliases `workspace_dir/<path>`, `file_cache_dir/<path>`, and `file_state_dir/<path>`. Relative paths resolve under workspace_dir when attached, otherwise under file_cache_dir.",
 			},
-			"start_line": map[string]any{
+			"offset": map[string]any{
 				"type":        "integer",
-				"description": "Optional 1-indexed inclusive start line for paged reading of large files.",
+				"description": "First line to read, counting from 1 (default 1).",
+				"minimum":     0,
 			},
-			"end_line": map[string]any{
+			"limit": map[string]any{
 				"type":        "integer",
-				"description": "Optional 1-indexed inclusive end line (>= start_line; capped at 2000 lines per call).",
+				"description": "Number of lines to read, capped at 2000.",
+				"minimum":     1,
 			},
 		},
-		"required": []string{"path"},
+		"required": []string{"file_path"},
 	}
 	b, _ := json.MarshalIndent(s, "", "  ")
 	return string(b)
 }
 
 func (t *ReadFileTool) Execute(ctx context.Context, params map[string]any) (string, error) {
-	path, _ := params["path"].(string)
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "", fmt.Errorf("missing required param: path")
+	params, paramErr := toolparams.Normalize(t.Name(), params, nil)
+	if paramErr != nil {
+		return "", paramErr
 	}
 
-	startLine, hasStart, err := parseOptionalLineParam(params, "start_line")
+	path, _ := params["file_path"].(string)
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", fmt.Errorf("missing required param: file_path")
+	}
+
+	offset, hasOffset, err := toolparams.OptionalInt(params, "offset")
 	if err != nil {
 		return "", err
 	}
-	endLine, hasEnd, err := parseOptionalLineParam(params, "end_line")
+	limit, hasLimit, err := toolparams.OptionalInt(params, "limit")
 	if err != nil {
 		return "", err
 	}
-	if hasStart && startLine < 1 {
-		return "", fmt.Errorf("invalid start_line %d: must be >= 1", startLine)
+	if offset < 0 || offset > math.MaxInt-maxPagedReadLines {
+		return "", fmt.Errorf("invalid offset %d: must be non-negative and leave room for a page", offset)
 	}
-	if hasStart || hasEnd {
-		if !hasStart {
-			startLine = 1
-		}
-		if hasEnd && endLine < startLine {
-			return "", fmt.Errorf("invalid end_line %d: must be >= start_line (%d)", endLine, startLine)
-		}
+	if hasLimit && limit < 1 {
+		return "", fmt.Errorf("invalid limit %d: must be >= 1", limit)
+	}
+	if !hasLimit {
+		limit = maxPagedReadLines
 	}
 
 	path, err = t.resolvePath(ctx, path)
@@ -109,8 +114,9 @@ func (t *ReadFileTool) Execute(ctx context.Context, params map[string]any) (stri
 		}
 	}
 
-	if hasStart || hasEnd {
-		return t.readPaged(path, startLine, hasEnd, endLine)
+	if hasOffset || hasLimit {
+		startLine := max(1, offset) // Accept 0 as an alias for the first line.
+		return t.readPaged(path, startLine, startLine-1+min(limit, maxPagedReadLines))
 	}
 	return t.readUnpaged(path)
 }
@@ -147,7 +153,7 @@ func (t *ReadFileTool) readUnpaged(path string) (string, error) {
 
 	trimmed := trimUTF8Tail(data[:t.MaxBytes])
 	return string(trimmed) + fmt.Sprintf(
-		"\n... [truncated at %d bytes of %d; pass start_line and end_line to read specific ranges]",
+		"\n... [truncated at %d bytes of %d; pass offset and limit to read specific ranges]",
 		t.MaxBytes, totalBytes,
 	), nil
 }
@@ -157,17 +163,12 @@ type pagedReadLine struct {
 	text string
 }
 
-func (t *ReadFileTool) readPaged(path string, startLine int, hasEnd bool, endLine int) (string, error) {
+func (t *ReadFileTool) readPaged(path string, startLine, effectiveEnd int) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-
-	effectiveEnd := startLine + maxPagedReadLines - 1
-	if hasEnd && endLine < effectiveEnd {
-		effectiveEnd = endLine
-	}
 
 	var maxLineKeep int64
 	if t.MaxBytes > 0 {
@@ -350,89 +351,6 @@ func stripLineEnding(b []byte) []byte {
 		}
 	}
 	return b
-}
-
-func parseOptionalLineParam(params map[string]any, key string) (int, bool, error) {
-	raw, exists := params[key]
-	if !exists || raw == nil {
-		return 0, false, nil
-	}
-	if s, ok := raw.(string); ok && strings.TrimSpace(s) == "" {
-		return 0, false, nil
-	}
-	val, err := parseStrictInt(raw)
-	if err != nil {
-		return 0, false, fmt.Errorf("invalid %s: must be an integer", key)
-	}
-	return val, true, nil
-}
-
-func parseStrictInt(raw any) (int, error) {
-	maxInt := int64(^uint(0) >> 1)
-	minInt := -maxInt - 1
-	checkRange := func(n int64) (int, error) {
-		if n < minInt || n > maxInt {
-			return 0, fmt.Errorf("out of range")
-		}
-		return int(n), nil
-	}
-
-	switch x := raw.(type) {
-	case int:
-		return x, nil
-	case int8:
-		return int(x), nil
-	case int16:
-		return int(x), nil
-	case int32:
-		return int(x), nil
-	case int64:
-		return checkRange(x)
-	case uint:
-		if uint64(x) > uint64(maxInt) {
-			return 0, fmt.Errorf("out of range")
-		}
-		return int(x), nil
-	case uint8:
-		return int(x), nil
-	case uint16:
-		return int(x), nil
-	case uint32:
-		return checkRange(int64(x))
-	case uint64:
-		if x > uint64(maxInt) {
-			return 0, fmt.Errorf("out of range")
-		}
-		return int(x), nil
-	case float32:
-		f := float64(x)
-		if math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f || f < float64(minInt) || f > float64(maxInt) {
-			return 0, fmt.Errorf("not an integer")
-		}
-		return int(f), nil
-	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) || math.Trunc(x) != x || x < float64(minInt) || x > float64(maxInt) {
-			return 0, fmt.Errorf("not an integer")
-		}
-		return int(x), nil
-	case json.Number:
-		if n, err := x.Int64(); err == nil {
-			return checkRange(n)
-		}
-		f, err := x.Float64()
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f || f < float64(minInt) || f > float64(maxInt) {
-			return 0, fmt.Errorf("not an integer")
-		}
-		return int(f), nil
-	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
-		if err != nil {
-			return 0, err
-		}
-		return checkRange(n)
-	default:
-		return 0, fmt.Errorf("unsupported type")
-	}
 }
 
 // ResolveReadPath resolves a read_file path against roots as read_file does (aliases, relative

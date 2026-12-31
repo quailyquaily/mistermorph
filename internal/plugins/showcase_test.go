@@ -177,7 +177,7 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 	if rewriteRes.Refusal != "" || !rewriteRes.Updated || len(rewriteRes.UpdatedBy) != 1 || rewriteRes.UpdatedBy[0] != "showcase" {
 		t.Fatalf("rewrite BeforeToolInput = %+v", rewriteRes)
 	}
-	rewrittenCmd, _ := rewriteRes.Params["cmd"].(string)
+	rewrittenCmd, _ := rewriteRes.Params["command"].(string)
 	if !strings.Contains(rewrittenCmd, "updatedInput") || strings.Contains(rewrittenCmd, "#showcase-rewrite") {
 		t.Fatalf("rewritten cmd = %q", rewrittenCmd)
 	}

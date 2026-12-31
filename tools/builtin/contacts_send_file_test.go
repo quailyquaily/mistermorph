@@ -80,11 +80,11 @@ func TestParseContactsSendFile(t *testing.T) {
 		wantFilename string
 		wantErr      string
 	}{
-		{name: "no file", params: map[string]any{"message_text": "hi"}},
+		{name: "no file", params: map[string]any{"text": "hi"}},
 		{name: "cache relative", params: map[string]any{"path": "reports/weekly.pdf"}, wantPath: cacheReport, wantFilename: "weekly.pdf"},
 		{name: "cache alias", params: map[string]any{"path": "file_cache_dir/reports/weekly.pdf", "filename": "Weekly Report.pdf"}, wantPath: cacheReport, wantFilename: "Weekly_Report.pdf"},
 		{name: "cache absolute", params: map[string]any{"path": cacheReport}, wantPath: cacheReport, wantFilename: "weekly.pdf"},
-		{name: "workspace relative", params: map[string]any{"path": "notes.txt", "message_text": ""}, wantPath: filepath.Join(f.workspace, "notes.txt"), wantFilename: "notes.txt"},
+		{name: "workspace relative", params: map[string]any{"path": "notes.txt", "text": ""}, wantPath: filepath.Join(f.workspace, "notes.txt"), wantFilename: "notes.txt"},
 		{name: "workspace alias", params: map[string]any{"path": "workspace_dir/notes.txt"}, wantPath: filepath.Join(f.workspace, "notes.txt"), wantFilename: "notes.txt"},
 		{name: "symlink between roots", params: map[string]any{"path": "workspace_dir/link.pdf"}, wantPath: cacheReport, wantFilename: "weekly.pdf"},
 		{name: "state alias", params: map[string]any{"path": "file_state_dir/config.yaml"}, wantErr: "file_state_dir"},
@@ -99,7 +99,7 @@ func TestParseContactsSendFile(t *testing.T) {
 		{name: "non-string filename", params: map[string]any{"path": "reports/weekly.pdf", "filename": true}, wantErr: "filename must be a string"},
 		{name: "filename without path", params: map[string]any{"filename": "x.pdf"}, wantErr: "filename requires path"},
 		{name: "with message_base64", params: map[string]any{"path": "reports/weekly.pdf", "message_base64": "e30"}, wantErr: "message_base64"},
-		{name: "non-string caption", params: map[string]any{"path": "reports/weekly.pdf", "message_text": 3}, wantErr: "message_text must be a string"},
+		{name: "non-string caption", params: map[string]any{"path": "reports/weekly.pdf", "text": 3}, wantErr: "text must be a string"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -225,7 +225,7 @@ func TestExecuteContactsSendFile(t *testing.T) {
 		ctx, sink := auditCtx()
 		sender := &recordingContactsSendSender{}
 		ids := []string{"tg:@ann", "tg:@bob", "tg:@cid"}
-		_, err := executeContactsSendResolved(ctx, map[string]any{"contact_id": strings.Join(ids, ","), "message_text": "Report"}, ids, "", file, newService(t), sender, now, contactsSendPolicy)
+		_, err := executeContactsSendResolved(ctx, map[string]any{"contact_id": strings.Join(ids, ","), "text": "Report"}, ids, "", file, newService(t), sender, now, contactsSendPolicy)
 		if err != nil {
 			t.Fatalf("execute error = %v", err)
 		}
@@ -250,7 +250,7 @@ func TestExecuteContactsSendFile(t *testing.T) {
 		ctx, sink := auditCtx()
 		svc := newService(t)
 		sender := &recordingContactsSendSender{err: &contacts.PartialDeliveryError{Err: fmt.Errorf("caption rejected")}}
-		out, err := executeContactsSendResolved(ctx, map[string]any{"contact_id": "tg:42", "message_text": "hi"}, []string{"tg:42"}, "", file, svc, sender, now, contactsSendPolicy)
+		out, err := executeContactsSendResolved(ctx, map[string]any{"contact_id": "tg:42", "text": "hi"}, []string{"tg:42"}, "", file, svc, sender, now, contactsSendPolicy)
 		if err != nil {
 			t.Fatalf("execute error = %v", err)
 		}

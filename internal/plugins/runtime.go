@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"reflect"
+
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/quailyquaily/mistermorph/guard"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
 
 // Runtime gives runs the plugins of one state folder. It reads them again when the index changes,
@@ -529,19 +530,15 @@ func clonePluginMap(in map[string]any) map[string]any {
 	return out
 }
 
-func pluginValuesEqual(a, b any) bool {
-	ra, errA := json.Marshal(a)
-	rb, errB := json.Marshal(b)
-	if errA == nil && errB == nil {
-		return bytes.Equal(ra, rb)
-	}
-	return reflect.DeepEqual(a, b)
-}
-
 func defaultToHookInput(name string, params map[string]any) map[string]any {
 	input := make(map[string]any, len(params)+2)
 	for k, v := range params {
 		input[k] = v
+	}
+	if name == "read_file" || name == "write_file" {
+		if path, ok := input["file_path"].(string); ok && input["path"] == nil {
+			input["path"] = path
+		}
 	}
 	// Plugins look for the file a tool touches under file_path.
 	if path, ok := input["path"].(string); ok && input["file_path"] == nil {
@@ -549,6 +546,9 @@ func defaultToHookInput(name string, params map[string]any) map[string]any {
 	}
 	// Plugins look for a shell tool's command under command.
 	if name == "bash" || name == "powershell" {
+		if command, ok := input["command"].(string); ok && input["cmd"] == nil {
+			input["cmd"] = command
+		}
 		if _, exists := input["command"]; !exists {
 			if cmd, ok := input["cmd"].(string); ok {
 				input["command"] = cmd
@@ -562,34 +562,7 @@ func defaultCanonicalize(name string, updated map[string]any) (map[string]any, e
 	if updated == nil {
 		return nil, fmt.Errorf("updatedInput must be a JSON object")
 	}
-	out := clonePluginMap(updated)
-	applyPair := func(alias, canonical string) error {
-		aliasVal, hasAlias := out[alias]
-		if !hasAlias {
-			return nil
-		}
-		if canonicalVal, hasCanonical := out[canonical]; hasCanonical {
-			if !pluginValuesEqual(canonicalVal, aliasVal) {
-				return fmt.Errorf("conflicting alias parameters %q and %q", alias, canonical)
-			}
-			delete(out, alias)
-			return nil
-		}
-		out[canonical] = aliasVal
-		delete(out, alias)
-		return nil
-	}
-	switch name {
-	case "read_file", "write_file":
-		if err := applyPair("file_path", "path"); err != nil {
-			return nil, err
-		}
-	case "bash", "powershell":
-		if err := applyPair("command", "cmd"); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return toolparams.Normalize(name, clonePluginMap(updated), nil)
 }
 
 func toolNames(name string) (string, []string) {

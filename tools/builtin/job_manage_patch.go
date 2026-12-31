@@ -56,7 +56,7 @@ func jobManageAddOutput(result cronstore.AddResult) jobManageOutput {
 
 // jobManagePatchFields are the parameters update accepts besides action and id.
 var jobManagePatchFields = map[string]bool{
-	"title": true, "content": true, "at": true, "cron": true, "tz": true,
+	"title": true, "content": true, "run_at": true, "cron": true, "timezone": true,
 	"chat_id": true, "workspace_dir": true, "coder": true, "bash_env": true,
 	"add_triggers": true, "remove_triggers": true, "uses": true, "join": true,
 }
@@ -130,11 +130,11 @@ func parseJobManagePatch(ctx context.Context, params map[string]any) (cronstore.
 			patch.Title = &value
 		case "content":
 			patch.Content = &value
-		case "at":
+		case "run_at":
 			patch.At = &value
 		case "cron":
 			patch.Cron = &value
-		case "tz":
+		case "timezone":
 			patch.TZ = &value
 		case "join":
 			patch.Join = &value
@@ -155,7 +155,7 @@ func parseJobManagePatch(ctx context.Context, params map[string]any) (cronstore.
 		}
 	}
 	if patch.IsEmpty() {
-		return cronstore.TaskPatch{}, fmt.Errorf("update needs at least one field to change: title, content, at, cron, tz, chat_id, workspace_dir, coder, bash_env, add_triggers, remove_triggers, uses or join")
+		return cronstore.TaskPatch{}, fmt.Errorf("update needs at least one field to change: title, content, run_at, cron, timezone, chat_id, workspace_dir, coder, bash_env, add_triggers, remove_triggers, uses or join")
 	}
 	return patch, nil
 }
@@ -313,7 +313,7 @@ func parseJobManageTriggers(raw any) ([]cronstore.Trigger, error) {
 	if typed, ok := raw.([]cronstore.Trigger); ok {
 		return append([]cronstore.Trigger{}, typed...), nil
 	}
-	items, err := jobManageObjects("add_triggers", raw, `{"kind": ...}`, "kind", "at", "cron", "tz", "channel", "chat_id")
+	items, err := jobManageObjects("add_triggers", raw, `{"kind": ...}`, "kind", "run_at", "cron", "timezone", "channel", "chat_id")
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +322,7 @@ func parseJobManageTriggers(raw any) ([]cronstore.Trigger, error) {
 		if item["kind"] == "" {
 			return nil, fmt.Errorf("add_triggers[%d].kind is required (schedule, poke or message)", i)
 		}
-		triggers = append(triggers, cronstore.Trigger{Kind: item["kind"], At: item["at"], Cron: item["cron"], TZ: item["tz"],
+		triggers = append(triggers, cronstore.Trigger{Kind: item["kind"], At: item["run_at"], Cron: item["cron"], TZ: item["timezone"],
 			Channel: item["channel"], ChatID: item["chat_id"]})
 	}
 	return triggers, nil

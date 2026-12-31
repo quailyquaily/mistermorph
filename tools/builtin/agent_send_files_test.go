@@ -193,7 +193,7 @@ func TestAgentSendFilesOverAgentLink(t *testing.T) {
 				mu.Unlock()
 			}
 		}))
-		result, err := execAgentSend(t, eventsCtx, f.opts, map[string]any{"contact_id": peerContact, "message_text": "the data", "path": "file_cache_dir/data.bin"})
+		result, err := execAgentSend(t, eventsCtx, f.opts, map[string]any{"contact_id": peerContact, "text": "the data", "path": "file_cache_dir/data.bin"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +252,7 @@ func TestAgentSendFilesOverAgentLink(t *testing.T) {
 			peer.answerFile = nil
 			peer.mu.Unlock()
 		}()
-		result, err := execAgentSend(t, ctx, f.opts, map[string]any{"contact_id": peerContact, "message_text": "send me the result"})
+		result, err := execAgentSend(t, ctx, f.opts, map[string]any{"contact_id": peerContact, "text": "send me the result"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -404,7 +404,7 @@ func TestAgentSendFilesOverAgentLink(t *testing.T) {
 	t.Run("a peer that takes no files gets an explicit error", func(t *testing.T) {
 		old := f.peer(t, relay, "Old", false)
 		oldContact := agentlink.ContactID(old.node.InstanceID())
-		_, err := execAgentSend(t, ctx, f.opts, map[string]any{"contact_id": oldContact, "message_text": "x", "path": "file_cache_dir/data.bin"})
+		_, err := execAgentSend(t, ctx, f.opts, map[string]any{"contact_id": oldContact, "text": "x", "path": "file_cache_dir/data.bin"})
 		if err == nil || !errors.Is(err, agentlink.ErrFilesUnsupported) {
 			t.Fatalf("error = %v, want ErrFilesUnsupported", err)
 		}
@@ -412,7 +412,7 @@ func TestAgentSendFilesOverAgentLink(t *testing.T) {
 			t.Fatal("the old peer got a message")
 		}
 		// Text still reaches it.
-		if _, err := execAgentSend(t, ctx, f.opts, map[string]any{"contact_id": oldContact, "message_text": "text only"}); err != nil {
+		if _, err := execAgentSend(t, ctx, f.opts, map[string]any{"contact_id": oldContact, "text": "text only"}); err != nil {
 			t.Fatal(err)
 		}
 		if msgs := old.messages(); len(msgs) != 1 || msgs[0].Envelope.Text != "text only" {
@@ -448,11 +448,11 @@ func TestAgentSendAttachesFileToReply(t *testing.T) {
 	defer replyFiles.Close()
 	ctx := agentlink.WithReplyFiles(agentlink.WithIncomingHop(f.ctx, 1), replyFiles)
 
-	result, err := execAgentSend(t, ctx, f.opts, map[string]any{"contact_id": askerContact, "path": "file_cache_dir/report.txt", "message_text": "here"})
+	result, err := execAgentSend(t, ctx, f.opts, map[string]any{"contact_id": askerContact, "path": "file_cache_dir/report.txt", "text": "here"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result["status"] != "attached_to_reply" || !strings.Contains(result["note"].(string), "message_text is not sent") {
+	if result["status"] != "attached_to_reply" || !strings.Contains(result["note"].(string), "text is not sent") {
 		t.Fatalf("result = %v", result)
 	}
 	files := replyFiles.Attachments()

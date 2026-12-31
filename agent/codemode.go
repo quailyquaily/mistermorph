@@ -302,7 +302,10 @@ func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decis
 	if err := RejectForbiddenToolKeys(op.Args); err != nil {
 		return codemode.Decision{Kind: codemode.Reject, Message: err.Error()}
 	}
-	healedArgs := HealToolParams(tool.ParameterSchema(), op.Args)
+	healedArgs, paramErr := healToolCallParams(tool, op.Args)
+	if paramErr != nil {
+		return codemode.Decision{Kind: codemode.Reject, Message: paramErr.Error()}
+	}
 	key := normalizedToolName(callName)
 	if limit := h.e.config.ToolRepeatLimit; limit > 0 && key != "" && h.st.toolRunCounts[key] >= limit {
 		return codemode.Decision{Kind: codemode.Reject, Message: toolRepeatLimitObservation(callName, limit)}

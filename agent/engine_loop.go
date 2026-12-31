@@ -553,7 +553,7 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 					healed, paramErr = resolveToolCallParams(tc)
 					if paramErr == nil {
 						if resolvedFound && resolvedTool != nil {
-							healed = HealToolParams(resolvedTool.ParameterSchema(), healed)
+							healed, paramErr = healToolCallParams(resolvedTool, healed)
 						}
 						tc.Params = healed
 					} else {
@@ -1658,7 +1658,10 @@ func isBashTerminationCall(call ToolCall) bool {
 	if normalizedToolName(call.Name) != "bash" {
 		return false
 	}
-	command, ok := call.Params["cmd"].(string)
+	command, ok := call.Params["command"].(string)
+	if !ok {
+		command, ok = call.Params["cmd"].(string)
+	}
 	if !ok {
 		return false
 	}

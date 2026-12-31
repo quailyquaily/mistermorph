@@ -377,7 +377,7 @@ export function ShellResult(props: { shell: any; command?: string }) {
   return (
     <View class="gap-1.5" testID="chat-activity-shell">
       <If when={props.command}>
-        <ParamRow name="cmd" value={props.command ?? ""} limit={0} />
+        <ParamRow name="command" value={props.command ?? ""} limit={0} />
       </If>
       <View class="flex-row items-center gap-2" testID="chat-activity-exit">
         <Text class={TERMINAL_LABEL}>{t("chat_activity_exit_code")}</Text>

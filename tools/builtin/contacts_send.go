@@ -22,6 +22,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
 
 const (
@@ -83,7 +84,7 @@ func (t *ContactsSendTool) Description() string {
 		IF sending to multiple contacts THEN pass comma-separated contact_id values. Find contact_id values with contacts_list.
 	  Message goes to the contact's own reachable route (Telegram, Slack, LINE, Lark, Discord, Mixin, WeChat, WhatsApp, Bluesky, X or Agent Link), or to the chat_id given; it is never sent to another contact. A contact_id with a channel prefix (tg:, slack:, ...) sends only on that channel.
 		An unknown contact, a contact with no reachable route, or a chat_id the contact cannot receive in fails with an error. In the result, outcome.accepted=false with outcome.error means the channel did not deliver the message.
-		To send a file, pass its path; message_text becomes an optional caption. One file per call, at most 20 MiB (64 MiB to Agent Link agents on a route that streams files).
+		To send a file, pass its path; text becomes an optional caption. One file per call, at most 20 MiB (64 MiB to Agent Link agents on a route that streams files).
 		Files can be sent on Telegram, Slack, Lark, Discord, Mixin, WeChat, WhatsApp and Agent Link (at most 2 MiB there when the route does not stream files), not LINE.
 		The file must be under file_cache_dir or workspace_dir; copy a file from anywhere else into file_cache_dir first.
 		NEVER send a text message to the person who is talking with you, or to the people in the chat history: answer in the conversation instead. A file (path, caption optional) may be sent to the person talking with you.`
@@ -101,13 +102,13 @@ func contactSendParameterSchema(withFile bool) string {
 			"type":        "string",
 			"description": "Target contact_id. Multiple contacts may be provided as a comma-separated list. e.g.: slack:<team_id>:<user_id>, tg:@<username>, tg:<chat_id>, line_user:<user_id>, line:<chat_id>, lark_user:<open_id>, lark:<chat_id>, mixin:<user_uuid>.",
 		},
-		"message_text": map[string]any{
+		"text": map[string]any{
 			"type":        "string",
 			"description": "Message body; tool wraps it into envelope JSON. Telegram renders Markdown in it (bold, italic, code, links); write plain Markdown, not Telegram MarkdownV2 escapes. With path, the file's caption.",
 		},
 		"message_base64": map[string]any{
 			"type":        "string",
-			"description": "Optional base64 JSON envelope payload when message_text is not used.",
+			"description": "Optional base64 JSON envelope payload when text is not used.",
 		},
 		"chat_id": map[string]any{
 			"type":        "string",
@@ -129,7 +130,7 @@ func contactSendParameterSchema(withFile bool) string {
 	if withFile {
 		properties["path"] = map[string]any{
 			"type":        "string",
-			"description": "Optional local file to send. Supports file_cache_dir/... and workspace_dir/... aliases, absolute paths inside either, and relative paths (looked up in file_cache_dir, then workspace_dir). message_text becomes the caption; it may be omitted. Cannot be combined with message_base64.",
+			"description": "Optional local file to send. Supports file_cache_dir/... and workspace_dir/... aliases, absolute paths inside either, and relative paths (looked up in file_cache_dir, then workspace_dir). text becomes the caption; it may be omitted. Cannot be combined with message_base64.",
 		}
 		properties["filename"] = map[string]any{
 			"type":        "string",
@@ -173,6 +174,11 @@ var contactsSendPolicy = contactSendExecutionPolicy{
 }
 
 func executeContactSendTool(ctx context.Context, params map[string]any, opts ContactsSendToolOptions, policy contactSendExecutionPolicy) (string, error) {
+	params, paramErr := toolparams.Normalize(policy.toolName, params, nil)
+	if paramErr != nil {
+		return "", paramErr
+	}
+
 	if !opts.Enabled {
 		return "", fmt.Errorf("%s tool is disabled", policy.toolName)
 	}
@@ -461,7 +467,7 @@ func executeContactsSendSingle(
 		"outcome": outcome,
 	}
 	if ask != nil {
-		text, _ := sendParams["message_text"].(string)
+		text, _ := sendParams["text"].(string)
 		ask.sent(ctx, strings.TrimSpace(text), file)
 		result["reply"] = waitAgentLinkReplies(ctx, []*agentLinkAsk{ask}, policy.replyTimeout)[0]
 	}
@@ -990,14 +996,14 @@ func contactsSendEscapeLarkText(value string) string {
 // required message text.
 func contactsSendBaseText(params map[string]any, file *contacts.ShareFile) (string, error) {
 	if file != nil {
-		text, _ := params["message_text"].(string)
+		text, _ := params["text"].(string)
 		return strings.TrimSpace(text), nil
 	}
 	return contactsSendBaseMessageText(params)
 }
 
 func contactsSendBaseMessageText(params map[string]any) (string, error) {
-	if text, ok := params["message_text"].(string); ok {
+	if text, ok := params["text"].(string); ok {
 		text = strings.TrimSpace(text)
 		if text != "" {
 			return text, nil
@@ -1005,7 +1011,7 @@ func contactsSendBaseMessageText(params map[string]any) (string, error) {
 	}
 	raw, ok := params["message_base64"].(string)
 	if !ok || strings.TrimSpace(raw) == "" {
-		return "", fmt.Errorf("message_text or message_base64 is required")
+		return "", fmt.Errorf("text or message_base64 is required")
 	}
 	if _, _, err := resolveSendPayload(params, time.Now().UTC()); err != nil {
 		return "", err
@@ -1031,7 +1037,7 @@ func contactsSendParamsWithText(params map[string]any, text string) map[string]a
 	for key, value := range params {
 		out[key] = value
 	}
-	out["message_text"] = strings.TrimSpace(text)
+	out["text"] = strings.TrimSpace(text)
 	delete(out, "message_base64")
 	if _, hasSession := out["session_id"]; !hasSession {
 		if sessionID := contactsSendSessionIDFromMessageBase64(params); sessionID != "" {
@@ -1113,7 +1119,7 @@ func buildSendPayload(params map[string]any, now time.Time, allowEmptyText bool)
 	replyTo, _ := params["reply_to"].(string)
 	replyTo = strings.TrimSpace(replyTo)
 
-	if text, ok := params["message_text"].(string); ok || allowEmptyText {
+	if text, ok := params["text"].(string); ok || allowEmptyText {
 		text = strings.TrimSpace(text)
 		if text != "" || allowEmptyText {
 			resolvedSessionID := sessionID
@@ -1188,7 +1194,7 @@ func buildSendPayload(params map[string]any, now time.Time, allowEmptyText bool)
 			return contentType, base64.RawURLEncoding.EncodeToString(normalizedRaw), nil
 		}
 	}
-	return "", "", fmt.Errorf("message_text or message_base64 is required")
+	return "", "", fmt.Errorf("text or message_base64 is required")
 }
 
 func validateUUIDv7SessionID(sessionID string) error {

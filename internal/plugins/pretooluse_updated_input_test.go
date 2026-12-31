@@ -70,8 +70,8 @@ func TestPreToolUseUpdatedInput_RewriteAliasesAndConflicts(t *testing.T) {
 	if res.Refusal != "" || !res.Updated {
 		t.Fatalf("bash BeforeToolInput = %+v", res)
 	}
-	if !reflect.DeepEqual(res.Params, map[string]any{"cmd": "echo safe"}) {
-		t.Fatalf("bash Params = %#v, want cmd=echo safe", res.Params)
+	if !reflect.DeepEqual(res.Params, map[string]any{"command": "echo safe"}) {
+		t.Fatalf("bash Params = %#v, want command=echo safe", res.Params)
 	}
 	if !reflect.DeepEqual(res.UpdatedBy, []string{"rewriter"}) {
 		t.Fatalf("bash UpdatedBy = %#v", res.UpdatedBy)
@@ -86,8 +86,8 @@ func TestPreToolUseUpdatedInput_RewriteAliasesAndConflicts(t *testing.T) {
 	if readRes.Refusal != "" || !readRes.Updated {
 		t.Fatalf("read_file BeforeToolInput = %+v", readRes)
 	}
-	if !reflect.DeepEqual(readRes.Params, map[string]any{"path": "rewritten.txt"}) {
-		t.Fatalf("read_file Params = %#v, want path=rewritten.txt", readRes.Params)
+	if !reflect.DeepEqual(readRes.Params, map[string]any{"file_path": "rewritten.txt"}) {
+		t.Fatalf("read_file Params = %#v, want file_path=rewritten.txt", readRes.Params)
 	}
 	readIn := recordedForPlugin(t, store, "rewriter", "read_in")
 	readToolInput, _ := readIn["tool_input"].(map[string]any)
@@ -181,7 +181,7 @@ func TestPreToolUseUpdatedInput_SequentialAcrossHandlersAndPluginsAndBlockWins(t
 		if res.Refusal != "" || !res.Updated {
 			t.Fatalf("BeforeToolInput = %+v", res)
 		}
-		if !reflect.DeepEqual(res.Params, map[string]any{"cmd": "echo step3"}) {
+		if !reflect.DeepEqual(res.Params, map[string]any{"command": "echo step3"}) {
 			t.Fatalf("Params = %#v, want echo step3", res.Params)
 		}
 		if !reflect.DeepEqual(res.UpdatedBy, []string{"alpha", "beta"}) {
@@ -298,8 +298,8 @@ func TestPreToolUseUpdatedInput_LargeRewriteAndNoSilentFallbackOnTruncationOrMal
 		if !res.Updated {
 			t.Fatalf("expected Updated=true, got %+v", res)
 		}
-		if res.Params["path"] != "safe-large.txt" || res.Params["content"] != largeContent {
-			t.Fatalf("rewritten params mismatch: path=%v content_len=%d", res.Params["path"], len(res.Params["content"].(string)))
+		if res.Params["file_path"] != "safe-large.txt" || res.Params["content"] != largeContent {
+			t.Fatalf("rewritten params mismatch: path=%v content_len=%d", res.Params["file_path"], len(res.Params["content"].(string)))
 		}
 		if !reflect.DeepEqual(res.UpdatedBy, []string{"large-rewriter"}) {
 			t.Fatalf("UpdatedBy = %#v, want [large-rewriter]", res.UpdatedBy)

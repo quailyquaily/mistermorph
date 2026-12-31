@@ -583,7 +583,7 @@ func TestEngineToolRepairMCPInputSchemaWebSearchAndForbiddenMapKeys(t *testing.T
 	}
 	webSearch := &schemaRecordingTool{
 		name:   "web_search",
-		schema: `{"type":"object","properties":{"q":{"type":"string"},"max_results":{"type":"integer"}},"required":["q"]}`,
+		schema: `{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`,
 	}
 	reg := tools.NewRegistry()
 	_ = reg.Register(mcpTool)
@@ -596,17 +596,17 @@ func TestEngineToolRepairMCPInputSchemaWebSearchAndForbiddenMapKeys(t *testing.T
 			Name:      "functions.MCP-GitHub__Search-Issues",
 			Arguments: map[string]any{"keyword": "reconnect bug", "limit": "15", "cursor": nil},
 		}}},
-		// 2. web_search called via "search_web" alias with "query" param (healed to canonical "q") + forbidden key in pre-parsed map (must be rejected!).
+		// 2. web_search called via "search_web" alias with legacy parameters + forbidden key in pre-parsed map (must be rejected!).
 		llm.Result{ToolCalls: []llm.ToolCall{
 			{
 				ID:        "w_bad",
 				Name:      "search_web",
-				Arguments: map[string]any{"query": "golang", "__proto__": map[string]any{"polluted": true}},
+				Arguments: map[string]any{"q": "golang", "__proto__": map[string]any{"polluted": true}},
 			},
 			{
 				ID:        "w_ok",
 				Name:      "search_web",
-				Arguments: map[string]any{"query": "golang", "max_results": "3"},
+				Arguments: map[string]any{"q": "golang", "max_results": "3"},
 			},
 		}},
 		finalResponse("all good"),
@@ -623,7 +623,7 @@ func TestEngineToolRepairMCPInputSchemaWebSearchAndForbiddenMapKeys(t *testing.T
 	if len(mcpTool.calls) != 1 || !reflect.DeepEqual(mcpTool.calls[0], map[string]any{"query": "reconnect bug", "limit": float64(15)}) {
 		t.Fatalf("mcpTool.calls = %#v", mcpTool.calls)
 	}
-	if len(webSearch.calls) != 1 || !reflect.DeepEqual(webSearch.calls[0], map[string]any{"q": "golang", "max_results": float64(3)}) {
+	if len(webSearch.calls) != 1 || !reflect.DeepEqual(webSearch.calls[0], map[string]any{"query": "golang", "limit": float64(3)}) {
 		t.Fatalf("webSearch.calls = %#v", webSearch.calls)
 	}
 	if len(agentCtx.Steps) != 3 || agentCtx.Steps[1].Error == nil || !strings.Contains(agentCtx.Steps[1].Observation, "__proto__") {

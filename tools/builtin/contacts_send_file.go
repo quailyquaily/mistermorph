@@ -54,11 +54,11 @@ func parseContactsSendFile(ctx context.Context, params map[string]any, roots pat
 		return nil, fmt.Errorf("path must not be empty")
 	}
 	if raw, ok := params["message_base64"]; ok && raw != nil {
-		return nil, fmt.Errorf("path cannot be combined with message_base64; use message_text as the caption")
+		return nil, fmt.Errorf("path cannot be combined with message_base64; use text as the caption")
 	}
-	if raw, ok := params["message_text"]; ok && raw != nil {
+	if raw, ok := params["text"]; ok && raw != nil {
 		if _, isString := raw.(string); !isString {
-			return nil, fmt.Errorf("message_text must be a string")
+			return nil, fmt.Errorf("text must be a string")
 		}
 	}
 
@@ -304,8 +304,8 @@ func attachToAgentLinkReply(ctx context.Context, params map[string]any, contactI
 	}); err != nil {
 		result["audit_error"] = err.Error()
 	}
-	if text, _ := params["message_text"].(string); strings.TrimSpace(text) != "" {
-		result["note"] = "The file goes back with your final answer, which is the reply text; message_text is not sent, so say it in your final answer. Do not send the file again."
+	if text, _ := params["text"].(string); strings.TrimSpace(text) != "" {
+		result["note"] = "The file goes back with your final answer, which is the reply text; text is not sent, so say it in your final answer. Do not send the file again."
 	}
 	out, _ := json.MarshalIndent(result, "", "  ")
 	return string(out), true, nil

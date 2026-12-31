@@ -10,6 +10,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
 
 type WriteFileTool struct {
@@ -39,7 +40,7 @@ func (t *WriteFileTool) ParameterSchema() string {
 	s := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"path": map[string]any{
+			"file_path": map[string]any{
 				"type":        "string",
 				"description": "File path to write. Relative paths are resolved under workspace_dir when attached, otherwise under file_cache_dir. Absolute paths are allowed only if they resolve within workspace_dir, file_cache_dir, or file_state_dir. Prefix with workspace_dir/ or file_state_dir/ to force a base dir.",
 			},
@@ -52,21 +53,26 @@ func (t *WriteFileTool) ParameterSchema() string {
 				"description": "Write mode: overwrite|append (default: overwrite).",
 			},
 		},
-		"required": []string{"path", "content"},
+		"required": []string{"file_path", "content"},
 	}
 	b, _ := json.MarshalIndent(s, "", "  ")
 	return string(b)
 }
 
 func (t *WriteFileTool) Execute(ctx context.Context, params map[string]any) (string, error) {
+	params, paramErr := toolparams.Normalize(t.Name(), params, nil)
+	if paramErr != nil {
+		return "", paramErr
+	}
+
 	if !t.Enabled {
 		return "", fmt.Errorf("write_file tool is disabled (enable via config: tools.write_file.enabled=true)")
 	}
 
-	path, _ := params["path"].(string)
+	path, _ := params["file_path"].(string)
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return "", fmt.Errorf("missing required param: path")
+		return "", fmt.Errorf("missing required param: file_path")
 	}
 	roots := pathroots.Resolve(ctx, t.Roots)
 	baseDir, resolvedPath, err := ResolveWritePath(roots, path)
@@ -132,7 +138,7 @@ func ResolveWritePath(roots pathroots.PathRoots, userPath string) (string, strin
 	userPath = pathutil.ExpandHomePath(userPath)
 	userPath = strings.TrimSpace(userPath)
 	if userPath == "" {
-		return "", "", fmt.Errorf("missing required param: path")
+		return "", "", fmt.Errorf("missing required param: file_path")
 	}
 
 	if alias, rest := detectPathAlias(userPath); alias != "" {

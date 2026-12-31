@@ -24,6 +24,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/secref"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/wecom"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
@@ -314,9 +315,14 @@ func wecomTools(reader *viper.Viper, paths runtimepaths.Paths, workspaceDir stri
 	}
 	err = registry.Register(wecomTool{
 		name: "read_file", description: "Read a regular file within the configured workspace.",
-		schema: `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`,
+		schema: `{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"]}`,
 		execute: func(ctx context.Context, params map[string]any) (string, error) {
-			path := strings.TrimSpace(wecomString(params["path"]))
+
+			params, paramErr := toolparams.Normalize("read_file", params, nil)
+			if paramErr != nil {
+				return "", paramErr
+			}
+			path := strings.TrimSpace(wecomString(params["file_path"]))
 			if !filepath.IsLocal(path) || path == "." {
 				return "", errors.New("use a workspace-relative file path")
 			}
@@ -385,11 +391,16 @@ func (t scopedWeComBash) Description() string {
 	return "Run an explicitly approved foreground command in the workspace."
 }
 func (t scopedWeComBash) ParameterSchema() string {
-	return `{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"],"additionalProperties":false}`
+	return `{"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false}`
 }
 
 func (t scopedWeComBash) ApprovalPreview(_ context.Context, params map[string]any) (tools.ApprovalPreview, error) {
-	cmd := strings.TrimSpace(wecomString(params["cmd"]))
+
+	params, paramErr := toolparams.Normalize("bash", params, nil)
+	if paramErr != nil {
+		return tools.ApprovalPreview{}, paramErr
+	}
+	cmd := strings.TrimSpace(wecomString(params["command"]))
 	_, containsSecret := guard.NewRedactor(guard.RedactionConfig{Enabled: true}).RedactString(cmd)
 	if len(params) != 1 || cmd == "" || len(cmd) > 1000 || containsSecret {
 		return tools.ApprovalPreview{}, errors.New("the workspace command cannot be safely displayed for approval")
@@ -504,7 +515,12 @@ func (t wecomContactsTool) Execute(ctx context.Context, params map[string]any) (
 	if !strings.Contains(strings.ToLower(contact), "wecom_user:") && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(target)), "wecom:") {
 		return t.Tool.Execute(ctx, params)
 	}
-	text := wecomString(params["message_text"])
+
+	params, paramErr := toolparams.Normalize("contacts_send", params, nil)
+	if paramErr != nil {
+		return "", paramErr
+	}
+	text := wecomString(params["text"])
 	if contact != t.contact || target != t.target || t.deliver == nil || strings.TrimSpace(text) == "" ||
 		wecomString(params["path"]) != "" || wecomString(params["filename"]) != "" ||
 		wecomString(params["message_base64"]) != "" || wecomString(params["reply_to"]) != "" ||

@@ -100,7 +100,7 @@ func TestShellStreamCapture_HeadTailSplitSpillAndReuse(t *testing.T) {
 		t.Fatalf("output missing expected 70%% tail %q:\n%q", wantTail, out1)
 	}
 	wantMarker := fmt.Sprintf(
-		"\n\n... [%d bytes (%d lines) elided from middle; only first %d and last %d bytes shown. Full output (50 lines, %d bytes) saved to %s. Use read_file with start_line/end_line (or grep) on %s instead of re-running.] ...\n\n",
+		"\n\n... [%d bytes (%d lines) elided from middle; only first %d and last %d bytes shown. Full output (50 lines, %d bytes) saved to %s. Use read_file with offset/limit (or grep) on %s instead of re-running.] ...\n\n",
 		elidedBytes, elidedLines, len(wantHead), len(wantTail), len(full), wantAlias, wantAlias,
 	)
 	if out1 != wantHead+wantMarker+wantTail {

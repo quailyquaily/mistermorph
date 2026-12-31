@@ -17,7 +17,7 @@ import (
 func TestResolveSendPayload_MessageTextAutoSessionID(t *testing.T) {
 	now := time.Date(2026, 2, 10, 8, 0, 0, 0, time.UTC)
 	contentType, payloadBase64, err := resolveSendPayload(map[string]any{
-		"message_text": "hello",
+		"text": "hello",
 	}, now)
 	if err != nil {
 		t.Fatalf("resolveSendPayload() error = %v", err)
@@ -94,8 +94,8 @@ func TestResolveSendPayload_MessageBase64UsesParamSessionID(t *testing.T) {
 
 func TestResolveSendPayload_RejectsInvalidSessionID(t *testing.T) {
 	_, _, err := resolveSendPayload(map[string]any{
-		"message_text": "hello",
-		"session_id":   "not-a-uuidv7",
+		"text":       "hello",
+		"session_id": "not-a-uuidv7",
 	}, time.Date(2026, 2, 10, 8, 0, 0, 0, time.UTC))
 	if err == nil {
 		t.Fatalf("resolveSendPayload() expected error for invalid session_id")
@@ -130,8 +130,8 @@ func TestContactsSendToolRejectsCurrentConversationCounterpartByContactID(t *tes
 		ForbiddenTargetIDs: []string{"tg:@alice", "tg:28036192"},
 	})
 	_, err := tool.Execute(ctx, map[string]any{
-		"contact_id":   "tg:@Alice",
-		"message_text": "hello",
+		"contact_id": "tg:@Alice",
+		"text":       "hello",
 	})
 	if err == nil {
 		t.Fatalf("Execute() expected error for blocked current counterpart")
@@ -147,9 +147,9 @@ func TestContactsSendToolRejectsCurrentConversationCounterpartByChatID(t *testin
 		ForbiddenTargetIDs: []string{"line:Ucurrent"},
 	})
 	_, err := tool.Execute(ctx, map[string]any{
-		"contact_id":   "line_user:Uother",
-		"chat_id":      "line:Ucurrent",
-		"message_text": "hello",
+		"contact_id": "line_user:Uother",
+		"chat_id":    "line:Ucurrent",
+		"text":       "hello",
 	})
 	if err == nil {
 		t.Fatalf("Execute() expected error for blocked current chat target")
@@ -476,8 +476,8 @@ func TestExecuteContactsSendBatchLoopsAndMentionsSharedTelegramChats(t *testing.
 		t.Fatalf("parseContactsSendContactIDs() error = %v", err)
 	}
 	_, err = executeContactsSendResolved(ctx, map[string]any{
-		"contact_id":   "tg:@john_wick,tg:@rose,tg:@ada",
-		"message_text": "Hello, world",
+		"contact_id": "tg:@john_wick,tg:@rose,tg:@ada",
+		"text":       "Hello, world",
 	}, contactIDs, "", nil, svc, sender, now, contactsSendPolicy)
 	if err != nil {
 		t.Fatalf("executeContactsSendResolved() error = %v", err)
@@ -549,9 +549,9 @@ func TestExecuteContactsSendBatchHonorsExplicitTelegramChatID(t *testing.T) {
 	}
 
 	params := map[string]any{
-		"contact_id":   "tg:@alpha,tg:@beta,tg:@gamma",
-		"chat_id":      "tg:-5002",
-		"message_text": "Review posted",
+		"contact_id": "tg:@alpha,tg:@beta,tg:@gamma",
+		"chat_id":    "tg:-5002",
+		"text":       "Review posted",
 	}
 	contactIDs, err := parseContactsSendContactIDs(params)
 	if err != nil {
@@ -584,7 +584,7 @@ func TestExecuteContactsSendKeepsTelegramForumTopic(t *testing.T) {
 	}
 	for _, chatID := range []string{"tg:-100123/77", "tg:-100123_77"} {
 		t.Run(chatID, func(t *testing.T) {
-			params := map[string]any{"contact_id": "tg:@bob", "chat_id": chatID, "message_text": "Review posted"}
+			params := map[string]any{"contact_id": "tg:@bob", "chat_id": chatID, "text": "Review posted"}
 			contactIDs, err := parseContactsSendContactIDs(params)
 			if err != nil {
 				t.Fatal(err)
@@ -627,9 +627,9 @@ func TestExecuteContactsSendBatchRejectsExplicitChatUnavailableToRecipient(t *te
 	}
 
 	params := map[string]any{
-		"contact_id":   "tg:@alice,tg:@bob",
-		"chat_id":      "tg:-2001",
-		"message_text": "Hello",
+		"contact_id": "tg:@alice,tg:@bob",
+		"chat_id":    "tg:-2001",
+		"text":       "Hello",
 	}
 	contactIDs, err := parseContactsSendContactIDs(params)
 	if err != nil {
@@ -682,8 +682,8 @@ func TestExecuteContactsSendBatchRecordsFailureCooldownForAllMergedRecipients(t 
 		t.Fatalf("parseContactsSendContactIDs() error = %v", err)
 	}
 	_, err = executeContactsSendResolved(ctx, map[string]any{
-		"contact_id":   "tg:@john_wick,tg:@rose",
-		"message_text": "Hello, world",
+		"contact_id": "tg:@john_wick,tg:@rose",
+		"text":       "Hello, world",
 	}, contactIDs, "", nil, svc, sender, now, contactsSendPolicy)
 	if err != nil {
 		t.Fatalf("executeContactsSendResolved() error = %v", err)
@@ -730,8 +730,8 @@ func TestExecuteContactsSendSinglePrefixesTelegramMention(t *testing.T) {
 		t.Fatalf("parseContactsSendContactIDs() error = %v", err)
 	}
 	_, err = executeContactsSendResolved(ctx, map[string]any{
-		"contact_id":   "tg:@ballcatcat",
-		"message_text": "看电视哦！👀",
+		"contact_id": "tg:@ballcatcat",
+		"text":       "看电视哦！👀",
 	}, contactIDs, "", nil, svc, sender, now, contactsSendPolicy)
 	if err != nil {
 		t.Fatalf("executeContactsSendResolved() error = %v", err)
@@ -765,8 +765,8 @@ func TestExecuteContactsSendSingleKeepsExplicitTelegramRoute(t *testing.T) {
 
 	sender := &recordingContactsSendSender{}
 	_, err := executeContactsSendResolved(ctx, map[string]any{
-		"contact_id":   "tg:@smith_bot",
-		"message_text": "continue",
+		"contact_id": "tg:@smith_bot",
+		"text":       "continue",
 	}, []string{"tg:@smith_bot"}, "", nil, svc, sender, now, contactsSendPolicy)
 	if err != nil {
 		t.Fatalf("executeContactsSendResolved() error = %v", err)
@@ -788,9 +788,9 @@ func TestExecuteContactsSendSingleChatIDTarget(t *testing.T) {
 	sender := &recordingContactsSendSender{}
 
 	_, err := executeContactsSendResolved(ctx, map[string]any{
-		"contact_id":   "tg:-100123",
-		"chat_id":      "tg:-100123",
-		"message_text": "hello room",
+		"contact_id": "tg:-100123",
+		"chat_id":    "tg:-100123",
+		"text":       "hello room",
 	}, []string{"tg:-100123"}, "tg:-100123", nil, svc, sender, now, contactsSendPolicy)
 	if err != nil {
 		t.Fatalf("executeContactsSendResolved() error = %v", err)
@@ -820,8 +820,8 @@ func TestExecuteContactsSendSingleChatIDTargetUsesContactIDWhenChatIDEmpty(t *te
 	sender := &recordingContactsSendSender{}
 
 	_, err := executeContactsSendResolved(ctx, map[string]any{
-		"contact_id":   "tg:-100123_77",
-		"message_text": "hello topic",
+		"contact_id": "tg:-100123_77",
+		"text":       "hello topic",
 	}, []string{"tg:-100123_77"}, "", nil, svc, sender, now, contactsSendPolicy)
 	if err != nil {
 		t.Fatalf("executeContactsSendResolved() error = %v", err)
@@ -842,9 +842,9 @@ func TestExecuteContactsSendSingleChatIDTargetRejectsMismatchedHint(t *testing.T
 	sender := &recordingContactsSendSender{}
 
 	_, err := executeContactsSendResolved(ctx, map[string]any{
-		"contact_id":   "tg:-100123",
-		"chat_id":      "tg:-100456",
-		"message_text": "hello room",
+		"contact_id": "tg:-100123",
+		"chat_id":    "tg:-100456",
+		"text":       "hello room",
 	}, []string{"tg:-100123"}, "tg:-100456", nil, svc, sender, now, contactsSendPolicy)
 	if err == nil {
 		t.Fatalf("executeContactsSendResolved() expected mismatched chat_id error")
@@ -945,7 +945,7 @@ func TestDeferredContactsSendToolIsContactsSend(t *testing.T) {
 			t.Fatalf("description does not mention %q", route)
 		}
 	}
-	if _, err := NewDeferredContactsSendTool(ContactsSendToolOptions{}).Execute(context.Background(), map[string]any{"contact_id": "tg:1", "message_text": "hi"}); err == nil || !strings.Contains(err.Error(), "disabled") {
+	if _, err := NewDeferredContactsSendTool(ContactsSendToolOptions{}).Execute(context.Background(), map[string]any{"contact_id": "tg:1", "text": "hi"}); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("disabled deferred contacts_send error = %v", err)
 	}
 }

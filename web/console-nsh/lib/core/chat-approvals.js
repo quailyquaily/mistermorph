@@ -63,8 +63,9 @@ function approvalParameterEntries(params) {
   if (!params || typeof params !== "object" || Array.isArray(params)) {
     return [];
   }
+  const isCommand = (key) => key === "command" || key === "cmd";
   return Object.entries(params)
-    .sort(([left], [right]) => Number(right === "cmd") - Number(left === "cmd"))
+    .sort(([left], [right]) => Number(isCommand(right)) - Number(isCommand(left)))
     .map(([name, rawValue]) => {
       let value = rawValue;
       if (typeof value !== "string") {
@@ -77,7 +78,7 @@ function approvalParameterEntries(params) {
       return {
         name,
         value: String(value ?? ""),
-        command: name === "cmd",
+        command: isCommand(name),
         multiline: String(value ?? "").includes("\n"),
       };
     });

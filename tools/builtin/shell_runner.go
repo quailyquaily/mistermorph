@@ -19,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
 
@@ -110,10 +111,15 @@ const (
 )
 
 func prepareShellInvocation(ctx context.Context, params map[string]any, common shellToolCommon, spec shellRunnerSpec) (shellInvocation, error) {
-	cmdStr, _ := params["cmd"].(string)
+
+	params, paramErr := toolparams.Normalize(common.ToolName, params, nil)
+	if paramErr != nil {
+		return shellInvocation{}, paramErr
+	}
+	cmdStr, _ := params["command"].(string)
 	cmdStr = strings.TrimSpace(cmdStr)
 	if cmdStr == "" {
-		return shellInvocation{}, fmt.Errorf("missing required param: cmd")
+		return shellInvocation{}, fmt.Errorf("missing required param: command")
 	}
 
 	var err error

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/filecache"
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
 
 // SendFunc sends a local file to the conversation's user, with an optional message.
@@ -47,7 +48,7 @@ func (t *SendFileTool) ParameterSchema() string {
 		"properties": map[string]any{
 			"path":     map[string]any{"type": "string", "description": "Path to a local file under file_cache_dir, absolute or relative to that directory."},
 			"filename": map[string]any{"type": "string", "description": "Optional file name shown to the user. Defaults to the file basename."},
-			"message":  map[string]any{"type": "string", "description": "Optional text sent with the file."},
+			"caption":  map[string]any{"type": "string", "description": "Optional text sent with the file."},
 		},
 		"required": []string{"path"},
 	}
@@ -56,6 +57,11 @@ func (t *SendFileTool) ParameterSchema() string {
 }
 
 func (t *SendFileTool) Execute(ctx context.Context, params map[string]any) (string, error) {
+	params, paramErr := toolparams.Normalize(t.Name(), params, nil)
+	if paramErr != nil {
+		return "", paramErr
+	}
+
 	if t == nil || t.send == nil {
 		return "", fmt.Errorf("%s is disabled", t.Name())
 	}
@@ -69,7 +75,7 @@ func (t *SendFileTool) Execute(ctx context.Context, params map[string]any) (stri
 		filename = filepath.Base(path)
 	}
 	filename = filecache.SanitizeFilename(filename)
-	message, _ := params["message"].(string)
+	message, _ := params["caption"].(string)
 	if err := t.send(ctx, path, filename, strings.TrimSpace(message)); err != nil {
 		return "", err
 	}

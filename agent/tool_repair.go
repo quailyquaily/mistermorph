@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -1047,22 +1048,23 @@ func (n *healSchemaNode) valueMatchesWithoutCoercion(v any) bool {
 
 func f64Whole(x float64) float64 { return x }
 
+func healToolCallParams(tool tools.Tool, params map[string]any) (map[string]any, error) {
+	root := parseHealSchema(tool.ParameterSchema())
+	if root == nil {
+		return healSchemaObject(nil, params), nil
+	}
+	args, err := toolparams.Normalize(tool.Name(), params, func(key string) bool { return root.properties[key] != nil })
+	if err != nil {
+		return nil, err
+	}
+	return healSchemaObject(root, cloneToolParams(args)), nil
+}
+
 // HealToolParams repairs parameter key aliases, strips non-required non-nullable nil values,
 // and recursively coerces parameter types against a JSON Schema (both built-in Tool.ParameterSchema()
 // and MCP ToolAdapter InputSchema). It never mutates params in place.
 func HealToolParams(schemaJSON string, params map[string]any) map[string]any {
-	if params == nil {
-		return map[string]any{}
-	}
-	cloned := cloneToolParams(params)
-	if cloned == nil {
-		cloned = map[string]any{}
-	}
-	root := parseHealSchema(schemaJSON)
-	if root == nil {
-		return cloned
-	}
-	return healSchemaObject(root, cloned)
+	return healSchemaObject(parseHealSchema(schemaJSON), cloneToolParams(params))
 }
 
 func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {

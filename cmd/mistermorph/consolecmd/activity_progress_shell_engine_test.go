@@ -158,7 +158,7 @@ func TestEngineShellFailureShowsOnlyCommandOutput(t *testing.T) {
 					t.Fatalf("engine completion = %+v, want the observation to end with its error", last)
 				}
 				entry := got.entry(t, "bash")
-				if entry.Status != "failed" || entry.Args["cmd"] != tc.cmd {
+				if entry.Status != "failed" || entry.Args["command"] != tc.cmd {
 					t.Fatalf("entry = %+v", entry)
 				}
 				want := consoleShellResult{ExitCode: tc.wantExit, Stdout: tc.wantStdout, Stderr: tc.wantStderr}

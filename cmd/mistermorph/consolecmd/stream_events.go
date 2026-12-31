@@ -161,11 +161,15 @@ func (s *consoleEventPreviewSink) HandleEvent(_ context.Context, event agent.Eve
 			// A spawn or coder result keeps only its status, which the worker roster needs.
 			event.Text = consoleResultStatusOnly(event.Text)
 		}
-		if cmd, ok := event.Args["cmd"].(string); ok && builtin.IsShellTool(event.ToolName) {
+		if builtin.IsShellTool(event.ToolName) && len(event.Args) > 0 {
 			// The command shows whole (up to the engine's display bound), so it passes through
 			// Guard as well. Args belongs to the emitter: change a copy.
 			args := cloneConsoleArgs(event.Args)
-			args["cmd"], _ = s.outputGuard.RedactString(cmd)
+			for _, key := range []string{"command", "cmd"} {
+				if cmd, ok := args[key].(string); ok {
+					args[key], _ = s.outputGuard.RedactString(cmd)
+				}
+			}
 			event.Args = args
 		}
 	}

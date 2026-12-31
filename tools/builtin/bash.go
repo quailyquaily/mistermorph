@@ -53,14 +53,14 @@ func (t *BashTool) Name() string { return "bash" }
 
 func (t *BashTool) Description() string {
 	return "Runs a bash command and returns stdout/stderr." +
-		"For the `cmd` and `cwd`, supports path aliases workspace_dir, file_cache_dir, and file_state_dir. When workspace_dir is attached, bash defaults to cwd=workspace_dir."
+		"For the `command` and `cwd`, supports path aliases workspace_dir, file_cache_dir, and file_state_dir. When workspace_dir is attached, bash defaults to cwd=workspace_dir."
 }
 
 func (t *BashTool) ParameterSchema() string {
 	s := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"cmd": map[string]any{
+			"command": map[string]any{
 				"type":        "string",
 				"description": "Bash command to execute.",
 			},
@@ -77,7 +77,7 @@ func (t *BashTool) ParameterSchema() string {
 				"description": "Optional. If true, run this command inside a child subtask and return the child subtask envelope as JSON.",
 			},
 		},
-		"required": []string{"cmd"},
+		"required": []string{"command"},
 	}
 	addKeepRunningParam(s)
 	if t.elevationOffered() {

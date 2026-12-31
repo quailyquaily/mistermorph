@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+
+	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
 
 type WebSearchTool struct {
@@ -61,16 +63,16 @@ func (t *WebSearchTool) ParameterSchema() string {
 	s := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"q": map[string]any{
+			"query": map[string]any{
 				"type":        "string",
 				"description": "Search query.",
 			},
-			"max_results": map[string]any{
+			"limit": map[string]any{
 				"type":        "integer",
 				"description": "Optional max results to return.",
 			},
 		},
-		"required": []string{"q"},
+		"required": []string{"query"},
 	}
 	b, _ := json.MarshalIndent(s, "", "  ")
 	return string(b)
@@ -83,18 +85,23 @@ type webSearchResult struct {
 }
 
 func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any) (string, error) {
+	params, paramErr := toolparams.Normalize(t.Name(), params, nil)
+	if paramErr != nil {
+		return "", paramErr
+	}
+
 	if !t.Enabled {
 		return "", fmt.Errorf("web_search tool is disabled (enable via config: tools.web_search.enabled=true)")
 	}
 
-	q, _ := params["q"].(string)
+	q, _ := params["query"].(string)
 	q = strings.TrimSpace(q)
 	if q == "" {
-		return "", fmt.Errorf("missing required param: q")
+		return "", fmt.Errorf("missing required param: query")
 	}
 
 	maxResults := t.MaxResults
-	if v, ok := params["max_results"]; ok {
+	if v, ok := params["limit"]; ok {
 		if n, ok := asInt64(v); ok && n > 0 {
 			maxResults = int(n)
 		}

@@ -167,7 +167,10 @@ func (c *SourceCollector) HandleEvent(ctx context.Context, event agent.Event) {
 			return
 		}
 		if pathTools[name] {
-			path, _ := event.Args["path"].(string)
+			path, ok := event.Args["file_path"].(string)
+			if !ok {
+				path, _ = event.Args["path"].(string)
+			}
 			if !PathInWorkspace(name, path, dir) {
 				return
 			}

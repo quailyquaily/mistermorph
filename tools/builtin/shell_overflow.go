@@ -369,7 +369,7 @@ func (c *shellStreamCapture) Finalize() (string, bool) {
 	var marker string
 	if aliasPath != "" {
 		marker = fmt.Sprintf(
-			"\n\n... [%d bytes (%d lines) elided from middle; only first %d and last %d bytes shown. Full output (%d lines, %d bytes) saved to %s. Use read_file with start_line/end_line (or grep) on %s instead of re-running.] ...\n\n",
+			"\n\n... [%d bytes (%d lines) elided from middle; only first %d and last %d bytes shown. Full output (%d lines, %d bytes) saved to %s. Use read_file with offset/limit (or grep) on %s instead of re-running.] ...\n\n",
 			elidedBytes, elidedLines, headLen, tailLen, totalLines, c.totalBytes, aliasPath, aliasPath,
 		)
 	} else {

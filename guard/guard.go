@@ -392,13 +392,13 @@ func (g *Guard) summarizeActionRedacted(a Action) string {
 		toolName := strings.TrimSpace(strings.ToLower(a.ToolName))
 		switch toolName {
 		case "read_file":
-			rawPath := toolParamString(a.ToolParams, "path")
+			rawPath := toolParamString(a.ToolParams, "file_path", "path")
 			if rawPath == "" {
 				return string(a.Type) + " tool=read_file"
 			}
 			return fmt.Sprintf("%s tool=read_file path=%q", string(a.Type), g.redactAuditValue(rawPath, 280))
 		case "web_search":
-			rawQuery := toolParamString(a.ToolParams, "q", "query")
+			rawQuery := toolParamString(a.ToolParams, "query", "q")
 			if rawQuery == "" {
 				return string(a.Type) + " tool=web_search"
 			}
@@ -425,7 +425,7 @@ func (g *Guard) summarizeActionRedacted(a Action) string {
 			}
 			return b.String()
 		case "bash", "powershell":
-			rawCmd := toolParamString(a.ToolParams, "cmd")
+			rawCmd := toolParamString(a.ToolParams, "command", "cmd")
 			if rawCmd == "" {
 				return string(a.Type) + " tool=" + toolName
 			}

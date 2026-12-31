@@ -1109,7 +1109,7 @@ func renderApprovalBody(data chatApprovalViewData, width int) []string {
 	for _, param := range data.params {
 		lines = append(lines, "  "+chatMutedStyle.Render(param.name))
 		value := param.value
-		if param.name == "cmd" {
+		if param.name == "command" || param.name == "cmd" {
 			prefix := "$ "
 			if strings.EqualFold(data.tool, "powershell") {
 				prefix = "PS> "

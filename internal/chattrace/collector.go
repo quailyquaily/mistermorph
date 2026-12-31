@@ -40,7 +40,10 @@ func (s *Collector) HandleEvent(ctx context.Context, event agent.Event) {
 		entry.Deadline, _ = ctx.Deadline()
 	}
 	if event.ToolName == "write_file" {
-		path, _ := event.Args["path"].(string)
+		path, ok := event.Args["file_path"].(string)
+		if !ok {
+			path, _ = event.Args["path"].(string)
+		}
 		// The event's context carries the run's workspace, which workspace_use may have moved.
 		_, resolved, err := builtin.ResolveWritePath(pathroots.Resolve(ctx, s.roots), path)
 		if err == nil {

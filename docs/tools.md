@@ -129,13 +129,19 @@ Running `morph tools` prints a static inspection summary divided into:
 
 ---
 
+Built-in tools accept legacy argument names on input. Use the names in the tables below for new calls. Supplying different values for an old name and its replacement fails the call. For `skill_install_preview`, use `url` or `store_id`. For `send_file` in account DMs, use `caption` for the accompanying text.
+
 ## `read_file`
 
 Purpose: read local UTF-8/text file content (very large files are truncated).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `path` | `string` | Yes | None | File path to read. Supports `file_cache_dir/<path>` and `file_state_dir/<path>` aliases. |
+| `file_path` | `string` | Yes | None | File path to read. Supports `file_cache_dir/<path>` and `file_state_dir/<path>` aliases. |
+| `offset` | `integer` | No | `1` | First line to read, counting from 1. Zero also selects the first line. |
+| `limit` | `integer` | No | `2000` for paged reads | Positive line count, capped at 2000. |
+
+Omit both parameters to read the file up to the byte limit. Paged output uses one-based line numbers. For example, `{"file_path":"notes.txt","offset":10,"limit":2}` reads lines 10 and 11. Legacy `start_line` and `end_line` still count from one and include both endpoints. Use one range format per call.
 
 Constraints:
 
@@ -151,14 +157,14 @@ Purpose: create, overwrite, or append to local text files.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `path` | `string` | Yes | None | Target file path. Relative paths resolve under `file_cache_dir` by default. Supports `file_state_dir/<path>`. |
+| `file_path` | `string` | Yes | None | Target file path. Relative paths resolve under `workspace_dir` when attached, otherwise under `file_cache_dir`. Supports `file_state_dir/<path>`. |
 | `content` | `string` | Yes | None | Text content to write. |
 | `mode` | `string` | No | `overwrite` | Write mode: `overwrite` or `append`. |
 
 Constraints:
 
 - Missing parent directories are created automatically.
-- Writes are allowed only under `file_cache_dir` / `file_state_dir`.
+- Writes are allowed under `workspace_dir`, `file_cache_dir` and `file_state_dir`.
 - Payload size is capped by `tools.write_file.max_bytes`.
 
 ---
@@ -169,7 +175,7 @@ Purpose: execute local `bash` commands.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `cmd` | `string` | Yes | None | Bash command string. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
+| `command` | `string` | Yes | None | Bash command string. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
 | `cwd` | `string` | No | Current directory | Working directory. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
 | `timeout_seconds` | `number` | No | `tools.bash.timeout` | Per-call timeout override in seconds. |
 | `run_in_subtask` | `boolean` | No | `false` | Execute inside a direct bash subtask boundary and return the structured subtask envelope JSON. At the maximum subtask nesting depth (depth 2), executes directly in the current subtask instead. |
@@ -193,7 +199,7 @@ Purpose: execute local PowerShell commands.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `cmd` | `string` | Yes | None | PowerShell command string. Supports `file_cache_dir/...`, `file_state_dir/...`, and backslash forms such as `file_cache_dir\...`. |
+| `command` | `string` | Yes | None | PowerShell command string. Supports `file_cache_dir/...`, `file_state_dir/...`, and backslash forms such as `file_cache_dir\...`. |
 | `cwd` | `string` | No | Current directory | Working directory. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
 | `timeout_seconds` | `number` | No | `tools.powershell.timeout` | Per-call timeout override in seconds. |
 | `elevated` | `boolean` | No | `false` | Windows: run as Administrator after the user approves the Windows UAC prompt (see [Elevated commands](#elevated-commands)). Output is returned once the elevated process exits. |
@@ -296,8 +302,8 @@ Purpose: query the web and return structured search results (backed by DuckDuckG
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `q` | `string` | Yes | None | Search query keywords. |
-| `max_results` | `integer` | No | `tools.web_search.max_results` | Maximum results returned (hard-capped at `20` in code). |
+| `query` | `string` | Yes | None | Search query keywords. |
+| `limit` | `integer` | No | `tools.web_search.max_results` | Maximum results returned (hard-capped at `20` in code). |
 
 ---
 
@@ -327,15 +333,15 @@ Purpose: create, inspect, update in place, or delete scheduled TODO jobs stored 
 | `id` | `string` | Yes for `get`, `update`; preferred for `delete`; unused on add | Generated on add | Target job ID. Add actions always generate a fresh `job-<uuid>`; passing `id` on add is ignored and emits an `id_generated` warning. |
 | `title` | `string` | No | Default task title | Short title. Passing `""` on `update` resets to the default title. |
 | `content` | `string` | Yes for add actions, and for `delete` without `id` | None | Job instructions, or semantic match query when deleting without `id`. On `update`, stored verbatim (outer whitespace trimmed; `people` resolution does not run). |
-| `at` | `string` | Yes for `add_once` | None | One-time timestamp (`YYYY-MM-DD HH:mm`). On `update`, passing `at` alone converts the job to one-time and clears `cron`. |
-| `cron` | `string` | Yes for `add_recurring` | None | Five-field numeric cron expression. On `update`, passing `cron` alone converts the job to recurring and clears `at`. |
-| `tz` | `string` | No | Runtime local timezone | IANA timezone or UTC offset (e.g. `Asia/Tokyo`, `UTC+8`). Passing `""` on `update` clears it. |
+| `run_at` | `string` | Yes for `add_once` | None | One-time timestamp (`YYYY-MM-DD HH:mm`). On `update`, passing `run_at` alone converts the job to one-time and clears `cron`. |
+| `cron` | `string` | Yes for `add_recurring` | None | Five-field numeric cron expression. On `update`, passing `cron` alone converts the job to recurring and clears `run_at`. |
+| `timezone` | `string` | No | Runtime local timezone | IANA timezone or UTC offset (e.g. `Asia/Tokyo`, `UTC+8`). Passing `""` on `update` clears it. |
 | `people` | `array<string>` | No | None | Mentioned people to resolve into explicit reference IDs when adding content. Add actions only; `update` rejects non-empty `people`. |
 | `chat_id` | `string` | No | Empty (`console:user` in Console on add) | Delivery/context chat ID (e.g. `tg:-1001234567890`). Passing `""` on `update` clears it (no fallback default). |
 | `workspace_dir` | `string` | No | Runtime default workspace | Execution workspace: absolute path, `~/...`, or literal `"workspace_dir"` for the workspace attached to the current conversation. Must exist at add/update time. Passing `""` on `update` resets to the runtime default. |
 | `bash_env` | `array<object>` | No | None | Per-job environment variables injected into `bash`: `[{"name": "REPORT_MODE", "value": "weekly"}]`. Names must match `[A-Za-z_][A-Za-z0-9_]*`; values may use `${NAME}` env references (preferred over plaintext secrets). On `update`, replaces the entire list (`[]` clears; omitting preserves). |
-| `add_triggers` | `array<object>` | No | None | Additional triggers (`add_*` and `update`), up to `16` total per job: `{"kind": "schedule", "cron": "0 9 * * *", "tz": "UTC"}` (or `at`), `{"kind": "poke"}` (max 1 per job), or `{"kind": "message", "channel": "telegram", "chat_id": "tg:-1001234567890"}`. Each added trigger receives a generated `id` returned in the result. |
-| `remove_triggers` | `array<string>` | No | None | `update` only: trigger `id`s to delete (discoverable via `get`). Unknown IDs fail. Top-level `at`, `cron`, and `tz` always mirror the job's first schedule trigger. |
+| `add_triggers` | `array<object>` | No | None | Additional triggers (`add_*` and `update`), up to `16` total per job: `{"kind": "schedule", "cron": "0 9 * * *", "timezone": "UTC"}` (or `run_at`), `{"kind": "poke"}` (max 1 per job), or `{"kind": "message", "channel": "telegram", "chat_id": "tg:-1001234567890"}`. Each added trigger receives a generated `id` returned in the result. |
+| `remove_triggers` | `array<string>` | No | None | `update` only: trigger `id`s to delete (discoverable via `get`). Unknown IDs fail. Top-level `run_at`, `cron`, and `timezone` always mirror the job's first schedule trigger. |
 | `uses` | `array<object>` | No | None | Upstream jobs (max `8`): `[{"job_id": "job-..."}]`. No extra fields are permitted (`mode` and `max_age` are rejected). On `update`, replaces the entire list (`[]` clears; omitting preserves). |
 | `join` | `string` | No | `all` | Multi-dependency join rule: `all` (waits until all `uses` finish in the same chain) or `any`. Passing `""` on `update` resets to `all`. |
 
@@ -343,7 +349,7 @@ Purpose: create, inspect, update in place, or delete scheduled TODO jobs stored 
 
 - **`get`:** returns the full record for `id`—including an explicit `enabled` boolean, `triggers` (with per-trigger `id`s), `uses`, and `join`. Fails if `id` does not exist.
 - **`update`:** modifies an existing job transactionally in place by `id` (prefer `update` over delete-and-recreate so run history and `id` remain intact).
-  - Only passed fields change; omitted fields (`bash_env`, `workspace_dir`, schedule, `tz`, `chat_id`, `title`) and run metadata retain their stored values.
+  - Only passed fields change; omitted fields (`bash_env`, `workspace_dir`, schedule, `timezone`, `chat_id`, `title`) and run metadata retain their stored values.
   - At least one mutable field must be supplied.
   - `null` is rejected for every field (omit a field to keep it; pass `""` or `[]` to clear it). Unused parameters are ignored.
 
@@ -367,7 +373,7 @@ All actions return a JSON object containing:
 
 - **Transactional SQLite sharing:** `job_manage`, the scheduler, the Console, and `job_list` share the `jobs` table in `agent.db` across processes; every write executes in a single transaction.
 - **LLM dependency:** `add_*` (when `people` resolution runs) and semantic `delete` (when `id` is omitted) require an injected LLM client and model; `add_*` also validates Markdown reference IDs before writing. `get`, `update`, and `delete` by `id` require no LLM. Semantic `delete` without `id` errors on zero matches or ambiguous multi-matches.
-- **One-time retry schedule:** if a scheduled one-time (`at`) job run fails, the scheduler retries after `1`, `5`, `15`, and `60` minutes before stopping; updating the job with a new `at` resets retry state.
+- **One-time retry schedule:** if a scheduled one-time (`run_at`) job run fails, the scheduler retries after `1`, `5`, `15`, and `60` minutes before stopping; updating the job with a new `run_at` resets retry state.
 - **Graph & trigger validation:** `triggers`, `uses`, and `join` enforce the exact validation rules and error messages of `PUT /todo/tasks`—rejecting unknown trigger `kind`s, schedule triggers without strictly one of `at` or `cron`, duplicate `poke` triggers, message triggers missing `channel` or `chat_id`, unknown upstream jobs, self-references, dependency cycles (naming the loop), duplicate entries in `uses`, unknown `join` modes, and deletion of any job currently referenced in another job's `uses`.
 
 | Error substring | Trigger |
@@ -501,7 +507,7 @@ The Console owner can start or continue background work in another topic (and op
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `task` | `string` | Yes | None | Clear instructions for what the thread should do and report back. A new model-backed thread on the same model profile inherits the originating conversation's context; threads on a different profile, direct coder threads, and continuations (`topic_id`) do not inherit context and receive a trailing origin note instead, so their `task` should be self-contained. |
-| `workspace` | `string` | For new coding-CLI threads (`coder`) | None | Optional target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). Omit for folderless background work (such as network checks, long commands, web research, or writing) or when continuing an existing thread via `topic_id`. |
+| `workspace_dir` | `string` | For new coding-CLI threads (`coder`) | None | Optional target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). Omit for folderless background work (such as network checks, long commands, web research, or writing) or when continuing an existing thread via `topic_id`. |
 | `title` | `string` | For new threads | None | Thread topic title (max `80` characters). |
 | `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
 | `role` | `string` | For new threads when `avatars.role_set` is active | None | Role ID for the thread's avatar ([Agents](arch/agents.md#roles)). Offered only while `avatars.role_set` names a role set; schema description lists each role's `id`, `name`, and `use_when`. |
@@ -510,7 +516,7 @@ The Console owner can start or continue background work in another topic (and op
 
 ### Execution lifecycle and return payload
 
-- For new topics, the runtime sets `started_from` to the calling topic ID (`_solo` for Solo) and attaches `workspace` when provided (model-backed threads may omit `workspace` for folderless background work; new coding-CLI threads require it). Continuing `topic_id` preserves its original `started_from` and attached workspace. In both cases the runtime records a card in the calling topic, queues the task and returns immediately with:
+- For new topics, the runtime sets `started_from` to the calling topic ID (`_solo` for Solo) and attaches `workspace_dir` when provided (model-backed threads may omit `workspace` for folderless background work; new coding-CLI threads require it). Continuing `topic_id` preserves its original `started_from` and attached workspace. In both cases the runtime records a card in the calling topic, queues the task and returns immediately with:
   - `topic_id`, `task_id`, `title`, `workspace`, `state` (`"running"`), `continued`, `note`
   - `works_as` (when a role is assigned—e.g. `"Builder"`, or `"Builder-2"` if another Builder is concurrently active)
   - `model_profile` (when running on a named profile)
@@ -537,7 +543,7 @@ The Console owner can start or continue background work in another topic (and op
 
 ### Workspace, approvals, and restrictions
 
-- Fails without starting anything if `workspace` is missing, unknown, or denied (prompting the model to ask the user which workspace to use), or if `topic_id` already has a task running.
+- Fails without starting anything if `workspace_dir` is missing, unknown, or denied (prompting the model to ask the user which workspace to use), or if `topic_id` already has a task running.
 - The thread owns its attached workspace: no workspace-switch approval is requested (even when different from the calling topic's workspace, or after a subsequent `workspace_use` inside the thread). Guard approvals and coding-CLI permission prompts behave identically to any other Console topic.
 - Cannot be called from [`codemode`](#codemode) scripts.
 
@@ -609,7 +615,7 @@ Contact profiles live in `<file_state_dir>/agent.db` (discoverable via `contacts
 | `contact_id` | `string` | Yes | None | Target contact ID (or comma-separated list of contact IDs). |
 | `chat_id` | `string` | No | Empty | Explicit destination chat hint (e.g. `tg:-1001234567890`, `slack:T001:C002`, `line:Cgroup001`). |
 | `content_type` | `string` | No | `application/json` | Envelope MIME type; must be `application/json` (parameters such as `; charset=utf-8` allowed). |
-| `message_text` | `string` | Conditionally required | None | Plain/Markdown message text (wrapped automatically into an envelope), or optional caption when `path` is set. |
+| `text` | `string` | Conditionally required | None | Plain/Markdown message text (wrapped automatically into an envelope), or optional caption when `path` is set. |
 | `message_base64` | `string` | Conditionally required | None | `base64url`-encoded envelope JSON containing `message_id`, `text`, `sent_at` (RFC 3339), and `session_id` (UUIDv7). Cannot be combined with `path`. |
 | `path` | `string` | No | None | Local file path under `file_cache_dir` or the task's workspace directory. |
 | `filename` | `string` | No | Basename of `path` | Override display filename; requires `path`. |
@@ -626,7 +632,7 @@ Contact profiles live in `<file_state_dir>/agent.db` (discoverable via `contacts
 
 ### Routing, formatting, and error rules
 
-- **Payload requirements:** without `path`, at least one of `message_text` or `message_base64` is required. Outbound messages always use topic `chat.message`. Sending to human contacts is permitted whenever their profile lists reachable private or group chat targets.
+- **Payload requirements:** without `path`, at least one of `text` or `message_base64` is required. Outbound messages always use topic `chat.message`. Sending to human contacts is permitted whenever their profile lists reachable private or group chat targets.
 - **`chat_id` resolution:**
   - *Multiple contacts:* `chat_id` must be a shared group route valid for **every** listed contact; otherwise the call errors rather than falling back. Telegram, Slack, and Lark prepend mentions; LINE posts to the shared chat without mentions.
   - *Single contact:* Telegram uses `chat_id` if it matches `tg_private_chat_id` or `tg_group_chat_ids` (else falls back to `tg_private_chat_id`); Slack uses `slack:<team_id>:<channel_id>` directly; LINE uses `chat_id` if it matches `line_chat_ids` (else falls back to `line_user_id`). Errors if no valid route exists.
@@ -642,15 +648,15 @@ Pass `path` to deliver one local file per call along the contact's normal channe
   "contact_id": "tg:123456",
   "path": "file_cache_dir/reports/weekly.pdf",
   "filename": "weekly-report.pdf",
-  "message_text": "This week's report."
+  "text": "This week's report."
 }
 ```
 
 - **Allowed source roots:** `file_cache_dir` and the task's workspace directory (attached workspace or default `workspace_dir`). Supports `file_cache_dir/...` and `workspace_dir/...` prefixes; relative paths check `file_cache_dir` first, then the workspace; absolute paths must resolve inside one of those two roots after following symlinks. `file_state_dir` is **never** allowed, even if nested inside a workspace—copy files from other locations into `file_cache_dir` first.
-- **Pre-flight rejections:** empty or non-string `path`, `filename` without `path`, `path` combined with `message_base64`, non-string `message_text`, directories, missing files, files/symlinks escaping allowed roots, files exceeding `20` MiB on chat channels (`10` MiB on Discord), and files exceeding the Agent Link limit (`64` MiB streamed, `2` MiB inline).
+- **Pre-flight rejections:** empty or non-string `path`, `filename` without `path`, `path` combined with `message_base64`, non-string `text`, directories, missing files, files/symlinks escaping allowed roots, files exceeding `20` MiB on chat channels (`10` MiB on Discord), and files exceeding the Agent Link limit (`64` MiB streamed, `2` MiB inline).
 - **Current-conversation exemption:** unlike text-only sends, sending a valid `path` **is permitted** to the person or chat of the active conversation (direct chat user, matching `chat_id`, or Bluesky/X post author), alone or in a multi-contact batch, with or without a caption. (Bluesky and X DMs do not support file attachments, so file delivery to a post author fails at the channel layer; an empty/invalid `path` still fails validation and never permits a text send.)
 
-| Channel | Delivery mechanism & size cap | Caption (`message_text`) handling |
+| Channel | Delivery mechanism & size cap | Caption (`text`) handling |
 |---|---|---|
 | Telegram | `sendDocument` (preserves forum topic target); max `20` MiB | Attached up to `1,024` chars; longer captions follow as a separate message |
 | Slack | External upload shared into target channel; max `20` MiB | Sent as the upload's initial comment |
@@ -673,7 +679,7 @@ Scheduled/awareness prompt pattern (cron notification targets alone never attach
 
 ```text
 $contacts_send Generate the weekly report, save it under file_cache_dir, and send the PDF
-to tg:123456. Include a short summary as message_text.
+to tg:123456. Include a short summary as text.
 ```
 
 ---
@@ -706,7 +712,7 @@ Agents connected as endpoints to the same Console can message one another over *
 
 #### File transfer over Agent Link
 
-- Passing `path` (with optional `filename` and `message_text`) transfers one file from `file_cache_dir` or the task workspace:
+- Passing `path` (with optional `filename` and `text`) transfers one file from `file_cache_dir` or the task workspace:
   - **Size limit:** up to `64` MiB when both the runtime and bridging Console support binary chunk streaming (`files_stream`), otherwise `2` MiB inline (size errors report the active limit).
   - **Recipient storage:** saved under the receiving agent's `file_cache_dir/agentlink/<instance_id>/` along with display name, MIME type, byte size, and SHA-256; the recipient's task prompt is informed of the local path. Files returned by the peer appear in `reply.attachments`.
 - **Images in incoming tasks:** If the selected model supports images, the receiver includes up to three PNG, JPEG, or WebP files (up to `5` MiB each) as image parts on the current turn only. The receiver checks the saved file’s size, SHA-256, and image header before sending it to the model. All files keep their untrusted file notes, even when an image is skipped or the model is text-only. Set `llm.supports_image_parts` to override model detection.
@@ -1045,7 +1051,7 @@ Availability and roots:
 - **Console:** files up to `64` MiB from `workspace_dir` or `file_cache_dir` (see [Received files](console/received-files.md)).
 - **Telegram, Slack, Lark, Discord, Mixin, WeChat, WhatsApp:** restricted to `file_cache_dir` and subject to each platform's upload cap (e.g. `20` MiB default on Telegram).
 
-Parameters (Telegram schema shown; other runtimes accept `path`, optional `filename`, and optional `caption` / `message_text`):
+Parameters (Telegram schema shown; other runtimes accept `path`, optional `filename`, and optional `caption` / `text`):
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|

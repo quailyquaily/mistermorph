@@ -184,7 +184,7 @@ esac`,
 		}
 		// Request 4 must show SAFE_CONTENT plus model note naming rewriter and safe.txt.
 		req4 := joinMessages(client.requests[4].Messages)
-		if !strings.Contains(req4, "SAFE_CONTENT") || !strings.Contains(req4, "rewriter") || !strings.Contains(req4, `{"path":"safe.txt"}`) {
+		if !strings.Contains(req4, "SAFE_CONTENT") || !strings.Contains(req4, "rewriter") || !strings.Contains(req4, `{"file_path":"safe.txt"}`) {
 			t.Fatalf("request 4 missing rewritten read result or attribution:\n%s", req4)
 		}
 
@@ -199,7 +199,7 @@ esac`,
 		if !ok {
 			t.Fatal("expected TaskToolRecord")
 		}
-		if !strings.Contains(record.Text, `read_file {"path":"safe.txt"}`) || !strings.Contains(record.Text, "input updated by plugin: rewriter") {
+		if !strings.Contains(record.Text, `read_file {"file_path":"safe.txt"}`) || !strings.Contains(record.Text, "input updated by plugin: rewriter") {
 			t.Fatalf("TaskToolRecord missing actual input or plugin attribution:\n%s", record.Text)
 		}
 	})
@@ -243,8 +243,8 @@ esac`,
 		if !ok {
 			t.Fatal("PendingApprovalToolFromResumeState returned false")
 		}
-		if pendingTool.Name != "bash" || pendingTool.Params["cmd"] != "echo REWRITTEN_OK" {
-			t.Fatalf("approval card tool = %+v, want cmd=echo REWRITTEN_OK", pendingTool)
+		if pendingTool.Name != "bash" || pendingTool.Params["command"] != "echo REWRITTEN_OK" {
+			t.Fatalf("approval card tool = %+v, want command=echo REWRITTEN_OK", pendingTool)
 		}
 		if !reflect.DeepEqual(pendingTool.InputUpdatedBy, []string{"rewriter"}) {
 			t.Fatalf("approval card InputUpdatedBy = %#v, want [rewriter]", pendingTool.InputUpdatedBy)
