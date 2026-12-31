@@ -28,8 +28,9 @@
 //     (ReadCopilotQuota), which uses no quota itself.
 //
 //   - Muse Code: a `muse acp` session's `session/prompt` result is read for ACP's `usage`
-//     (tokens) when the CLI sends one; its subscription allowance (`muse usage --json`) is not
-//     read yet (ReadMuseQuota says why), so the quota routes give a note for it.
+//     (tokens) when the CLI sends one; its subscription allowance is not read and `muse
+//     usage --json` is never started (ReadMuseQuota says why), so the quota routes give a note
+//     for it.
 //
 // Nothing here reads the CLIs' credentials or calls their services directly.
 package coderusage

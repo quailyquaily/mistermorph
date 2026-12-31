@@ -522,20 +522,19 @@ func TestCoderQuotaRoutesWithCopilot(t *testing.T) {
 	}
 }
 
-// Muse Code's allowance is not read yet: a refresh says so in a note (no sign-in, or an answer
-// that is not read), never in an error, and stores no quota.
+// Muse Code's allowance is not read: a refresh says so in a note, never in an error, stores no
+// quota, and starts no muse process (`muse usage` cannot carry the mandatory `-c` settings).
 func TestCoderQuotaRoutesWithMuse(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script stand-in")
 	}
 	paths := testRuntimePaths(t.TempDir())
 	binDir := t.TempDir()
-	mode := filepath.Join(binDir, "mode")
+	modePath := filepath.Join(binDir, "mode")
 	seen := filepath.Join(binDir, "seen")
 	script := "#!/bin/sh\n" +
-		"[ \"$*\" = 'usage --json' ] || exit 64\n" +
-		"printf '%s %s %s\\n' \"$MUSE_NO_AUTO_UPDATE\" \"$TBH_DISABLE_TELEMETRY\" \"$MUSE_EXPERIMENTAL_REMOTE_MSP\" > '" + seen + "'\n" +
-		"case \"$(cat '" + mode + "' 2>/dev/null)\" in\n" +
+		"printf '%s\\n' \"$*\" >> '" + seen + "'\n" +
+		"case \"$(cat '" + modePath + "' 2>/dev/null)\" in\n" +
 		"signedin) printf '{\"anything\":1}\\n' ;;\n" +
 		"broken) echo 'muse usage: the service did not answer' >&2; exit 1 ;;\n" +
 		"*) echo 'muse usage: not logged in: run `muse login` first' >&2; exit 1 ;;\n" +
@@ -570,22 +569,17 @@ func TestCoderQuotaRoutesWithMuse(t *testing.T) {
 	if len(payload.Available) != 6 || !payload.Available["muse"] || payload.Available["codex"] {
 		t.Fatalf("GET = %+v", payload)
 	}
-	for _, tc := range []struct {
-		mode, wantNote, wantError string
-	}{
-		{mode: "", wantNote: coderusage.ErrMuseSignIn.Error()},
-		{mode: "signedin", wantNote: coderusage.ErrMuseNoQuota.Error()},
-		{mode: "broken", wantError: "muse usage: muse usage: the service did not answer"},
-	} {
-		if err := os.WriteFile(mode, []byte(tc.mode), 0o644); err != nil {
+	// Whatever the CLI would say, it is not asked.
+	for _, mode := range []string{"", "signedin", "broken"} {
+		if err := os.WriteFile(modePath, []byte(mode), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		payload = call(http.MethodPost, "/stats/coder/quota/refresh")
-		if payload.Notes["muse"] != tc.wantNote || payload.Errors["muse"] != tc.wantError || len(payload.Quotas) != 0 {
-			t.Fatalf("mode %q refresh = %+v", tc.mode, payload)
+		if payload.Notes["muse"] != coderusage.ErrMuseNoQuota.Error() || payload.Errors["muse"] != "" || len(payload.Quotas) != 0 {
+			t.Fatalf("mode %q refresh = %+v", mode, payload)
 		}
-		if raw, err := os.ReadFile(seen); err != nil || string(raw) != "1 1 0\n" {
-			t.Fatalf("mode %q: muse's environment = %q, %v", tc.mode, raw, err)
+		if raw, err := os.ReadFile(seen); !os.IsNotExist(err) {
+			t.Fatalf("mode %q: muse was started with %q (%v): a quota refresh may start no muse process", mode, raw, err)
 		}
 	}
 }

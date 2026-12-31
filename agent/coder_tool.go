@@ -265,7 +265,7 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 // app server and the Antigravity CLI's from its /usage after the task (no quota used); a Grok Build
 // run reports none and none is read after it (its plan's limit is read on a refresh of the quota
 // routes), so its line has no quota part; neither does a Muse Code run's, whose allowance is not
-// read at all yet (coderusage.ReadMuseQuota). A quota that
+// read at all (coderusage.ReadMuseQuota). A quota that
 // cannot be read is left out: nothing is made up, and the run's own outcome stands. It returns ""
 // when there is nothing to say.
 func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coderusage.Run, quota *coderusage.Quota) string {
@@ -291,8 +291,8 @@ func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coder
 				}
 			}
 		case coderBackendMuse:
-			// No quota is read after a Muse Code run: its allowance is not read yet
-			// (coderusage.ReadMuseQuota), so the read would only start a process.
+			// No quota is read after a Muse Code run: its allowance is not read
+			// (coderusage.ReadMuseQuota says why), so there is nothing to ask for.
 		}
 	}
 	if quota != nil {

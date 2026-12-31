@@ -59,9 +59,9 @@ func TestIsMuseSignInError(t *testing.T) {
 	}
 }
 
-// ReadMuseQuota never makes a quota up: a missing sign-in and an answer it does not read are
-// notes, anything else an error.
-func TestReadMuseQuota(t *testing.T) {
+// ReadMuseQuota starts no process: `muse usage` cannot carry the mandatory `-c` settings, so the
+// read answers its note without running the CLI, whatever the CLI would have said.
+func TestReadMuseQuotaStartsNoProcess(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script stand-in")
 	}
@@ -69,40 +69,29 @@ func TestReadMuseQuota(t *testing.T) {
 		t.Fatalf("no command: %v", err)
 	}
 	dir := t.TempDir()
-	home := t.TempDir()
 	seen := filepath.Join(dir, "seen")
 	command := filepath.Join(dir, "muse")
-	for _, tc := range []struct {
-		name, body string
-		want       error
-		wantText   string
-		note       bool
-	}{
-		{name: "not logged in", body: "echo 'muse usage: not logged in: run `muse login` first' >&2; exit 1", want: ErrMuseSignIn, note: true},
-		{name: "an answer", body: `printf '{"plan":"x","usedPercent":12}\n'`, want: ErrMuseNoQuota, note: true},
-		{name: "a failure", body: "echo 'muse: subscription allowance unavailable: timeout' >&2; exit 1", wantText: "muse usage: muse: subscription allowance unavailable: timeout"},
-		{name: "a silent failure", body: "exit 3", wantText: "muse usage: exit status 3"},
+	for _, tc := range []struct{ name, body string }{
+		{name: "not logged in", body: "echo 'muse usage: not logged in: run `muse login` first' >&2; exit 1"},
+		{name: "an answer", body: `printf '{"plan":"x","usedPercent":12}\n'`},
+		{name: "a failure", body: "exit 3"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			script := "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$*\" \"$MUSE_NO_AUTO_UPDATE\" \"$TBH_DISABLE_FEATURE_CONFIG\" > '" + seen + "'\n" + tc.body + "\n"
+			script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + seen + "'\n" + tc.body + "\n"
 			if err := os.WriteFile(command, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			quota, err := ReadMuseQuota(context.Background(), command, []string{"PATH=/usr/bin:/bin", "HOME=" + home, "MUSE_NO_AUTO_UPDATE=0"})
-			if err == nil || len(quota.Windows) != 0 || quota.Backend != "" {
-				t.Fatalf("quota = %+v, err = %v: want no quota", quota, err)
+			for _, env := range [][]string{nil, {"PATH=/usr/bin:/bin", "HOME=" + dir}} {
+				quota, err := ReadMuseQuota(context.Background(), command, env)
+				if !errors.Is(err, ErrMuseNoQuota) || len(quota.Windows) != 0 || quota.Backend != "" {
+					t.Fatalf("quota = %+v, err = %v: want ErrMuseNoQuota and no quota", quota, err)
+				}
+				if !IsQuotaNote(err) || ShouldClearSavedQuota(err) {
+					t.Fatalf("IsQuotaNote(%v) = %v, ShouldClearSavedQuota = %v", err, IsQuotaNote(err), ShouldClearSavedQuota(err))
+				}
 			}
-			if tc.want != nil && !errors.Is(err, tc.want) {
-				t.Fatalf("err = %v, want %v", err, tc.want)
-			}
-			if tc.wantText != "" && err.Error() != tc.wantText {
-				t.Fatalf("err = %q, want %q", err, tc.wantText)
-			}
-			if IsQuotaNote(err) != tc.note || ShouldClearSavedQuota(err) {
-				t.Fatalf("IsQuotaNote(%v) = %v, want %v", err, IsQuotaNote(err), tc.note)
-			}
-			if raw, readErr := os.ReadFile(seen); readErr != nil || string(raw) != "usage --json|1|1\n" {
-				t.Fatalf("muse was started with %q, %v", raw, readErr)
+			if raw, err := os.ReadFile(seen); !os.IsNotExist(err) {
+				t.Fatalf("muse was started with %q (%v): the quota read may start no muse process", raw, err)
 			}
 		})
 	}

@@ -16,8 +16,8 @@ import (
 
 // findCoderCommand and readCoderQuota are the CLI lookups the quota routes use (tests replace
 // them): Codex's app server, Claude Code's /usage, the Antigravity CLI's /usage, Grok Build's
-// `grok usage --json`, GitHub Copilot CLI's `account.getQuota`, Muse Code's `muse usage --json`
-// (a note only: see coderusage.ReadMuseQuota); none uses quota.
+// `grok usage --json`, GitHub Copilot CLI's `account.getQuota`; none uses quota. Muse Code's
+// read starts no process and gives a note only (see coderusage.ReadMuseQuota).
 // The CLIs are found and started as the coder tool does it: in the bash tool's environment, with
 // the coder's PATH.
 var (

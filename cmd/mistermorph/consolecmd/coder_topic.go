@@ -599,8 +599,8 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 				usageQuota = &read
 			}
 		case coderusage.BackendMuse:
-			// No quota is read after a Muse Code run: its allowance is not read yet
-			// (coderusage.ReadMuseQuota), so the read would only start a process.
+			// No quota is read after a Muse Code run: its allowance is not read
+			// (coderusage.ReadMuseQuota says why), so there is nothing to ask for.
 		}
 	}
 	usageWriter.recordTurn(ctx, usageRun, usageQuota)

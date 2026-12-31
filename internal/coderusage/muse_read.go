@@ -1,29 +1,17 @@
 package coderusage
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
-	"time"
 )
 
-// MuseReadTimeout bounds `muse usage --json`.
-const MuseReadTimeout = 30 * time.Second
-
-// What a Muse Code quota read says in place of a quota. Each is a state of the CLI, not a failed
-// read: the quota routes give them as notes (IsQuotaNote), not as errors.
-var (
-	// ErrMuseSignIn says Muse Code has no sign-in: `muse usage --json` prints
-	// "muse usage: not logged in: run `muse login` first" on stderr and exits 1 with nothing on
-	// stdout (Muse Code 1.5.5, 2026-12-31).
-	ErrMuseSignIn = errors.New("muse is not signed in: run `muse login` in a terminal, then try again")
-	// ErrMuseNoQuota says the CLI answered, and that the answer is not read here. See ReadMuseQuota.
-	ErrMuseNoQuota = errors.New("muse reports its subscription allowance only in a form this version does not read: run `muse usage` in a terminal")
-)
+// ErrMuseNoQuota is what a Muse Code quota read says in place of a quota: the allowance is not
+// read (ReadMuseQuota says why). It is not a failed read: the quota routes give it as a note
+// (IsQuotaNote), not as an error.
+var ErrMuseNoQuota = errors.New("muse reports its subscription allowance only in a form this version does not read: run `muse usage` in a terminal")
 
 // museMandatoryEnv is set for every Muse Code process the runtime starts, over whatever the
 // environment held: no self-update (the launcher's hourly check starts curl children, which
@@ -62,9 +50,9 @@ func MuseEnv(env []string) []string {
 	return append(out, museMandatoryEnv...)
 }
 
-// IsMuseSignInError reports Muse Code saying it has no sign-in: `muse usage` ("not logged in:
-// run `muse login` first") and `muse acp` ("log in to Muse before opening a session", JSON-RPC
-// error -32000), both as Muse Code 1.5.5 words them.
+// IsMuseSignInError reports Muse Code saying it has no sign-in: `muse acp` ("log in to Muse
+// before opening a session", JSON-RPC error -32000) and the CLI's other commands ("not logged
+// in: run `muse login` first"), both as Muse Code 1.5.5 words them.
 func IsMuseSignInError(message string) bool {
 	message = strings.ToLower(message)
 	return strings.Contains(message, "not logged in") ||
@@ -74,58 +62,29 @@ func IsMuseSignInError(message string) bool {
 		strings.Contains(message, "not authenticated")
 }
 
-// ReadMuseQuota asks Muse Code for its subscription allowance: `muse usage --json` ("Show your
-// subscription allowance (no model turn)"), started with the mandatory Muse environment. It
-// never returns a quota yet:
+// ReadMuseQuota is Muse Code's quota read, and it starts no process: it answers ErrMuseNoQuota, a
+// quota note, for any installed `muse`. command and env are taken as the other coders' reads take
+// them and are not used.
 //
-// Blocker (2026-12-31, Muse Code 1.5.5): the JSON object the command prints for a signed-in
-// account could not be seen. The machine this was built on has no Muse sign-in (no
-// ~/.config/muse/auth.json), where the command prints only "muse usage: not logged in: run `muse
-// login` first" on stderr and exits 1; neither `muse usage --help` nor the CLI's shipped texts
-// describe the object's fields. Reading it would mean guessing names, units (percent or count)
-// and reset times, so a signed-in answer is reported as ErrMuseNoQuota and no window is stored.
-// A missing sign-in is ErrMuseSignIn. Both are quota notes. A run's tokens are recorded apart
-// from this, from the ACP turn, when the CLI reports them (codersessions).
+// Blocker (2026-12-31, Muse Code 1.5.5): the CLI's own allowance command, `muse usage --json`
+// ("Show your subscription allowance (no model turn)"), cannot be started under the lock-down
+// every Muse Code process the runtime starts must have: the mandatory environment (MuseEnv) and
+// the mandatory `-c` settings (`muse acp -c feature_config.enabled=false ...`, codersessions).
+// The settings cannot be given to it: the CLI refuses `-c` around `usage` (before or after the
+// subcommand) and exits 2. A process with only half of the lock-down is not started, so the
+// command is not run at all, and with it goes the only way to tell a missing sign-in here: a
+// session that is not signed in says so when a run opens it (codersessions). The JSON object the
+// command prints for a signed-in account was also never seen (no sign-in on the machine this was
+// built on), so there is no parser for it either.
 //
-// To wire it: capture `muse usage --json` of a signed-in account, write its parser beside
-// ParseGrokUsage, and return the Quota here.
-func ReadMuseQuota(ctx context.Context, command string, env []string) (Quota, error) {
+// A run's tokens are recorded apart from this, from the ACP turn, when the CLI reports them
+// (codersessions).
+//
+// To wire it: a `muse usage` that takes the `-c` settings (or an ACP method for the allowance),
+// a captured answer of a signed-in account, and its parser beside ParseGrokUsage.
+func ReadMuseQuota(_ context.Context, command string, _ []string) (Quota, error) {
 	if strings.TrimSpace(command) == "" {
 		return Quota{}, fmt.Errorf("muse executable not found")
 	}
-	ctx, cancel := context.WithTimeout(ctx, MuseReadTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, command, "usage", "--json")
-	cmd.Env = MuseEnv(env)
-	// The read is about the account, not a folder.
-	if home, err := os.UserHomeDir(); err == nil {
-		cmd.Dir = home
-	} else {
-		cmd.Dir = os.TempDir()
-	}
-	cmd.WaitDelay = time.Second
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &limitedWriter{buf: &stdout, limit: 1 << 20}
-	cmd.Stderr = &limitedWriter{buf: &stderr, limit: 4096}
-	err := cmd.Run()
-	if err == nil {
-		return Quota{}, ErrMuseNoQuota
-	}
-	if ctx.Err() == context.DeadlineExceeded {
-		return Quota{}, fmt.Errorf("muse usage did not answer in %s", MuseReadTimeout)
-	}
-	detail := strings.TrimSpace(stderr.String())
-	if detail == "" {
-		detail = strings.TrimSpace(stdout.String())
-	}
-	if IsMuseSignInError(detail) {
-		return Quota{}, ErrMuseSignIn
-	}
-	if detail == "" {
-		return Quota{}, fmt.Errorf("muse usage: %w", err)
-	}
-	if len(detail) > 300 {
-		detail = detail[:300]
-	}
-	return Quota{}, fmt.Errorf("muse usage: %s", detail)
+	return Quota{}, ErrMuseNoQuota
 }
