@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	runtimecore "github.com/quailyquaily/mistermorph/internal/channelruntime/core"
+	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/consoleuser"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/idempotency"
@@ -29,6 +30,7 @@ const (
 )
 
 type acceptTaskOptions struct {
+	operation            chatcommands.TaskOperation
 	coder                string
 	coderBypassApprovals *bool
 	startedFrom          string
@@ -51,14 +53,14 @@ func (r *consoleLocalRuntime) nextConsoleTaskID(now time.Time) string {
 // resolveTaskAdmissionRoute resolves the concrete route, model, and effective LLM profile a task
 // will be admitted on for topicID using taskID as the weighted selection key. Shared by
 // acceptTaskWithOptions and work-thread inheritance so both always evaluate the exact same route.
-func (r *consoleLocalRuntime) resolveTaskAdmissionRoute(generation *consoleLocalRuntimeGeneration, task string, requestedModel string, requestedProfile string, topicID string, taskID string) (llmutil.ResolvedRoute, string, string, error) {
+func (r *consoleLocalRuntime) resolveTaskAdmissionRoute(generation *consoleLocalRuntimeGeneration, think bool, requestedModel string, requestedProfile string, topicID string, taskID string) (llmutil.ResolvedRoute, string, string, error) {
 	llmProfile := strings.TrimSpace(requestedProfile)
 	// A work thread's task that names no model profile runs on the thread's assigned profile,
 	// else its avatar's role's.
 	if llmProfile == "" {
 		llmProfile = r.threadModelProfile(generation, topicID)
 	}
-	admittedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, requestedModel, llmProfile, taskID, r.store.TopicIncognito(topicID))
+	admittedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, think, requestedModel, llmProfile, taskID, r.store.TopicIncognito(topicID))
 	if err != nil {
 		if llmProfile != "" {
 			return llmutil.ResolvedRoute{}, "", llmProfile, daemonruntime.BadRequest(strings.TrimSpace(err.Error()))
@@ -159,6 +161,9 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, fmt.Errorf("console runtime generation is not initialized")
 	}
 	now := time.Now().UTC()
+	if opts.operation.Kind == chatcommands.Prompt {
+		opts.operation = chatcommands.ParseTaskOperation(task)
+	}
 	taskID := strings.TrimSpace(opts.taskID)
 	if taskID == "" {
 		taskID = r.nextConsoleTaskID(now)
@@ -182,7 +187,7 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 				llmProfile = r.inheritedThreadModelProfile(generation, origin, "")
 			}
 		}
-		admittedRoute, resolvedModel, resolvedProfile, err := r.resolveTaskAdmissionRoute(generation, task, model, llmProfile, topicID, taskID)
+		admittedRoute, resolvedModel, resolvedProfile, err := r.resolveTaskAdmissionRoute(generation, opts.operation.Kind == chatcommands.Think, model, llmProfile, topicID, taskID)
 		if err != nil {
 			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
 		}
@@ -370,6 +375,7 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
 	}
 	job := consoleLocalTaskJob{
+		Operation:       opts.operation,
 		TaskID:          taskID,
 		ConversationKey: conversationKey,
 		TopicID:         topicID,

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/chatcommands"
+	"github.com/quailyquaily/mistermorph/internal/chattrace"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
@@ -32,6 +34,80 @@ func (routes *routeRegistration) registerTaskRoutes() {
 	awaitingAnswer := opts.AwaitingAnswer
 	liveResult := opts.LiveResult
 	answerElevation := opts.AnswerElevation
+
+	submitHTTP := func(w http.ResponseWriter, r *http.Request, req SubmitTaskRequest) {
+		if submit == nil {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		resp, err := submit(r.Context(), req)
+		if err != nil {
+			var rejected *SteerRejectedError
+			if errors.As(err, &rejected) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(rejected)
+				return
+			}
+			if msg, ok := badRequestMessage(err); ok {
+				http.Error(w, msg, http.StatusBadRequest)
+				return
+			}
+			http.Error(w, strings.TrimSpace(err.Error()), http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}
+	operationHTTP := func(operation chatcommands.OperationKind) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !checkAuth(r, authToken) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			topicID := strings.TrimSpace(r.PathValue("topic_id"))
+			kind := operation
+			if routes.mode != "console" {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var input OperationRequest
+			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+			decoder.DisallowUnknownFields()
+			err := decoder.Decode(&input)
+			if (err != nil && !errors.Is(err, io.EOF)) || decoder.Decode(new(any)) != io.EOF {
+				http.Error(w, "invalid operation request", http.StatusBadRequest)
+				return
+			}
+			if kind == chatcommands.Init {
+				topicID = strings.TrimSpace(input.TopicID)
+				if input.Force {
+					kind = chatcommands.ForceInit
+				}
+			} else if topicID == "" || strings.Contains(topicID, "/") || input.TopicID != "" || input.WorkspaceDir != "" || input.Force {
+				http.Error(w, "use the topic ID in the path", http.StatusBadRequest)
+				return
+			}
+			submitHTTP(w, r, SubmitTaskRequest{
+				Operation:    chatcommands.TaskOperation{Kind: kind},
+				TopicID:      topicID,
+				WorkspaceDir: input.WorkspaceDir,
+				Model:        input.Model,
+				LLMProfile:   input.LLMProfile,
+				Timeout:      input.Timeout,
+				Trigger:      input.Trigger,
+			})
+		}
+	}
+	mux.HandleFunc("/workspace/init", operationHTTP(chatcommands.Init))
+	mux.HandleFunc("/topics/{topic_id}/clear", operationHTTP(chatcommands.Clear))
+	mux.HandleFunc("/topics/{topic_id}/compact", operationHTTP(chatcommands.Compact))
+	mux.HandleFunc("/tasks/{task_id}/agents", routes.serveTaskAgents)
+	mux.HandleFunc("/tasks/{task_id}/agents/{agent_id}", routes.serveTaskAgents)
 
 	mux.HandleFunc("/tasks", func(w http.ResponseWriter, r *http.Request) {
 		if !checkAuth(r, authToken) {
@@ -97,24 +173,11 @@ func (routes *routeRegistration) registerTaskRoutes() {
 				http.Error(w, "missing task", http.StatusBadRequest)
 				return
 			}
-			resp, err := submit(r.Context(), req)
-			if err != nil {
-				var rejected *SteerRejectedError
-				if errors.As(err, &rejected) {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusConflict)
-					_ = json.NewEncoder(w).Encode(rejected)
-					return
-				}
-				if msg, ok := badRequestMessage(err); ok {
-					http.Error(w, msg, http.StatusBadRequest)
-					return
-				}
-				http.Error(w, strings.TrimSpace(err.Error()), http.StatusServiceUnavailable)
+			if req.Think && (routes.mode != "console" || strings.TrimSpace(req.SteerTargetChildID) != "") {
+				http.Error(w, "think requires a Console task without a child target", http.StatusBadRequest)
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(resp)
+			submitHTTP(w, r, req)
 			return
 
 		default:
@@ -988,4 +1051,52 @@ func serveTaskProcesses(w http.ResponseWriter, r *http.Request, suffix string) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"stopped": out})
+}
+
+func (routes *routeRegistration) serveTaskAgents(w http.ResponseWriter, r *http.Request) {
+	if !checkAuth(r, routes.authToken) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	opts := routes.options.TaskTopic
+	if opts.TaskReader == nil {
+		http.Error(w, "task reader is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	task, ok := opts.TaskReader.Get(r.PathValue("task_id"))
+	if !ok || task == nil {
+		http.NotFound(w, r)
+		return
+	}
+	var trace *chattrace.Snapshot
+	if opts.LiveTrace != nil && task.Status == TaskRunning {
+		trace = opts.LiveTrace(task.ID)
+	}
+	if trace == nil {
+		trace = &chattrace.Snapshot{}
+		result, _ := task.Result.(map[string]any)
+		if raw := result["trace"]; raw != nil {
+			data, err := json.Marshal(raw)
+			if err != nil || json.Unmarshal(data, trace) != nil {
+				http.Error(w, "invalid task trace", http.StatusInternalServerError)
+				return
+			}
+		}
+	}
+	id := r.PathValue("agent_id")
+	rows := trace.Subagents(id)
+	if id != "" && len(rows) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if id != "" {
+		_ = json.NewEncoder(w).Encode(rows[0])
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": rows, "omitted": trace.Omitted})
 }

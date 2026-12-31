@@ -13,6 +13,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	runtimecore "github.com/quailyquaily/mistermorph/internal/channelruntime/core"
+	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/contextcheckpoint"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
@@ -585,7 +586,7 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		// workThreadTaskWithOriginNote only appends a trailing note, so /think extraction
 		// on baseTask matches the admitted taskText whether or not inheritance succeeds.
 		preTaskID = r.nextConsoleTaskID(time.Now().UTC())
-		threadRoute, threadModel, resolvedProfile, routeErr := r.resolveTaskAdmissionRoute(generation, baseTask, "", "", topicID, preTaskID)
+		threadRoute, threadModel, resolvedProfile, routeErr := r.resolveTaskAdmissionRoute(generation, chatcommands.ParseTaskOperation(baseTask).Kind == chatcommands.Think, "", "", topicID, preTaskID)
 		if routeErr != nil {
 			r.currentLogger().Warn("console_work_thread_route_resolve_failed", "topic_id", topicID, "origin_topic_id", originTopicID, "error", routeErr.Error())
 		} else {

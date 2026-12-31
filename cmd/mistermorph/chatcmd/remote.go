@@ -462,7 +462,21 @@ func (m *chatModel) submit(text string) tui.Cmd {
 	if m.id == "" {
 		workspace = d.workspace
 	}
-	return m.write("submit", "POST", "/tasks", daemonruntime.SubmitTaskRequest{Task: text, TopicID: m.id, WorkspaceDir: workspace, LLMProfile: m.remoteProfile, Trigger: chatTaskTrigger()})
+	op := chatcommands.ParseTaskOperation(text)
+	trigger := chatTaskTrigger()
+	options := daemonruntime.OperationRequest{LLMProfile: m.remoteProfile, Trigger: trigger}
+	switch op.Kind {
+	case chatcommands.Clear:
+		return m.write("submit", "POST", topicPath(m.id)+"/clear", options)
+	case chatcommands.Compact:
+		return m.write("submit", "POST", topicPath(m.id)+"/compact", options)
+	case chatcommands.Init, chatcommands.ForceInit:
+		options.TopicID, options.WorkspaceDir, options.Force = m.id, workspace, op.Kind == chatcommands.ForceInit
+		return m.write("submit", "POST", "/workspace/init", options)
+	case chatcommands.Think:
+		text = op.Input
+	}
+	return m.write("submit", "POST", "/tasks", daemonruntime.SubmitTaskRequest{Task: text, Think: op.Kind == chatcommands.Think, TopicID: m.id, WorkspaceDir: workspace, LLMProfile: m.remoteProfile, Trigger: trigger})
 }
 
 func isSharedTaskCommand(name string) bool {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 )
 
@@ -19,6 +20,18 @@ const (
 	TaskFailed   = taskdomain.TaskFailed
 	TaskCanceled = taskdomain.TaskCanceled
 )
+
+// OperationRequest carries task options for topic clear, compact and workspace init.
+// Only workspace init accepts topic_id, workspace_dir and force.
+type OperationRequest struct {
+	TopicID      string       `json:"topic_id,omitempty"`
+	WorkspaceDir string       `json:"workspace_dir,omitempty"`
+	Force        bool         `json:"force,omitempty"`
+	Model        string       `json:"model,omitempty"`
+	LLMProfile   string       `json:"llm_profile,omitempty"`
+	Timeout      string       `json:"timeout,omitempty"`
+	Trigger      *TaskTrigger `json:"trigger,omitempty"`
+}
 
 type SubmitTaskRequest struct {
 	Task           string          `json:"task"`
@@ -50,6 +63,10 @@ type SubmitTaskRequest struct {
 	// Role assigns an explicit role (including qualified "<set>/<role>" such as "plugin:<plugin>/<role>")
 	// when creating a new topic (TopicID is empty).
 	Role string `json:"role,omitempty"`
+
+	Think bool `json:"think,omitempty"`
+	// Operation is set by dedicated routes and never decoded from user JSON.
+	Operation chatcommands.TaskOperation `json:"-"`
 }
 
 type FileReference = taskdomain.FileReference

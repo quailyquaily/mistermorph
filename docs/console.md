@@ -605,7 +605,7 @@ morph chat --runtime-url https://morph.example.com/morph/runtime --topic <topic-
 | `/stop` | Stops tasks in the selected topic only (same as `Esc` or `Ctrl+C` while running) |
 | `/skills`, `/think`, `/context`, `/compact` | Executes the Console runtime command in the current topic (`/context` requires an existing topic) |
 | `/model` | Use ↑/↓ and Enter to choose a profile or Automatic. Esc cancels. |
-| `/clear` | Clears model context and its checkpoint while retaining shared chat history |
+| `/clear` | Deletes finished messages and resets the topic context and checkpoint |
 | `/init`, `/init --force` | Creates/reads or regenerates `AGENTS.md` in the server workspace |
 | `/approve`, `/deny` | Resolves a pending approval through Console (`y`/`n` also works in the approval panel) |
 | `/agents`, `/agent`, `/subagents` | Inspects retained child execution records (`Ctrl+G` opens the same view) |

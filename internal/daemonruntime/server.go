@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/agentdb"
+	"github.com/quailyquaily/mistermorph/internal/chattrace"
 	"github.com/quailyquaily/mistermorph/internal/dbmetrics"
 	"github.com/quailyquaily/mistermorph/internal/personastore"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
@@ -275,6 +276,8 @@ type TaskTopicRoutes struct {
 	// /tasks/{id} adds them to the running task's result, so a client that polls rather than
 	// streams can still answer them. nil when the runtime has none.
 	LiveResult func(taskID string) map[string]any
+	// LiveTrace is read only for agent inspection, never for a task listing.
+	LiveTrace func(taskID string) *chattrace.Snapshot
 	// AnswerElevation answers an approval card of a running task; nil when the runtime asks no
 	// client to approve.
 	AnswerElevation AnswerElevationFunc

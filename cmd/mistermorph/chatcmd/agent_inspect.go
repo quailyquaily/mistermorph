@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/chattrace"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
@@ -52,10 +53,7 @@ func (s *chatAgentStore) HandleEvent(ctx context.Context, event agent.Event) {
 func (s *chatAgentStore) handleEventAt(ctx context.Context, event agent.Event, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	id := event.RunID
-	if event.Kind == agent.EventKindSubtaskStart || event.Kind == agent.EventKindSubtaskDone {
-		id = event.TaskID
-	}
+	id := chattrace.EventRunID(event)
 	if id == "" {
 		return
 	}

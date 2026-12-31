@@ -91,7 +91,16 @@ const (
 	consoleApprovalShutdownComment = "console runtime closed before approval decision"
 )
 
+// Older queued jobs and resumed approvals only carry the saved history text.
+func (j consoleLocalTaskJob) operation() chatcommands.TaskOperation {
+	if j.Operation.Kind != chatcommands.Prompt {
+		return j.Operation
+	}
+	return chatcommands.ParseTaskOperation(j.Task)
+}
+
 type consoleLocalTaskJob struct {
+	Operation       chatcommands.TaskOperation
 	TaskID          string
 	ConversationKey string
 	TopicID         string
@@ -896,10 +905,9 @@ const consoleIncognitoTopicTitle = "Incognito"
 // resolveConsoleAdmittedRoute picks the model a task runs on as it is accepted. An incognito
 // topic's task (privacy) runs on the `privacy` route, which is the default profile while unset;
 // a profile the person picked still wins, and `/think` keeps its reasoning effort.
-func resolveConsoleAdmittedRoute(generation *consoleLocalRuntimeGeneration, task string, requestedModel string, requestedProfile string, selectionKey string, privacy bool) (llmutil.ResolvedRoute, string, error) {
+func resolveConsoleAdmittedRoute(generation *consoleLocalRuntimeGeneration, thinkTask bool, requestedModel string, requestedProfile string, selectionKey string, privacy bool) (llmutil.ResolvedRoute, string, error) {
 	requestedModel = strings.TrimSpace(requestedModel)
 	requestedProfile = strings.TrimSpace(requestedProfile)
-	_, thinkTask := chatcommands.ExtractThinkTask(task)
 	if generation == nil {
 		return llmutil.ResolvedRoute{}, "", fmt.Errorf("console runtime generation is not initialized")
 	}
@@ -1617,6 +1625,10 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			},
 			// Its questions and approval cards, for a Console that polls rather than streams.
 			LiveResult: r.liveTaskResult,
+			LiveTrace: func(taskID string) *chattrace.Snapshot {
+				frame, _ := r.streamHub.Latest(taskID)
+				return frame.Trace
+			},
 			TopicMetadata: func(ctx context.Context, topicID string) (daemonruntime.TopicMetadata, error) {
 				return r.topicMetadataForTopic(ctx, topicID, paths.TopicContextPath, defaultWorkspaceDir)
 			},
@@ -1939,21 +1951,40 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 		// A message for a child goes to it as written: never a command, a new task or the parent.
 		return r.steerConsoleChild(task, strings.TrimSpace(req.TopicID), childID, len(req.FileReferences) > 0)
 	}
-	command, _ := chatcommands.ParseCommand(task)
-	command = chatcommands.NormalizeCommand(command)
-	contextCompactionOnly := chatcommands.IsContextCompactCommand(task)
+	op := req.Operation
+	if req.Think {
+		op = chatcommands.TaskOperation{Kind: chatcommands.Think, Input: task}
+	}
+	// Parse text only at the command boundary. A structured operation already
+	// has a meaning, even when its prompt starts with another command.
+	var command string
+	if op.Kind == chatcommands.Prompt {
+		op = chatcommands.ParseTaskOperation(task)
+		word, _ := chatcommands.ParseCommand(task)
+		command = chatcommands.NormalizeCommand(word)
+		if !isDirectCoder && command == "/init" && op.Kind == chatcommands.Prompt {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("usage: /init [--force]")
+		}
+	} else {
+		task = op.HistoryText()
+	}
+	if op.Kind == chatcommands.Think && op.Input == "" {
+		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("missing task for think")
+	}
+	if op.Kind == chatcommands.Compact && topicID == "" {
+		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("topic_id is required for /compact")
+	}
 	if isDirectCoder {
-		if normalized := command; normalized == "/workspace" {
+		switch {
+		case command == "/workspace":
 			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest(consoleCoderTopicWorkspaceFixed)
-		} else if contextCompactionOnly {
+		case op.Kind == chatcommands.Compact:
 			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("context compaction is managed by the coding CLI in a direct coder topic")
+		case req.Operation.Kind == chatcommands.Init || req.Operation.Kind == chatcommands.ForceInit:
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("workspace init is unavailable in direct coder topics")
 		}
 	}
-	if len(req.FileReferences) == 0 && !isDirectCoder {
-		if resp, handled, err := r.handleConsoleRuntimeCommand(generation, req, timeout, trigger); handled {
-			return resp, err
-		}
-	} else if len(req.FileReferences) == 0 && isDirectCoder && command == "/stop" {
+	if len(req.FileReferences) == 0 && op.Kind == chatcommands.Prompt && (!isDirectCoder || command == "/stop") {
 		if resp, handled, err := r.handleConsoleRuntimeCommand(generation, req, timeout, trigger); handled {
 			return resp, err
 		}
@@ -1984,7 +2015,7 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	// A canvas action is a task of its own, with its own prompt: it is never added to a run in
 	// progress, where it would arrive as the person's words.
 	canvasAction := trigger.Source == plugins.CanvasTriggerSource
-	if !isDirectCoder && !canvasAction && !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && len(req.FileReferences) == 0 {
+	if !isDirectCoder && !canvasAction && !hasJobReferences && op.Kind == chatcommands.Prompt && len(req.FileReferences) == 0 {
 		if result := r.trySteerConsoleRunForReply(task, strings.TrimSpace(req.TopicID)); result.Found {
 			resp, err := r.submitSteerTask(
 				generation,
@@ -2015,6 +2046,7 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 		req.FileReferences,
 		trigger,
 		acceptTaskOptions{
+			operation:            op,
 			coder:                reqCoder,
 			coderBypassApprovals: req.CoderBypassApprovals,
 			startedFrom:          reqStartedFrom,
@@ -3002,7 +3034,7 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	contextCheckpoint := latestContextCheckpoint
 	contextCompactionMeta := cloneConsoleArgs(latestContextCompactionMeta)
 	progressMu.Unlock()
-	if contextCheckpoint == "" && runErr == nil && chatcommands.IsContextCompactCommand(job.Task) &&
+	if contextCheckpoint == "" && runErr == nil && job.operation().Kind == chatcommands.Compact &&
 		job.Generation != nil && job.Generation.bundle != nil && job.Generation.bundle.taskRuntime != nil {
 		isIncognito := false
 		if topic, exists := r.store.GetTopic(strings.TrimSpace(job.TopicID)); exists && topic != nil && topic.Incognito {
@@ -3256,9 +3288,8 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	}
 	job.FileReferences = validatedFileReferences
 	task := strings.TrimSpace(job.Task)
-	command, commandArgs := chatcommands.ParseCommand(task)
-	command = chatcommands.NormalizeCommand(command)
-	if chatcommands.IsClearCommand(command) {
+	op := job.operation()
+	if op.Kind == chatcommands.Clear {
 		for _, pending := range r.store.List(daemonruntime.TaskListOptions{TopicID: job.TopicID, Status: daemonruntime.TaskPending, Limit: 200}) {
 			if pending.ApprovalRequestID != "" {
 				return nil, nil, fmt.Errorf("resolve the pending approval before resetting this conversation")
@@ -3277,17 +3308,14 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		r.resetTopicSkillExtractionOnClear(ctx, generation, job.TopicID, job.TaskID)
 		return &agent.Final{Output: "Session reset."}, nil, nil
 	}
-	projectGuide := command == "/init"
+	projectGuide := op.Kind == chatcommands.Init || op.Kind == chatcommands.ForceInit
 	guidePath := ""
 	if projectGuide {
 		if strings.TrimSpace(job.WorkspaceDir) == "" {
 			return nil, nil, fmt.Errorf("attach a workspace before using %s", task)
 		}
 		guidePath = filepath.Join(job.WorkspaceDir, "AGENTS.md")
-		if commandArgs != "" && commandArgs != "--force" {
-			return nil, nil, fmt.Errorf("usage: /init [--force]")
-		}
-		if commandArgs == "" {
+		if op.Kind == chatcommands.Init {
 			content, err := os.ReadFile(guidePath)
 			if err == nil {
 				return &agent.Final{Output: "--- AGENTS.md ---\n" + string(content)}, nil, nil
@@ -3300,8 +3328,8 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	}
 	routePurpose := ""
 	reasoningEffort := ""
-	if thinkTask, ok := chatcommands.ExtractThinkTask(task); ok {
-		task = strings.TrimSpace(thinkTask)
+	if op.Kind == chatcommands.Think {
+		task = op.Input
 		job.Task = task
 		routePurpose = llmutil.RoutePurposeThink
 		reasoningEffort = llmutil.ReasoningEffortXHigh
@@ -3544,6 +3572,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		imageToolScope = "console:" + strings.TrimSpace(job.TopicID)
 	}
 	runReq := taskruntime.RunRequest{
+		Operation:               op.Kind,
 		CoderConversation:       conversationKey,
 		CoderCanAsk:             true,
 		Task:                    task,

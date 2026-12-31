@@ -34,7 +34,7 @@ Terminal chat uses the same UI for both local and remote Console execution—sha
 | `/stop` | Stop the active turn (finish or stop the current turn before switching topics, clearing context, or changing workspace). |
 | `/approve`, `/deny` | Approve or reject a pending tool call. |
 | `/model` | Use ↑/↓ and Enter to choose a profile or Automatic. Esc cancels. |
-| `/clear` | Clear the topic's model context while preserving shared chat history. |
+| `/clear` | Reset context. When connected to Console, this also deletes finished messages in the topic. |
 | `/init`, `/init --force` | Create `AGENTS.md` in the local workspace (or display it if present); `/init --force` regenerates it. |
 | `/agents [<id>]` | Open the subagent picker or inspect a specific child run (`/agent` and `/subagents` are aliases). |
 | `/steer <id> <message>` | Send a steering message to a running subagent. |

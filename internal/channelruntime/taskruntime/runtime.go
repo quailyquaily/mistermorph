@@ -157,6 +157,8 @@ type Runtime struct {
 type PromptAugmentFunc func(spec *agent.PromptSpec, reg *tools.Registry)
 
 type RunRequest struct {
+	// When the caller has already parsed a queued operation, its prompt is literal.
+	Operation chatcommands.OperationKind
 	// CoderConversation keeps the coder sessions for this Console conversation between runs.
 	// Empty scopes them to the run.
 	CoderConversation string
@@ -509,7 +511,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 	}
 	defer prepared.close()
 
-	contextCompactionOnly := chatcommands.IsContextCompactCommand(prepared.task)
+	contextCompactionOnly := req.Operation == chatcommands.Compact || (req.Operation == chatcommands.Prompt && chatcommands.IsContextCompactCommand(prepared.task))
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == "" {
 		if scope, ok := topiccontext.ScopeFromContext(ctx); ok {
@@ -611,7 +613,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	routePurpose := strings.ToLower(strings.TrimSpace(req.RoutePurpose))
 	reasoningEffort := strings.TrimSpace(req.ReasoningEffortOverride)
-	if thinkTask, ok := chatcommands.ExtractThinkTask(task); ok {
+	if thinkTask, ok := chatcommands.ExtractThinkTask(task); req.Operation == chatcommands.Prompt && ok {
 		task = thinkTask
 		routePurpose = llmutil.RoutePurposeThink
 		reasoningEffort = llmutil.ReasoningEffortXHigh

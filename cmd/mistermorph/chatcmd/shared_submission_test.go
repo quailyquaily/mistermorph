@@ -31,22 +31,28 @@ func TestSharedSubmissionWaitsForAcknowledgementBeforeResending(t *testing.T) {
 }
 
 func TestSharedCommandFailurePreservesInputAndHistory(t *testing.T) {
-	for _, tt := range []struct{ input, task string }{
-		{"/think explain this", "/think explain this"},
-		{"/skills", "/skills"},
-		{"/context", "/context"},
-		{"/compact", "/compact"},
-		{"/clear", "/clear"},
-		{"/init", "/init"},
-		{"/init --force", "/init --force"},
-		{"/CLEAR ignored-argument", "/clear"},
-		{"/SkIlLs", "/skills"},
-		{"/think@assistant Keep Case", "/think Keep Case"},
+	for _, tt := range []struct {
+		input, path, task string
+		think, force      bool
+	}{
+		{"/think explain this", "/tasks", "explain this", true, false},
+		{"/skills", "/tasks", "/skills", false, false},
+		{"/context", "/tasks", "/context", false, false},
+		{"/compact", "/topics/existing/compact", "", false, false},
+		{"/clear", "/topics/existing/clear", "", false, false},
+		{"/init", "/workspace/init", "", false, false},
+		{"/init --force", "/workspace/init", "", false, true},
+		{"/CLEAR ignored-argument", "/topics/existing/clear", "", false, false},
+		{"/SkIlLs", "/tasks", "/skills", false, false},
+		{"/think@assistant Keep Case", "/tasks", "Keep Case", true, false},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
-			var submitted daemonruntime.SubmitTaskRequest
+			var submitted struct {
+				daemonruntime.SubmitTaskRequest
+				Force bool
+			}
 			m := remoteTestModel(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.URL.Path != "/runtime/tasks" {
+				if r.Method != http.MethodPost || r.URL.Path != "/runtime"+tt.path {
 					t.Errorf("unexpected command request: %s %s", r.Method, r.URL.Path)
 				}
 				if err := json.NewDecoder(r.Body).Decode(&submitted); err != nil {
@@ -58,7 +64,7 @@ func TestSharedCommandFailurePreservesInputAndHistory(t *testing.T) {
 			m.textarea.SetValue(tt.input)
 			cmd := m.submitInput(tt.input)
 			m.Update(remoteSubmissionResult(t, cmd))
-			if submitted.Task != tt.task || submitted.TopicID != "existing" {
+			if submitted.Task != tt.task || submitted.Think != tt.think || submitted.Force != tt.force || (tt.path == "/tasks" || tt.path == "/workspace/init") && submitted.TopicID != "existing" {
 				t.Fatalf("command submission = %+v, want task %q in existing topic", submitted, tt.task)
 			}
 			if m.textarea.Value() != tt.input {

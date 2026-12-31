@@ -50,7 +50,7 @@ func (r *consoleLocalRuntime) writeSteerReply(ctx context.Context, req runtimeco
 			incognito = r.store.TopicIncognito(target.TopicID)
 		}
 	}
-	route, model, err := resolveConsoleAdmittedRoute(generation, "", model, profile, req.TaskID, incognito)
+	route, model, err := resolveConsoleAdmittedRoute(generation, false, model, profile, req.TaskID, incognito)
 	if err != nil {
 		return "", err
 	}

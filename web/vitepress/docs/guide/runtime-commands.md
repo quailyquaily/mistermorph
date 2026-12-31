@@ -32,7 +32,8 @@ While a task is running, sending an ordinary non-command message steers the acti
 
 Available in CLI chat, Web Console, Telegram, Mixin, Discord, WeChat, WhatsApp, and Bluesky / X direct messages:
 
-- In **CLI chat and Web Console**, `/clear` resets the topic's model context and compaction checkpoint (and clears `tool_search` discoveries) while **preserving** the saved conversation history in Web Console.
+- In **local CLI chat**, `/clear` resets context and the compaction checkpoint.
+- In **Web Console and remote CLI chat**, `/clear` also **deletes finished messages** from the topic. The workspace and topic remain.
 - On **chat channels**, `/clear` resets conversation history, sticky skills, and checkpoint state for that chat.
 
 ## CLI Chat Commands (`morph` / `morph chat`)

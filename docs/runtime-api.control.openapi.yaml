@@ -182,6 +182,151 @@ paths:
         pending requires an approval decision. HTTP 200 reports successful lookup, not successful execution;
         inspect status and error. Console normally places the answer at result.final.output. WebSocket
         previews do not replace this result.
+  /tasks/{task_id}/agents:
+    get:
+      operationId: listTaskAgents
+      tags: [Tasks]
+      summary: List retained subagents
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Retained subagent data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAgentList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tasks/{task_id}/agents/{agent_id}:
+    get:
+      operationId: getTaskAgent
+      tags: [Tasks]
+      summary: Inspect one subagent by its exact ID
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1}
+      - name: agent_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Retained subagent data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAgent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /topics/{topic_id}/clear:
+    post:
+      operationId: clearTopic
+      tags: [Tasks]
+      summary: Console only. Delete finished messages and reset the session and checkpoint
+      parameters:
+      - name: topic_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopicOperationRequest'
+      responses:
+        '200':
+          description: Task submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitTaskResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /topics/{topic_id}/compact:
+    post:
+      operationId: compactTopic
+      tags: [Tasks]
+      summary: Console only. Compact older turns into a checkpoint
+      parameters:
+      - name: topic_id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopicOperationRequest'
+      responses:
+        '200':
+          description: Task submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitTaskResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /workspace/init:
+    post:
+      operationId: initWorkspace
+      tags: [Tasks]
+      summary: Console only. Read or generate AGENTS.md in the server workspace
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceInitRequest'
+      responses:
+        '200':
+          description: Task submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitTaskResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /tasks/{task_id}/stop:
     post:
       operationId: stopTask
@@ -741,10 +886,51 @@ components:
       properties:
         id:
           type: string
+        job_id:
+          type: string
+          description: The job whose runs the topic holds (a TODO item's topic, _cron_<job id>); absent
+            for any other topic. The topic's id, the job's id and each run's task id are separate. Topics
+            recorded before this field existed get it from their _cron_ id.
         title:
           type: string
         icon:
           type: string
+        avatar:
+          type: object
+          description: Who works in the topic, the agent's avatar there (docs/arch/agents.md). The runtime draws
+            it when the topic comes into being, from the set the avatars take (avatars.name_set), with a
+            name no other topic's avatar has while one is left; a topic recorded before avatars gets a
+            rare name its id gives. The Console puts the name into words in its own language (the rare
+            "frost" and "fox" are "Frost Fox", 霜狐, 霜の狐).
+          required: [profile_image_index]
+          properties:
+            name_set:
+              type: string
+              enum: [scientists, musicians, artists, rare]
+            name_index:
+              type: integer
+              minimum: 0
+              description: The name's index in its set's pool.
+            prefix:
+              type: string
+              description: A rare name's first part; an avatar recorded before name sets has its parts alone.
+            core:
+              type: string
+              description: A rare name's second part.
+            role_set:
+              type: string
+              description: The role set the avatar took its role from (avatars.role_set at the time), for an avatar with a role in place of a name. Then name_set, name_index, prefix and core are absent.
+            role:
+              type: string
+              description: The id of the avatar's role in that set.
+            name:
+              type: string
+              description: The name an avatar with a role goes by, as recorded and shown in every language; the role's name, or "Builder-2" for a second one at work at the same time.
+            profile_image_index:
+              type: integer
+              minimum: 0
+              maximum: 6
+              description: One of the Morph logo's seven colourways, as a worker's profile image is.
         title_customized:
           type: boolean
         tags:
@@ -782,17 +968,76 @@ components:
         title:
           type: string
       x-source: internal/daemonruntime/types.go:CreateTopicRequest
+    TopicOperationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        model: {type: string}
+        llm_profile: {type: string}
+        timeout: {type: string}
+        trigger:
+          $ref: '#/components/schemas/TaskTrigger'
+    WorkspaceInitRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        topic_id: {type: string}
+        workspace_dir: {type: string}
+        force:
+          type: boolean
+          default: false
+          description: Regenerate and overwrite an existing AGENTS.md file.
+        model: {type: string}
+        llm_profile: {type: string}
+        timeout: {type: string}
+        trigger:
+          $ref: '#/components/schemas/TaskTrigger'
+    TaskAgentList:
+      type: object
+      required: [items, omitted]
+      properties:
+        omitted:
+          type: integer
+          description: Number of discarded trace entries across the entire task.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskAgent'
+    TaskAgent:
+      type: object
+      required: [id, status]
+      properties:
+        id: {type: string}
+        parent_id: {type: string}
+        worker: {type: object}
+        mode: {type: string}
+        task: {type: string}
+        model: {type: string}
+        status: {type: string}
+        step: {type: integer}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        summary: {type: string}
+        error: {type: string}
+        entries:
+          type: array
+          description: Retained events for this child on detail requests.
+          items:
+            $ref: '#/components/schemas/TraceEntry'
     SubmitTaskRequest:
       type: object
       properties:
+        think:
+          type: boolean
+          default: false
+          description: Console only. Use the think route with a literal prompt. Incompatible with steer_target_child_id.
         task:
           type: string
           minLength: 1
           description: Nonblank task text, or a supported runtime slash command.
         model:
           type: string
-          description: Runtime-specific model override. For persistent Console profile selection use the
-            /models command in task text.
+          description: Runtime-specific model override.
         llm_profile:
           type: string
           description: Configured LLM profile for this submission; accepted behavior depends on the runtime.

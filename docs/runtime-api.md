@@ -73,9 +73,25 @@ Poll `GET /tasks/{task_id}` for completion. Execution failures still return HTTP
       -H 'Content-Type: application/json' --data-binary @-
   ```
 - **In-flight steering (Console):** Submitting plain text (without file attachments or slash commands) to a topic that already has an active run routes the text as steering input to that run—there is no separate steer endpoint. `POST /tasks` returns a separate task record that stays `running` while the model drafts an acknowledgment from the active task's context and progress, then completes `done` with that reply (or an explanation if the run was already finishing/stopping or the steer queue was full). When `steer_target_task_id` is present, continue tracking that target task for the primary outcome.
-- **Slash commands:** Pass slash commands in the `task` field (`GET /commands` lists common suggestions; support varies by runtime). For example, Console supports `/context` and `/clear` (resets LLM context while keeping visible history).
+- **Slash commands** remain available in `task`. `GET /commands` lists suggestions for the composer. The Console also accepts the structured operations below.
+- **Thinking** uses `POST /tasks` with `{"topic_id":"…","task":"Compare the two designs","think":true}`. This queues a separate task with the same routing and reasoning effort as `/think`. The prompt is literal, even if it begins with a slash. Omit `steer_target_child_id` when using this option.
 - **Editing an earlier message (`POST /tasks/{task_id}/replace`, Console):** Body `{"task": "...", "topic_id": "..."}` permanently deletes the target message and all subsequent tasks in that topic (preserving any file references attached to the replaced message) and starts a fresh task from prior history. Returns standard submission fields plus `replaced_task_id` and `removed_task_ids`. Refusals leave history untouched: `409` if any task in the topic is `queued`, `running`, or `pending`; `404` if the message is absent (or on runtimes without message editing); `400` for slash commands or reserved topics.
 - **Retry & disconnect semantics:** Submissions do not support idempotency keys—if a network drop occurs mid-`POST`, inspect `GET /topics` and `GET /tasks` before retrying. Closing an HTTP connection or WebSocket never cancels accepted tasks.
+
+### Console task operations
+
+The POST routes below use the same topic queue as chat commands. HTTP 200 returns a task ID. Poll `GET /tasks/{task_id}` for the outcome. An empty request body is valid. Optional JSON fields are `model`, `llm_profile`, `timeout` and `trigger`.
+
+| Method and path | Behavior |
+|---|---|
+| `POST /topics/{topic_id}/clear` | **Deletes finished messages** in the topic, resets the session and clears its checkpoint. Keeps the topic and workspace. |
+| `POST /topics/{topic_id}/compact` | Summarizes earlier turns into a checkpoint. Direct coding CLI topics manage their own compaction. |
+| `POST /workspace/init` | Accepts `topic_id`, `workspace_dir` and `force`. Reads the existing AGENTS.md or generates it if missing. With `force: true` it regenerates and overwrites the file. Paths refer to the server. Omitting the topic ID starts a topic. |
+| `GET /tasks/{task_id}/agents` | Lists child runs in spawn order as `items`. `omitted` counts discarded trace entries. |
+| `GET /tasks/{task_id}/agents/{agent_id}` | Returns one child and its retained `entries`. Use the exact `id` from the list. Unknown tasks and children return 404. |
+
+Agent inspection uses the live trace during a run and the saved trace afterwards. The trace is bounded. A task with no retained children returns an empty list.
+
 
 ## Pagination, cancellation and approval
 

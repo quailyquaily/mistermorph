@@ -287,9 +287,8 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	}
 
 	taskText := strings.TrimSpace(job.Task)
-	cmdWord, _ := chatcommands.ParseCommand(taskText)
-	normalizedCmd := chatcommands.NormalizeCommand(cmdWord)
-	if chatcommands.IsClearCommand(normalizedCmd) {
+	op := job.operation()
+	if op.Kind == chatcommands.Clear {
 		r.coderSessions.Reset(directCoderTopicScope(job.TopicID))
 		if current := r.topicCoderOf(job.TopicID); current != nil && current.SessionID != "" {
 			if _, err := r.store.UpdateTopicCoder(job.TopicID, func(c *daemonruntime.TopicCoder) error {
@@ -305,8 +304,8 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 		r.clearTopicRecaps(job.TopicID)
 		return &agent.Final{Output: "Session reset."}, nil, nil
 	}
-	if thinkTask, ok := chatcommands.ExtractThinkTask(taskText); ok {
-		taskText = strings.TrimSpace(thinkTask)
+	if op.Kind == chatcommands.Think {
+		taskText = op.Input
 	}
 	if taskText == "" {
 		return nil, nil, fmt.Errorf("empty console task")
