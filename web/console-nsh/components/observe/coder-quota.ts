@@ -43,7 +43,7 @@ export interface CoderQuotaPayload {
   errors: Record<string, string>;
   /**
    * Why a coder has no quota to read, after a refresh: not a failed read (Grok Build without a
-   * sign-in, or with limits its team manages).
+   * sign-in, or with limits its team manages; Muse Code, whose allowance is not read yet).
    */
   notes: Record<string, string>;
   /** The Console used one reading for an explicitly opted-in Grok Build quota pool. */
@@ -59,6 +59,7 @@ export const CODERS = [
   { backend: "agy", title: "Antigravity CLI" },
   { backend: "grok", title: "Grok Build" },
   { backend: "copilot", title: "GitHub Copilot" },
+  { backend: "muse", title: "Muse Code" },
 ] as const;
 
 /** A response as the block reads it: missing or odd fields made empty. */

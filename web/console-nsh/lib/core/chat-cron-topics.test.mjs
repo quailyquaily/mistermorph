@@ -73,8 +73,12 @@ test("direct-coder jobs display the coding CLI name on active and gone cron topi
     tasks: [
       { id: "job-claude", coder: "claude" },
       { id: "job-codex", coder: "CODEX" },
+      { id: "job-copilot", coder: "copilot" },
+      { id: "job-muse", coder: "muse" },
     ],
   });
+  assert.equal(cronTopicModelText(models, { id: "_cron_job-copilot", job_id: "job-copilot" }), "GitHub Copilot CLI");
+  assert.equal(cronTopicModelText(models, { id: "_cron_job-muse", job_id: "job-muse" }), "Muse Code");
   assert.equal(cronTopicModelText(models, { id: "_cron_job-claude", job_id: "job-claude" }), "Claude Code");
   assert.equal(cronTopicModelText(models, { id: "_cron_job-codex", job_id: "job-codex" }), "Codex");
   const goneCoder = { id: "_cron_job-once", job_id: "job-once", llm_provider: "", llm_model: "Claude Code" };

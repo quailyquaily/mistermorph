@@ -196,3 +196,19 @@ test("copilot workers normalize and render GitHub Copilot's circular LogoMark", 
   expect(meta?.title).toBe("GitHub Copilot");
   expect(Boolean(meta?.logo)).toBe(true);
 });
+
+test("muse workers normalize and take Muse Code's name and maker's mark", async () => {
+  const { normalizeWorkerCoder } = await import("../lib/core/worker-identity.js");
+  const { coderMeta, coderMetaByTitleOrBackend, coderBackendOfProfileValue, coderProfileValue } = await import("../lib/coderTopics");
+  expect(normalizeWorkerCoder("muse")).toBe("muse");
+  expect(normalizeWorkerCoder(" MUSE ")).toBe("muse");
+  expect(normalizeWorkerCoder("muse-code")).toBe("");
+  expect(coderBackendOfProfileValue("coder:muse")).toBe("muse");
+  expect(coderProfileValue("muse")).toBe("coder:muse");
+  const meta = coderMeta("muse");
+  expect(meta?.backend).toBe("muse");
+  expect(meta?.title).toBe("Muse Code");
+  expect(Boolean(meta?.logo)).toBe(true);
+  expect(meta?.logo).not.toBe(coderMeta("copilot")?.logo);
+  expect(coderMetaByTitleOrBackend("Muse Code")?.backend).toBe("muse");
+});

@@ -60,6 +60,8 @@ const CODER_TITLES = {
   claude: "Claude Code",
   agy: "Antigravity CLI",
   grok: "Grok Build",
+  copilot: "GitHub Copilot CLI",
+  muse: "Muse Code",
 };
 
 // The model each TODO item runs with, by its job ID, from GET /todo/tasks: the item's own

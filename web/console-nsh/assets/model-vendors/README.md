@@ -72,6 +72,7 @@
 - `meta.svg`
   - Source: `https://lobehub.com/icons/metaai`
   - Downloaded from: `https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/metaai-color.svg` (2026-12-09)
+  - Also the maker's mark of the Muse Code coder (`muse`, Meta's coding CLI) on the Coding agents page and in the coder pickers.
   - The Meta AI mark (a ring of petals, in colour), which replaces the Meta company symbol here. `meta.ai` refuses automated requests, so the file was not compared with the site's own.
 - `typesafe.svg`
   - 来源：`https://typesafe.ai/`

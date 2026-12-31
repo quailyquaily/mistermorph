@@ -1,8 +1,9 @@
 // Direct-coder topics (FT308): Console conversations bound directly to a local coding CLI
-// (Codex, Claude Code, Antigravity CLI, Grok Build, or GitHub Copilot) without outer Morph LLM turns.
+// (Codex, Claude Code, Antigravity CLI, Grok Build, GitHub Copilot, or Muse Code) without outer Morph LLM turns.
 import claudeLogo from "../assets/model-vendors/claude.svg";
 import copilotLogo from "../assets/model-vendors/copilot.svg";
 import geminiLogo from "../assets/model-vendors/gemini.png";
+import metaLogo from "../assets/model-vendors/meta.svg";
 import openaiLogo from "../assets/model-vendors/openai.svg";
 import xaiLogo from "../assets/model-vendors/xai.svg";
 import { CODERS } from "../components/observe/coder-quota";
@@ -30,6 +31,7 @@ const LOGOS: Record<CoderBackend, any> = {
   agy: geminiLogo,
   grok: xaiLogo,
   copilot: copilotLogo,
+  muse: metaLogo,
 };
 
 export function coderMeta(raw: unknown): CoderMeta | null {
