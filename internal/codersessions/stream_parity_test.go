@@ -742,3 +742,75 @@ func TestCodexIDLessDeltaAfterCompletedMessage(t *testing.T) {
 		t.Fatalf("out=%q deltas=%q, want %q", out, deltas.String(), want)
 	}
 }
+
+// Muse Code and GitHub Copilot CLI speak the same ACP session updates through the shared stream
+// code: the same updates must give the same events, notes, steps and text, byte for byte, with
+// and without a stream consumer.
+func TestMuseStreamParityWithCopilot(t *testing.T) {
+	type capture struct {
+		Out    string
+		Events []Event
+		Notes  []string
+		Steps  []string
+	}
+	run := func(t *testing.T, req Request, stream bool) []byte {
+		t.Helper()
+		var sessions Sessions
+		defer sessions.Close()
+		var got capture
+		req.Task = "stream-rich"
+		req.BypassApprovals = true
+		if stream {
+			req.Stream = func(ev Event) { got.Events = append(got.Events, ev) }
+		}
+		req.Note = func(s string) { got.Notes = append(got.Notes, s) }
+		req.Progress = func(s string) { got.Steps = append(got.Steps, s) }
+		out, err := sessions.Run(context.Background(), "parity", req)
+		if err != nil {
+			t.Fatalf("%s Run() error = %v", req.Backend, err)
+		}
+		got.Out = out
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	for _, stream := range []bool{true, false} {
+		name := "stream"
+		if !stream {
+			name = "no stream"
+		}
+		t.Run(name, func(t *testing.T) {
+			copilot := run(t, Request{Backend: "copilot", Command: os.Args[0], CWD: t.TempDir(), Env: copilotTestEnv(t)}, stream)
+			muse := run(t, museRequest(t, ""), stream)
+			if string(muse) != string(copilot) {
+				t.Fatalf("muse and copilot differ:\n muse    %s\n copilot %s", muse, copilot)
+			}
+			var got capture
+			if err := json.Unmarshal(muse, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Out != "Checking files.\n\nAll tests pass." {
+				t.Fatalf("out = %q", got.Out)
+			}
+			if !stream {
+				return
+			}
+			var text strings.Builder
+			kinds := map[EventKind]int{}
+			for _, ev := range got.Events {
+				kinds[ev.Kind]++
+				if ev.Kind == EventTextDelta {
+					text.WriteString(ev.Text)
+				}
+			}
+			if text.String() != got.Out {
+				t.Fatalf("streamed text %q != output %q", text.String(), got.Out)
+			}
+			if kinds[EventThinkingDelta] != 1 || kinds[EventPlan] != 1 || kinds[EventToolCall] != 1 || kinds[EventToolResult] != 1 {
+				t.Fatalf("event kinds = %v", kinds)
+			}
+		})
+	}
+}

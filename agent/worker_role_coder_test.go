@@ -36,6 +36,8 @@ func TestRoleProfileCoder(t *testing.T) {
 		{"coder:agy", "agy", true},
 		{"coder:grok", "grok", true},
 		{"coder:copilot", "copilot", true},
+		{"coder:muse", "muse", true},
+		{"coder:muse-code", "", true},
 		{"  Coder: CODEX ", "codex", true},
 		{"coder:cobol", "", true},
 		{"coder:", "", true},

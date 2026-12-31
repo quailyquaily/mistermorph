@@ -19,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/textutil"
 )
@@ -120,7 +121,7 @@ type CoderQuota struct {
 
 // CoderTurnRequest configures one direct passthrough turn against a local coding CLI.
 type CoderTurnRequest struct {
-	// Backend selects the CLI: "codex", "claude", "agy", "grok", or "copilot".
+	// Backend selects the CLI: "codex", "claude", "agy", "grok", "copilot", or "muse".
 	Backend string
 	// Prompt is the user prompt sent directly to the CLI.
 	Prompt string
@@ -183,7 +184,7 @@ func (rt *Runtime) ResetCoderSession(topicID string) {
 	rt.coderSessions.Reset(scope)
 }
 
-// RunCoderTurn drives a local coding CLI (codex, claude, agy, grok, copilot) directly without invoking
+// RunCoderTurn drives a local coding CLI (codex, claude, agy, grok, copilot, muse) directly without invoking
 // agent.Engine or any outer LLM client, reusing the runtime's persistent sessions per (TopicID, Backend).
 func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (CoderTurnResult, error) {
 	if err := rt.Err(); err != nil {
@@ -194,7 +195,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 	}
 	backend := strings.ToLower(strings.TrimSpace(req.Backend))
 	switch backend {
-	case coderusage.BackendCodex, coderusage.BackendClaude, coderusage.BackendAgy, coderusage.BackendGrok, coderusage.BackendCopilot:
+	case coderusage.BackendCodex, coderusage.BackendClaude, coderusage.BackendAgy, coderusage.BackendGrok, coderusage.BackendCopilot, coderusage.BackendMuse:
 	case "":
 		return CoderTurnResult{}, fmt.Errorf("coder backend is required")
 	default:
@@ -340,6 +341,9 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 			if read, err := coderusage.ReadCopilotQuota(context.WithoutCancel(ctx), command, env); err == nil {
 				usageQuota = &read
 			}
+		case coderusage.BackendMuse:
+			// No quota is read after a Muse Code run: its allowance is not read
+			// (coderusage.ReadMuseQuota says why), so there is nothing to ask for.
 		}
 	}
 	result.Output = output
@@ -821,7 +825,7 @@ func resolveCoderCommandForOS(name string, env []string, goos string) (string, e
 			}
 		}
 	}
-	return "", fmt.Errorf("%s executable not found in PATH", name)
+	return "", shellenv.MissingCoderError(name)
 }
 
 func coderExecutableNames(command, goos, pathExt string) []string {

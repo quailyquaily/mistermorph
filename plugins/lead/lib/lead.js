@@ -36,7 +36,7 @@ export const LIMITS = {
 
 export const TIMES = { sweepMs: 1000 };
 
-export const CODERS = ["claude", "codex", "agy", "grok", "copilot"];
+export const CODERS = ["claude", "codex", "agy", "grok", "copilot", "muse"];
 export const FORMATIONS = ["pincer", "relay", "race"];
 export const KINDS = ["engineer", "reviewer"];
 
@@ -480,7 +480,7 @@ function identity(coder, profile) {
  * agent's own engine. A reviewer that names nothing is paired with a backend other than
  * Engineer #1's, the first that differs of: the plugin's `reviewer_coder`, its
  * `reviewer_model_profile`, the coding CLIs the scan found installed (in the order claude, codex,
- * agy, grok, copilot), the agent's own engine. When none differs, the reviewer runs on the same
+ * agy, grok, copilot, muse), the agent's own engine. When none differs, the reviewer runs on the same
  * backend and `paired` is false.
  */
 export function pickBackend(op, kind, args, config) {

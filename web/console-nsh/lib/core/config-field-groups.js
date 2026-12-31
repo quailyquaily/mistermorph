@@ -200,6 +200,7 @@ export const TOOL_ADVANCED_CONFIG_GROUPS = {
       { path: "tools.coder.bypass_approvals.agy", label: "Antigravity skip permissions", type: "bool", note: "Runs every tool without asking." },
       { path: "tools.coder.bypass_approvals.grok", label: "Grok Build always approve", type: "bool", note: "Runs every tool and approves its plans without asking." },
       { path: "tools.coder.bypass_approvals.copilot", label: "GitHub Copilot allow all", type: "bool", note: "Runs every tool without asking (--allow-all)." },
+      { path: "tools.coder.bypass_approvals.muse", label: "Muse Code allow all", type: "bool", note: "Runs every action without asking (the session's allow-all mode)." },
     ],
   }],
   plan_create: [{

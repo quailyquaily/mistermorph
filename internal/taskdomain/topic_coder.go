@@ -11,6 +11,7 @@ const (
 	TopicCoderAgy     = "agy"
 	TopicCoderGrok    = "grok"
 	TopicCoderCopilot = "copilot"
+	TopicCoderMuse    = "muse"
 )
 
 // TopicCoder binds a topic directly to a local coding CLI session so turns go straight
@@ -38,6 +39,8 @@ func ValidTopicCoderBackend(raw string) (string, bool) {
 		return TopicCoderGrok, true
 	case TopicCoderCopilot:
 		return TopicCoderCopilot, true
+	case TopicCoderMuse:
+		return TopicCoderMuse, true
 	default:
 		return "", false
 	}

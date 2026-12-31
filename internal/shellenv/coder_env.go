@@ -24,7 +24,7 @@ type ConfigReader interface {
 }
 
 // CoderEnv builds the environment the runtime starts Codex, Claude Code, the Antigravity CLI
-// (agy) and Grok Build (grok) in, and finds them in it: the shell tool's environment (BashEnv; PowerShellEnv on Windows) and nothing else of the
+// (agy), Grok Build (grok), GitHub Copilot CLI (copilot) and Muse Code (muse) in, and finds them in it: the shell tool's environment (BashEnv; PowerShellEnv on Windows) and nothing else of the
 // runtime's, with PATH in this order:
 //
 //  1. PathExtra (tools.coder.path_extra),
@@ -148,7 +148,9 @@ func uniquePathDirs(dirs []string, goos string) []string {
 // https://chatgpt.com/codex/install.sh and their .ps1, https://antigravity.google/cli/install.sh,
 // checked 2026-11-15; agy's Windows directory is from its docs), and Homebrew's prefixes. Grok
 // Build's installer keeps the CLI under ~/.grok and links ~/.local/bin/grok (seen on Linux with
-// grok 1.0.92, 2026-11-27; Windows not checked), so it adds no directory. Outside Windows they
+// grok 1.0.92, 2026-11-27; Windows not checked), so it adds no directory. Neither does Muse
+// Code's (https://dev.meta.ai/install.sh): its launcher is ~/.local/bin/muse, with the binary it
+// starts beside it (seen on Linux with Muse Code 1.5.5, 2026-12-31). Outside Windows they
 // are followed by the bin directory of each Node version nvm has installed, newest first
 // (nvmNodeBinDirs): npm installs a global CLI, with the node it runs on, into the version active
 // at the time, and a runtime started by launchd or systemd has no nvm PATH. getenv gives the
@@ -286,7 +288,20 @@ func (c CoderEnv) Command(name string) (string, []string, error) {
 			}
 		}
 	}
-	return "", nil, fmt.Errorf("%s executable not found in PATH", name)
+	return "", nil, MissingCoderError(name)
+}
+
+// MuseInstallURL is Muse Code's installer script. An installed CLI has its launcher at
+// ~/.local/bin/muse, the binary the launcher starts beside it.
+const MuseInstallURL = "https://dev.meta.ai/install.sh"
+
+// MissingCoderError is the error of a coding CLI that is not in the coder's PATH. For Muse Code
+// it also says where the CLI comes from.
+func MissingCoderError(name string) error {
+	if name == "muse" {
+		return fmt.Errorf("muse executable not found in PATH: install Muse Code with its installer (%s), or add its directory to tools.coder.path_extra", MuseInstallURL)
+	}
+	return fmt.Errorf("%s executable not found in PATH", name)
 }
 
 func executableNames(command, goos, pathExt string) []string {

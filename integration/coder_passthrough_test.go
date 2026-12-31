@@ -49,6 +49,8 @@ func TestHelperCoderCLI(t *testing.T) {
 		runFakeIntegrationGrok()
 	case "copilot":
 		runFakeIntegrationCopilot(cliArgs)
+	case "muse":
+		runFakeIntegrationMuse(cliArgs)
 	default:
 		os.Exit(3)
 	}
@@ -612,7 +614,7 @@ func installFakeCoderCLIs(t *testing.T) (binDir string, homeEnv map[string]strin
 	binDir = t.TempDir()
 	homeDir := t.TempDir()
 	testBin := os.Args[0]
-	for _, backend := range []string{"codex", "claude", "agy", "grok", "copilot"} {
+	for _, backend := range []string{"codex", "claude", "agy", "grok", "copilot", "muse"} {
 		script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run='^TestHelperCoderCLI$' -- %s \"$@\"\n", testBin, backend)
 		path := filepath.Join(binDir, backend)
 		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
@@ -2318,5 +2320,154 @@ func TestRunCoderTurnClaudeMidTurnQuotaMergedIntoUsageDB(t *testing.T) {
 	quotas, err := coderusage.LoadQuotas(context.Background(), store)
 	if err != nil || len(quotas) != 1 || quotas[0].Plan != "max" || *quotas[0].Windows[0].UsedPercent != 51 || quotas[0].Windows[1].Kind != "seven_day_opus" {
 		t.Fatalf("post-cancel saved quotas = %+v, %v", quotas, err)
+	}
+}
+
+// runFakeIntegrationMuse stands in for `muse`: `muse acp -c ...` as an ACP agent, and a record of
+// any other invocation (`muse usage --json`), which no turn may make.
+func runFakeIntegrationMuse(args []string) {
+	if len(args) == 0 || args[0] != "acp" {
+		if logPath := os.Getenv("MM_MUSE_OTHER_LOG"); logPath != "" {
+			_ = os.WriteFile(logPath, []byte(strings.Join(args, " ")+"\n"), 0o600)
+		}
+		fmt.Fprintln(os.Stderr, "muse usage: not logged in: run `muse login` first")
+		os.Exit(1)
+	}
+	if logPath := os.Getenv("MM_MUSE_LAUNCH_LOG"); logPath != "" {
+		_ = os.WriteFile(logPath, []byte(strings.Join(args, " ")+"\n"+os.Getenv("MUSE_NO_AUTO_UPDATE")+os.Getenv("TBH_DISABLE_TELEMETRY")+os.Getenv("MUSE_EXPERIMENTAL_CUA")+"\n"), 0o600)
+	}
+	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
+	reply := func(id json.RawMessage, v any) { write(map[string]any{"jsonrpc": "2.0", "id": id, "result": v}) }
+	sessionID := "muse-sess-1"
+	mode := "onRequest"
+	scan := bufio.NewScanner(os.Stdin)
+	for scan.Scan() {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(scan.Bytes(), &m) != nil {
+			continue
+		}
+		switch m.Method {
+		case "initialize":
+			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{
+				"loadSession":         true,
+				"promptCapabilities":  map[string]any{"image": true},
+				"sessionCapabilities": map[string]any{"resume": map[string]any{}},
+			}})
+		case "session/new", "session/load", "session/resume":
+			if os.Getenv("MM_MUSE_AUTH") == "missing" {
+				write(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32000, "message": "log in to Muse before opening a session"}})
+				continue
+			}
+			reply(m.ID, map[string]any{"sessionId": sessionID, "modes": map[string]any{"currentModeId": mode}})
+		case "session/set_mode":
+			var p struct {
+				ModeID string `json:"modeId"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			mode = p.ModeID
+			reply(m.ID, map[string]any{})
+		case "session/prompt":
+			var p struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			task := ""
+			if len(p.Prompt) > 0 {
+				task = p.Prompt[0].Text
+			}
+			write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+				"sessionId": sessionID,
+				"update": map[string]any{
+					"sessionUpdate": "agent_message_chunk",
+					"content":       map[string]any{"type": "text", "text": "muse[" + mode + "]:" + task},
+				},
+			}})
+			result := map[string]any{"stopReason": "end_turn"}
+			if task == "with usage" {
+				result["usage"] = map[string]any{"inputTokens": 150, "outputTokens": 25, "cachedReadTokens": 40}
+			}
+			reply(m.ID, result)
+		}
+	}
+}
+
+// A Muse Code turn runs over `muse acp`, records the tokens the turn reports under Muse's own
+// usage host, and reads no quota: `muse usage` is never started by a turn.
+func TestRunCoderTurnMuse(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+	logDir := t.TempDir()
+	otherLog := filepath.Join(logDir, "other.log")
+	launchLog := filepath.Join(logDir, "launch.log")
+	env := map[string]string{"MM_MUSE_OTHER_LOG": otherLog, "MM_MUSE_LAUNCH_LOG": launchLog}
+
+	res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "muse",
+		Prompt:          "with usage",
+		TopicID:         "topic-muse",
+		BypassApprovals: true,
+		Env:             env,
+	})
+	if err != nil {
+		t.Fatalf("RunCoderTurn(muse) error = %v", err)
+	}
+	if res.Output != "muse[allowAll]:with usage" || res.BackendSessionID != "muse-sess-1" {
+		t.Fatalf("res = %+v", res)
+	}
+	if res.Usage.Backend != coderusage.BackendMuse || len(res.Usage.Models) != 1 || res.Usage.Models[0].InputTokens != 150 || res.Usage.Models[0].OutputTokens != 25 {
+		t.Fatalf("res.Usage = %+v", res.Usage)
+	}
+	if res.Quota != nil {
+		t.Fatalf("res.Quota = %+v, want none", res.Quota)
+	}
+	launch, err := os.ReadFile(launchLog)
+	wantLaunch := "acp -c feature_config.enabled=false -c local_session_messaging.enabled=false -c tools.cua.enabled=false -c telemetry.enabled=false -c tui.feedback_enabled=false -c tui.diagnostic_upload_enabled=false\n110\n"
+	if err != nil || string(launch) != wantLaunch {
+		t.Fatalf("launch = %q, %v, want %q", launch, err, wantLaunch)
+	}
+
+	store, err := llmstats.OpenUsageStore(context.Background(), rt.snapshot().Paths.UsageDBPath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatalf("OpenUsageStore() error = %v", err)
+	}
+	defer store.Close()
+	if quotas, err := coderusage.LoadQuotas(context.Background(), store); err != nil || len(quotas) != 0 {
+		t.Fatalf("saved quotas = %+v, %v, want none", quotas, err)
+	}
+
+	// Asking mode, and a turn that reports no tokens: no usage is made up.
+	res, err = rt.RunCoderTurn(context.Background(), CoderTurnRequest{Backend: "muse", Prompt: "hello", TopicID: "topic-muse-ask", Env: env})
+	if err != nil || res.Output != "muse[onRequest]:hello" {
+		t.Fatalf("asking turn: res=%+v err=%v", res, err)
+	}
+	if len(res.Usage.Models) != 0 || res.Quota != nil {
+		t.Fatalf("asking turn usage = %+v quota = %+v, want none", res.Usage, res.Quota)
+	}
+
+	unauthRes, unauthErr := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend: "muse", Prompt: "hello", TopicID: "topic-muse-unauth", BypassApprovals: true,
+		Env: map[string]string{"MM_MUSE_AUTH": "missing", "MM_MUSE_OTHER_LOG": otherLog},
+	})
+	if unauthErr == nil || !unauthRes.Usage.NotSignedIn || !strings.Contains(unauthErr.Error(), "muse login") {
+		t.Fatalf("unauth turn: res=%+v err=%v, want NotSignedIn", unauthRes, unauthErr)
+	}
+	if _, statErr := os.Stat(otherLog); !os.IsNotExist(statErr) {
+		raw, _ := os.ReadFile(otherLog)
+		t.Fatalf("a turn started muse outside `muse acp`: %q", raw)
+	}
+}
+
+func TestResolveCoderCommandMissingMuseNamesTheInstaller(t *testing.T) {
+	_, err := resolveCoderCommandForOS("muse", []string{"PATH=" + t.TempDir()}, "linux")
+	if err == nil || !strings.Contains(err.Error(), "muse executable not found in PATH") || !strings.Contains(err.Error(), "https://dev.meta.ai/install.sh") {
+		t.Fatalf("err = %v, want the installer named", err)
+	}
+	if _, err := resolveCoderCommandForOS("codex", []string{"PATH=" + t.TempDir()}, "linux"); err == nil || err.Error() != "codex executable not found in PATH" {
+		t.Fatalf("err = %v", err)
 	}
 }

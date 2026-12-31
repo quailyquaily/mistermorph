@@ -19,7 +19,7 @@ type EngineToolsConfig struct {
 	// bash tool's environment (the PowerShell tool's on Windows) with tools.coder.path_extra in
 	// front of its PATH (shellenv.CoderEnvFromConfig).
 	CoderEnv shellenv.CoderEnv
-	// CoderBypassApprovals names the backends ("codex", "claude", "agy", "grok", "copilot") whose Console sessions start
+	// CoderBypassApprovals names the backends ("codex", "claude", "agy", "grok", "copilot", "muse") whose Console sessions start
 	// without approval prompts or sandbox. Other runtimes bypass them regardless.
 	CoderBypassApprovals map[string]bool
 	// CoderIdleSleepTimeout closes idle resumable coding CLI processes after this duration without

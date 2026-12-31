@@ -1,5 +1,5 @@
 // Package coderusage reads what the local coding CLIs the coder tool runs (Codex, Claude Code, the
-// Antigravity CLI, Grok Build, GitHub Copilot CLI) report about their use: what each run used (tokens, and Claude Code's cost), and how much of the
+// Antigravity CLI, Grok Build, GitHub Copilot CLI, Muse Code) report about their use: what each run used (tokens, and Claude Code's cost), and how much of the
 // user's subscription quota is left (the 5-hour and weekly windows). Runs go into usage.db as LLM
 // usage; the last quota of each coder is kept beside them (llmstats.UsageStore.PutCoderQuota).
 //
@@ -27,6 +27,11 @@
 //     premium interactions quota comes from `copilot --headless --stdio` `account.getQuota`
 //     (ReadCopilotQuota), which uses no quota itself.
 //
+//   - Muse Code: a `muse acp` session's `session/prompt` result is read for ACP's `usage`
+//     (tokens) when the CLI sends one; its subscription allowance is not read and `muse
+//     usage --json` is never started (ReadMuseQuota says why), so the quota routes give a note
+//     for it.
+//
 // Nothing here reads the CLIs' credentials or calls their services directly.
 package coderusage
 
@@ -48,10 +53,11 @@ const (
 	BackendAgy     = "agy"
 	BackendGrok    = "grok"
 	BackendCopilot = "copilot"
+	BackendMuse    = "muse"
 )
 
 // Backends are the coders that report a subscription quota, in the order they are listed.
-var Backends = []string{BackendCodex, BackendClaude, BackendAgy, BackendGrok, BackendCopilot}
+var Backends = []string{BackendCodex, BackendClaude, BackendAgy, BackendGrok, BackendCopilot, BackendMuse}
 
 // ModelUsage is what one run used of one model. InputTokens counts every input token, cached
 // reads and cache writes included (as llmstats counts them).

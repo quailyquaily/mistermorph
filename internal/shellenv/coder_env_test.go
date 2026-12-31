@@ -517,3 +517,41 @@ func TestExecutableNames(t *testing.T) {
 		t.Fatalf("names with an extension = %v", got)
 	}
 }
+
+// A missing Muse Code says where it comes from; found, it is the launcher in a default install
+// location like the other CLIs.
+func TestCoderEnvCommandMuseMissingAndFound(t *testing.T) {
+	defaultDir := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	defaults := func() []string { return []string{defaultDir} }
+	path, env, err := CoderEnv{DefaultDirs: defaults}.Command("muse")
+	if err == nil || path != "" || env != nil {
+		t.Fatalf("Command(muse) = %q, %v, %v, want not found", path, env, err)
+	}
+	for _, want := range []string{"muse executable not found in PATH", "https://dev.meta.ai/install.sh", "tools.coder.path_extra"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %q, want %q in it", err, want)
+		}
+	}
+	if got := MissingCoderError("codex").Error(); got != "codex executable not found in PATH" {
+		t.Fatalf("MissingCoderError(codex) = %q", got)
+	}
+	want := writeExecutable(t, defaultDir, "muse", 0o755)
+	// The binary the launcher starts is not the command.
+	writeExecutable(t, defaultDir, "muse-bin-1.5.5-R11585.1", 0o755)
+	if path, _, err := (CoderEnv{DefaultDirs: defaults}).Command("muse"); err != nil || path != want {
+		t.Fatalf("Command(muse) = %q, %v, want %q", path, err, want)
+	}
+}
+
+func TestDefaultCoderInstallDirsHoldMuseLauncherDir(t *testing.T) {
+	dirs := DefaultCoderInstallDirs("linux", func(name string) string {
+		if name == "HOME" {
+			return "/home/u"
+		}
+		return ""
+	})
+	if len(dirs) == 0 || dirs[0] != filepath.Join("/home/u", ".local", "bin") {
+		t.Fatalf("dirs = %q, want ~/.local/bin first", dirs)
+	}
+}

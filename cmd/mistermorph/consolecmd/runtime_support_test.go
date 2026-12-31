@@ -107,6 +107,13 @@ func TestConsoleEngineToolsConfigReadsCoderBypassApprovals(t *testing.T) {
 	if cfg = consoleEngineToolsConfigFromReader(reader); !cfg.CoderBypassApprovals["copilot"] {
 		t.Fatalf("bypass = %v, want copilot too", cfg.CoderBypassApprovals)
 	}
+	if cfg.CoderBypassApprovals["muse"] {
+		t.Fatalf("bypass = %v, want muse still asking", cfg.CoderBypassApprovals)
+	}
+	reader.Set("tools.coder.bypass_approvals.muse", true)
+	if cfg = consoleEngineToolsConfigFromReader(reader); !cfg.CoderBypassApprovals["muse"] {
+		t.Fatalf("bypass = %v, want muse too", cfg.CoderBypassApprovals)
+	}
 }
 
 func TestConsoleEngineToolsConfigReadsAgentMaxConcurrency(t *testing.T) {

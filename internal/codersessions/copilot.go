@@ -416,6 +416,13 @@ func (s *session) copilotSessionEvent(acc *copilotUsageAccumulator, params json.
 }
 
 func copilotPromptResultUsage(raw json.RawMessage, sessionModel string) []coderusage.ModelUsage {
+	return acpPromptResultUsage(raw, firstNonEmptyString(strings.TrimSpace(sessionModel), coderusage.BackendCopilot))
+}
+
+// acpPromptResultUsage reads the token usage ACP lets a `session/prompt` result carry (`usage`:
+// inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens) as one model's
+// use, or nil when the result has none.
+func acpPromptResultUsage(raw json.RawMessage, model string) []coderusage.ModelUsage {
 	var result struct {
 		Usage struct {
 			Input   int64 `json:"inputTokens"`
@@ -432,7 +439,6 @@ func copilotPromptResultUsage(raw json.RawMessage, sessionModel string) []coderu
 	if u.Input < 0 || u.Output < 0 || u.Read < 0 || u.Write < 0 || u.Thought < 0 || u.Input+u.Output == 0 {
 		return nil
 	}
-	model := firstNonEmptyString(strings.TrimSpace(sessionModel), coderusage.BackendCopilot)
 	return []coderusage.ModelUsage{{
 		Model:                    model,
 		InputTokens:              u.Input,

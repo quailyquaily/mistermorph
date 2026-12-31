@@ -152,7 +152,7 @@ func newTopicCreateCmd(resolvePlugin func() (string, error)) *cobra.Command {
 	cmd.Flags().StringVar(&task, "task", "", "Optional initial task to submit immediately.")
 	cmd.Flags().StringVar(&workspaceDir, "workspace", "", "Optional workspace directory to attach.")
 	cmd.Flags().StringVar(&worktree, "worktree", "", "Workspace worktree mode: 'inherit' (default) or 'new'.")
-	cmd.Flags().StringVar(&coder, "coder", "", "Optional direct coding CLI backend ('codex', 'claude', 'agy', 'grok', 'copilot').")
+	cmd.Flags().StringVar(&coder, "coder", "", "Optional direct coding CLI backend ('codex', 'claude', 'agy', 'grok', 'copilot', 'muse').")
 	cmd.Flags().StringVar(&role, "role", "", "Optional role reference (e.g. 'plugin:<plugin>/<role>').")
 	cmd.Flags().StringVar(&modelProfile, "model-profile", "", "Optional LLM model profile name.")
 	cmd.Flags().StringVar(&originSession, "origin-session", "", "Optional origin session key (e.g. 'console:_solo').")

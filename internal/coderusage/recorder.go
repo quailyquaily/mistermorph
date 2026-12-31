@@ -24,6 +24,7 @@ const (
 	hostAgy     = "antigravity-cli"
 	hostGrok    = "grok-build"
 	hostCopilot = "github-copilot-cli"
+	hostMuse    = "muse-code"
 )
 
 // Host is the usage host a coder's runs are recorded under.
@@ -37,6 +38,8 @@ func Host(backend string) string {
 		return hostGrok
 	case BackendCopilot:
 		return hostCopilot
+	case BackendMuse:
+		return hostMuse
 	}
 	return hostCodex
 }

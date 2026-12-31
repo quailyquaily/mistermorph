@@ -1324,3 +1324,199 @@ func TestSweepIdleGracefulEOFShutdownForZeroGraceBackends(t *testing.T) {
 		}
 	})
 }
+
+func TestMuseServerProcessRecognition(t *testing.T) {
+	museFlags := []string{"-c", "feature_config.enabled=false", "-c", "local_session_messaging.enabled=false", "-c", "tools.cua.enabled=false", "-c", "telemetry.enabled=false", "-c", "tui.feedback_enabled=false", "-c", "tui.diagnostic_upload_enabled=false"}
+	acpArgs := append([]string{"acp"}, museFlags...)
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "acp then settings", args: acpArgs, want: true},
+		{name: "settings then acp", args: append(slices.Clone(museFlags), "acp"), want: true},
+		{name: "bare acp", args: []string{"acp"}, want: true},
+		{name: "acp with provider and model", args: []string{"acp", "--provider", "echo", "--model", "m", "-c", "telemetry.enabled=false"}, want: true},
+		{name: "long config flag", args: []string{"--config", "telemetry.enabled=false", "acp"}, want: true},
+		{name: "a setting whose value is acp", args: []string{"-c", "acp"}, want: false},
+		{name: "serve", args: []string{"serve", "--listen", "0.0.0.0:1"}, want: false},
+		{name: "serve with settings naming acp later", args: []string{"serve", "-c", "telemetry.enabled=false", "acp"}, want: false},
+		{name: "usage", args: []string{"usage", "--json"}, want: false},
+		{name: "a prompt", args: []string{"-c", "telemetry.enabled=false", "fix the acp tests"}, want: false},
+		{name: "acp after the end of options", args: []string{"--", "acp"}, want: false},
+		{name: "none", args: nil, want: false},
+	} {
+		if got := hasCoderServerModeArgs("muse", tc.args); got != tc.want {
+			t.Errorf("hasCoderServerModeArgs(muse, %q) [%s] = %v, want %v", tc.args, tc.name, got, tc.want)
+		}
+	}
+
+	base := time.Date(2026, 12, 31, 7, 0, 0, 0, time.UTC)
+	const root = 4000
+	launcher := func(args ...string) proctrack.Proc {
+		return proctrack.Proc{PID: root, PPID: 1, Start: base, Name: "bash", Args: args}
+	}
+	child := func(at time.Duration, args ...string) proctrack.Proc {
+		return proctrack.Proc{PID: root + 1, PPID: root, Start: base.Add(at), Name: "muse-bin-1.5.5-", Args: args}
+	}
+	native := append([]string{"/home/u/.local/bin/muse-bin-1.5.5-R11585.1"}, acpArgs...)
+	bashLauncher := launcher(append([]string{"bash", "/home/u/.local/bin/muse"}, acpArgs...)...)
+
+	for _, tc := range []struct {
+		name  string
+		procs []proctrack.Proc
+		busy  bool
+	}{
+		{
+			// What the launcher's `exec` leaves: one process, nothing beneath it.
+			name:  "the native binary alone",
+			procs: []proctrack.Proc{{PID: root, PPID: 1, Start: base, Name: "muse-bin-1.5.5-", Args: native}},
+		},
+		{
+			name:  "bash launcher with its native binary",
+			procs: []proctrack.Proc{bashLauncher, child(time.Second, native...)},
+		},
+		{
+			name:  "env-less launcher named muse with its native binary",
+			procs: []proctrack.Proc{launcher(append([]string{"/home/u/.local/bin/muse"}, acpArgs...)...), child(time.Second, native...)},
+		},
+		{
+			name:  "launcher and native binary with the settings first",
+			procs: []proctrack.Proc{launcher(append(append([]string{"bash", "/home/u/.local/bin/muse"}, museFlags...), "acp")...), child(time.Second, append(append([]string{native[0]}, museFlags...), "acp")...)},
+		},
+		{
+			// Long after the start too: the child is the server itself, not work it started.
+			name:  "native binary started late by the launcher is still outside the window",
+			procs: []proctrack.Proc{bashLauncher, child(2*time.Minute, native...)},
+			busy:  true,
+		},
+		{
+			name:  "a command the server runs",
+			procs: []proctrack.Proc{{PID: root, PPID: 1, Start: base, Name: "muse-bin-1.5.5-", Args: native}, {PID: root + 1, PPID: root, Start: base.Add(2 * time.Minute), Name: "go", Args: []string{"go", "test", "./..."}}},
+			busy:  true,
+		},
+		{
+			name:  "a command the server runs at once",
+			procs: []proctrack.Proc{{PID: root, PPID: 1, Start: base, Name: "muse-bin-1.5.5-", Args: native}, {PID: root + 1, PPID: root, Start: base.Add(time.Second), Name: "go", Args: []string{"go", "test", "./..."}}},
+			busy:  true,
+		},
+		{
+			name:  "work beneath the launched native binary",
+			procs: []proctrack.Proc{bashLauncher, child(time.Second, native...), {PID: root + 2, PPID: root + 1, Start: base.Add(3 * time.Second), Name: "node", Args: []string{"node", "server.js"}}},
+			busy:  true,
+		},
+		{
+			// A `muse-` name alone exempts nothing, in the startup window either.
+			name:  "a muse-named process the server starts at once",
+			procs: []proctrack.Proc{{PID: root, PPID: 1, Start: base, Name: "muse-bin-1.5.5-", Args: native}, {PID: root + 1, PPID: root, Start: base.Add(time.Second), Name: "muse-task", Args: []string{"/x/muse-task", "build"}}},
+			busy:  true,
+		},
+		{
+			name:  "the native binary not serving ACP beneath the launcher",
+			procs: []proctrack.Proc{bashLauncher, child(time.Second, native[0], "usage", "--json")},
+			busy:  true,
+		},
+		{
+			name:  "a shell command line that merely names muse",
+			procs: []proctrack.Proc{launcher("bash", "-c", "muse acp"), {PID: root + 1, PPID: root, Start: base.Add(2 * time.Minute), Name: "muse-bin-1.5.5-", Args: native}},
+			busy:  true,
+		},
+	} {
+		if got := hasActiveChildWork(tc.procs, root, base, false); got != tc.busy {
+			t.Errorf("%s: hasActiveChildWork = %v, want %v", tc.name, got, tc.busy)
+		}
+	}
+
+	// The launcher relationship itself, apart from the startup window's name prefixes.
+	for _, tc := range []struct {
+		name  string
+		root  proctrack.Proc
+		child proctrack.Proc
+		want  bool
+	}{
+		{name: "bash muse acp -> muse-bin acp", root: bashLauncher, child: child(time.Second, native...), want: true},
+		{name: "sh muse acp -> muse acp", root: launcher("sh", "/opt/muse/muse", "acp"), child: child(time.Second, "/opt/muse/muse", "acp"), want: true},
+		{name: "native child not serving ACP", root: bashLauncher, child: child(time.Second, native[0], "usage", "--json"), want: false},
+		{name: "native child of a launcher not serving ACP", root: launcher("bash", "/home/u/.local/bin/muse", "usage", "--json"), child: child(time.Second, native...), want: false},
+		{name: "native child serving remotely", root: bashLauncher, child: child(time.Second, native[0], "serve", "--listen", "0.0.0.0:1"), want: false},
+		{name: "another script as the launcher", root: launcher("bash", "/home/u/run.sh", "acp"), child: child(time.Second, native...), want: false},
+		{name: "bash -c as the launcher", root: launcher("bash", "-c", "muse acp"), child: child(time.Second, native...), want: false},
+		{name: "node as the launcher of muse-bin", root: launcher("node", "/x/other.js", "acp"), child: child(time.Second, native...), want: false},
+		{name: "a name that only starts like the binary", root: bashLauncher, child: child(time.Second, "/x/muse-bin-", "acp"), want: false},
+		{name: "not the launcher's child", root: bashLauncher, child: proctrack.Proc{PID: root + 5, PPID: root + 1, Start: base, Args: native}, want: false},
+	} {
+		exeBase := cleanExecutableBase(tc.child.Args[0])
+		if got := isLaunchedNativeCoderServer(exeBase, tc.child, tc.root); got != tc.want {
+			t.Errorf("%s: isLaunchedNativeCoderServer = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A Muse Code session sleeps when idle and is woken by reopening its session, in the approval
+// mode of the run that wakes it.
+func TestSweepIdleSleepsAndWakesMuse(t *testing.T) {
+	base := time.Date(2026, 12, 31, 8, 0, 0, 0, time.UTC)
+	var sessions Sessions
+	defer sessions.Close()
+	now := base
+	var clockMu sync.Mutex
+	sessions.clock = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+	logPath := filepath.Join(t.TempDir(), "muse.log")
+	req := museRequest(t, "mode", "MM_MUSE_LOG="+logPath)
+	req.BypassApprovals = true
+	var pids []int
+	req.Process = func(pid int) { pids = append(pids, pid) }
+	if out, err := sessions.Run(context.Background(), "muse-sleep", req); err != nil || out != "mode=allowAll" {
+		t.Fatalf("turn 1: out=%q err=%v", out, err)
+	}
+	s := testSession(t, &sessions, "muse-sleep", "muse")
+
+	// The process as the launcher leaves it, with a command still running: not slept.
+	native := append([]string{"/home/u/.local/bin/muse-bin-1.5.5-R11585.1"}, museWantArgs...)
+	tree := []proctrack.Proc{
+		{PID: pids[0], PPID: 1, Start: base, Name: "muse-bin-1.5.5-", Args: native},
+		{PID: pids[0] + 1, PPID: pids[0], Start: base.Add(time.Minute), Name: "sleep", Args: []string{"sleep", "600"}},
+	}
+	sessions.procSnapshot = func() ([]proctrack.Proc, error) { return slices.Clone(tree), nil }
+	clockMu.Lock()
+	now = base.Add(45 * time.Minute)
+	clockMu.Unlock()
+	if slept := sessions.SweepIdle(base.Add(45 * time.Minute)); slept != 0 {
+		t.Fatalf("SweepIdle with a running command = %d, want 0", slept)
+	}
+
+	// Idle, nothing beneath it: slept.
+	tree = tree[:1]
+	later := base.Add(45*time.Minute + sleepChildBusyCooldown)
+	clockMu.Lock()
+	now = later
+	clockMu.Unlock()
+	if slept := sessions.SweepIdle(later); slept != 1 {
+		t.Fatalf("SweepIdle on an idle muse session = %d, want 1", slept)
+	}
+	sessions.mu.Lock()
+	asleep := s.rpc == nil && s.sleeping && s.sessionID() == "muse-s1"
+	sessions.mu.Unlock()
+	if !asleep {
+		t.Fatal("the idle muse session did not sleep with its session id kept")
+	}
+
+	if out, err := sessions.Run(context.Background(), "muse-sleep", req); err != nil || out != "mode=allowAll" {
+		t.Fatalf("turn 2: out=%q err=%v", out, err)
+	}
+	if len(pids) != 2 || pids[0] == pids[1] {
+		t.Fatalf("pids = %v, want a new process after the sleep", pids)
+	}
+	methods := museLogMethods(readCopilotLog(t, logPath))
+	want := []string{"initialize", "session/new", "session/set_mode", "session/prompt", "initialize", "session/resume", "session/set_mode", "session/prompt"}
+	if !slices.Equal(methods, want) {
+		t.Fatalf("methods = %v, want %v", methods, want)
+	}
+}

@@ -48,7 +48,7 @@ A sub-agent (`spawn`) of a Lead goes through the same gate. When the plugin's st
 
 `lead_spawn { brief, area?, kind?, coder?, model_profile?, role?, formation?, count?, after? }`
 
-- `coder`: `claude`, `codex`, `agy`, `grok` or `copilot`; `model_profile`: an LLM profile on the agent's engine; `role`: a native role or `plugin:<plugin>/<role>`.
+- `coder`: `claude`, `codex`, `agy`, `grok`, `copilot` or `muse`; `model_profile`: an LLM profile on the agent's engine; `role`: a native role or `plugin:<plugin>/<role>`.
 - **Pairing.** An engineer runs on what the call names, else on the plugin's `engineer_coder`, else on the agent's engine. A `kind: "reviewer"` that names nothing runs on the first backend that differs from Engineer #1's, of: the plugin's `reviewer_coder`, its `reviewer_model_profile`, the coding CLIs the scan found installed (in the order above), the agent's engine. When none differs, the reviewer runs on the same backend and the board says so.
 - **Formations.** `pincer`: in parallel, one worker per area. `relay`: the next worker starts when the one before is done, in the same folder. `race`: `count` workers (2 to 5) on one brief, each in a worktree of its own.
 - Each worker's task ends with where it stands (operation, number, area) and the Standing Orders that bind it: commit on its own branch, never push to main. For a worker on the agent's engine the push rule is also enforced by the plugin's `PreToolUse` hook; a coding CLI worker runs outside the agent's hooks and has the instruction only.

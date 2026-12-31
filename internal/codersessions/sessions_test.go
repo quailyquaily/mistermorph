@@ -60,6 +60,10 @@ func fakeServer() {
 		fakeCopilot()
 		return
 	}
+	if isFakeMuse(os.Args[1:]) {
+		fakeMuse()
+		return
+	}
 	if isFakeAgyStream(os.Args[1:]) {
 		fakeAgyStream()
 		return

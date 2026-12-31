@@ -139,6 +139,22 @@ test("the coders shown: those installed here, in a fixed order", () => {
   expect(five[4].error).toBe("");
   expect(shownCoders(normalizeCoderQuota({ quotas: [GROK, COPILOT], available: {} }))).toEqual([]);
   expect(shownCoders(normalizeCoderQuota({ quotas: [], available: { grok: false, copilot: false } }))).toEqual([]);
+  // Muse Code is the sixth, after GitHub Copilot; its allowance is not read, which is a note.
+  const six = shownCoders(
+    normalizeCoderQuota({
+      quotas: [],
+      available: { codex: true, claude: true, agy: true, grok: true, copilot: true, muse: true },
+      notes: { muse: "muse is not signed in: run `muse login` in a terminal, then try again" },
+    }),
+  );
+  expect(six.map((c) => c.backend)).toEqual(["codex", "claude", "agy", "grok", "copilot", "muse"]);
+  expect([six[5].title, six[5].note, six[5].error, six[5].quota]).toEqual([
+    "Muse Code",
+    "muse is not signed in: run `muse login` in a terminal, then try again",
+    "",
+    null,
+  ]);
+  expect(shownCoders(normalizeCoderQuota({ quotas: [], available: { muse: false } }))).toEqual([]);
 });
 
 test("the page shows the saved quotas at once and reads them now, each panel saying so meanwhile", async () => {
@@ -622,4 +638,23 @@ test("GitHub Copilot is a fifth coder: its monthly window renders on /coders", a
   expect(app.shows("id:stats-coder-copilot-monthly >> text:monthly")).toBe(true);
   expect(app.shows("id:stats-coder-copilot-monthly >> text:80%")).toBe(true);
   expect(app.shows("label:monthly: 80% left, Resets in 3h10m")).toBe(true);
+});
+
+test("Muse Code is a sixth coder: /coders shows why it has no quota as a note, not an error", async () => {
+  const note = "muse reports its subscription allowance only in a form this version does not read: run `muse usage` in a terminal";
+  const available = { codex: false, claude: false, agy: false, grok: false, copilot: false, muse: true };
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      ...USAGE,
+      "GET /proxy:/stats/coder/quota": { body: { quotas: [], available } },
+      "POST /proxy:/stats/coder/quota/refresh": { body: { quotas: [], available, notes: { muse: note } } },
+    },
+  });
+  await app.press("id:stats-coders-open");
+  await app.waitFor("id:stats-coder-muse-note");
+  expect(app.shows("id:stats-coder-muse >> text:Muse Code")).toBe(true);
+  expect(app.texts()).toContain(note);
+  expect(app.shows("id:stats-coder-copilot")).toBe(false);
+  app.dispose();
 });

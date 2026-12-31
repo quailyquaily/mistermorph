@@ -385,18 +385,26 @@ tools:
     # Each CLI runs as a session over stdio, the same way in every runtime: Codex on
     # `codex app-server`, Claude Code on `claude -p` with JSON streams, Antigravity on
     # `agy --input-format stream-json --output-format stream-json`, Grok Build on `grok agent stdio`,
-    # and GitHub Copilot CLI on `copilot --acp --disable-builtin-mcps`.
+    # GitHub Copilot CLI on `copilot --acp --disable-builtin-mcps`, and Muse Code on `muse acp`
+    # (ACP; its settings follow the subcommand: `muse acp -c telemetry.enabled=false ...`).
     # No terminal is involved and no CLI screen is read.
     # A Console conversation keeps its sessions between tasks and asks the user to approve
     # actions; every other run has its own sessions, closed when it ends, with approvals bypassed.
     enabled: false
-    # codex / claude / agy / grok / copilot start in the bash tool's environment (the powershell tool's on Windows), not
+    # codex / claude / agy / grok / copilot / muse start in the bash tool's environment (the powershell tool's on Windows), not
     # in the service's: its allowlist of variables (HOME, LANG, TERM, USER, ...), plus
     # tools.bash.injected_env_vars, and nothing else. Proxy variables (HTTPS_PROXY, HTTP_PROXY,
     # NO_PROXY, ALL_PROXY), CODEX_HOME, CLAUDE_CONFIG_DIR, GROK_HOME and provider keys
     # (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, COPILOT_GITHUB_TOKEN, ...) reach the CLIs only when listed in tools.bash.injected_env_vars
     # (tools.powershell.injected_env_vars on Windows). For headless/server GitHub Copilot CLI runs,
     # inject COPILOT_GITHUB_TOKEN (a fine-grained PAT with the "Copilot Requests" permission).
+    # Muse Code uses the sign-in of `muse login` under HOME. Every muse process also gets, over
+    # anything injected: MUSE_NO_AUTO_UPDATE=1, TBH_DISABLE_FEATURE_CONFIG=1,
+    # TBH_DISABLE_TELEMETRY=1 and MUSE_EXPERIMENTAL_REMOTE_MSP, _EXTERNAL_DOOR, _MUSE_SERVICE,
+    # _LOCAL_SESSION_MESSAGING and _CUA set to 0; injecting other values for these has no effect.
+    # Its remote and cross-device servers (`muse serve`) are never started, and neither is
+    # `muse usage` (it cannot take the settings every muse process is started with), so no Muse
+    # quota is read.
     # The quota reads use the same environment.
     #
     # Optional Grok Build card sharing. Leave disabled unless you've independently verified
@@ -415,7 +423,8 @@ tools:
     #   Windows: %USERPROFILE%\.local\bin, %LOCALAPPDATA%\Programs\OpenAI\Codex\bin,
     #            %LOCALAPPDATA%\agy\bin
     # (The Antigravity installer puts agy in ~/.local/bin, on Windows %LOCALAPPDATA%\agy\bin;
-    # the Grok Build installer links grok into ~/.local/bin.)
+    # the Grok Build installer links grok into ~/.local/bin, and the Muse Code installer,
+    # https://dev.meta.ai/install.sh, puts muse there.)
     # They come last, so they never replace a CLI the PATH already finds.
     #
     # Extra directories prepended to that PATH, for the coder only. Use this when the CLIs are
@@ -444,6 +453,9 @@ tools:
       grok: false
       # GitHub Copilot CLI `copilot --acp --disable-builtin-mcps --no-auto-update --allow-all`.
       copilot: false
+      # Muse Code has no approval flag: the session is switched to its "allowAll" mode
+      # (ACP session/set_mode) when it is opened or reopened.
+      muse: false
   # The names new spawn subagents and coder workers get, shared by both tools:
   # "scientists" (Einstein, Curie, ...), "musicians" (Bach, Mozart, ...), "artists"
   # (Leonardo, Michelangelo, ...) or "rare" (two-part names as rare items have in Diablo II:

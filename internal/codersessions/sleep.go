@@ -252,7 +252,7 @@ func (s *session) isResumable(backend string) bool {
 			return s.acpCanReopen
 		}
 		return s.resumable
-	case "grok", "copilot":
+	case "grok", "copilot", "muse":
 		return s.acpCanReopen
 	case "codex":
 		// Codex app-server reopens threads via thread/resume by non-empty thread ID.
@@ -516,6 +516,8 @@ func isStartupCoderHelper(p, rootProc proctrack.Proc, serverStart time.Time) boo
 	if strings.HasSuffix(exeBase, "-helper") || strings.HasSuffix(exeBase, "_helper") {
 		return true
 	}
+	// No "muse-" here: Muse Code starts no helper of that name, and the one `muse-*` process there
+	// is, the launcher's `muse-bin-<version> acp`, is exempted above by its verified relationship.
 	for _, prefix := range []string{"codex-", "claude-", "agy-", "grok-", "copilot-"} {
 		if strings.HasPrefix(exeBase, prefix) {
 			return true
@@ -524,12 +526,16 @@ func isStartupCoderHelper(p, rootProc proctrack.Proc, serverStart time.Time) boo
 	return false
 }
 
-// isLaunchedNativeCoderServer recognizes the narrow JS-launcher -> native-server relationship
-// (for example `node codex.js app-server` directly spawning native `codex app-server`), without
+// isLaunchedNativeCoderServer recognizes the narrow launcher -> native-server relationship (for
+// example `node codex.js app-server` directly spawning native `codex app-server`, or Muse Code's
+// shell launcher `muse acp ...` starting its versioned `muse-bin-<version> acp ...`), without
 // exempting descendants merely because they share an interpreter or executable basename.
 func isLaunchedNativeCoderServer(exeBase string, p, rootProc proctrack.Proc) bool {
-	switch exeBase {
-	case "codex", "claude", "agy", "grok", "copilot":
+	backend := exeBase
+	switch {
+	case exeBase == "codex", exeBase == "claude", exeBase == "agy", exeBase == "grok", exeBase == "copilot", exeBase == "muse":
+	case isMuseNativeBinaryBase(exeBase):
+		backend = "muse"
 	default:
 		return false
 	}
@@ -537,16 +543,59 @@ func isLaunchedNativeCoderServer(exeBase string, p, rootProc proctrack.Proc) boo
 		return false
 	}
 	rootExe := cleanExecutableBase(rootProc.Args[0])
-	switch rootExe {
-	case "node", "nodejs", "bun", "deno":
-	default:
+	var (
+		target        string
+		rootCoderArgs []string
+		ok            bool
+	)
+	switch {
+	case rootExe == "node" || rootExe == "nodejs" || rootExe == "bun" || rootExe == "deno":
+		target, rootCoderArgs, ok = launcherTargetAndArgs(rootExe, rootProc.Args)
+		ok = ok && matchesCoderLauncherScript(target, backend)
+	case backend == "muse":
+		rootCoderArgs, ok = museLauncherArgs(rootExe, rootProc.Args)
+	}
+	if !ok {
 		return false
 	}
-	target, rootCoderArgs, ok := launcherTargetAndArgs(rootExe, rootProc.Args)
-	if !ok || !matchesCoderLauncherScript(target, exeBase) {
-		return false
+	return hasCoderServerModeArgs(backend, p.Args[1:]) && hasCoderServerModeArgs(backend, rootCoderArgs)
+}
+
+// isMuseNativeBinaryBase recognizes the binary Muse Code's launcher installs beside itself and
+// starts: `muse-bin-<version>` (seen as muse-bin-1.5.5-R11585.1).
+func isMuseNativeBinaryBase(exeBase string) bool {
+	return len(exeBase) > len("muse-bin-") && strings.HasPrefix(exeBase, "muse-bin-")
+}
+
+// museLauncherArgs returns the arguments Muse Code's launcher was started with: the launcher is
+// a bash script named `muse`, so its process is `muse <args>` or `bash [options] <path>/muse
+// <args>`. A shell that runs anything else (`bash -c ...`, another script) is not it.
+func museLauncherArgs(rootExe string, rootArgs []string) ([]string, bool) {
+	if rootExe == "muse" {
+		return rootArgs[1:], true
 	}
-	return hasCoderServerModeArgs(exeBase, p.Args[1:]) && hasCoderServerModeArgs(exeBase, rootCoderArgs)
+	if !isShellExecutableBase(rootExe) {
+		return nil, false
+	}
+	for i := 1; i < len(rootArgs); i++ {
+		a := strings.TrimSpace(rootArgs[i])
+		if a == "" {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			// A shell given its commands (`-c`) or reading them from its input (`-s`) runs no
+			// launcher script; neither is assumed after `--`.
+			if a == "--" || (!strings.HasPrefix(a, "--") && strings.ContainsAny(a, "cs")) {
+				return nil, false
+			}
+			continue
+		}
+		if cleanExecutableBase(a) != "muse" {
+			return nil, false
+		}
+		return rootArgs[i+1:], true
+	}
+	return nil, false
 }
 
 func launcherTargetAndArgs(exeBase string, args []string) (target string, rest []string, ok bool) {
@@ -661,6 +710,11 @@ func hasCoderServerModeArgs(backend string, args []string) bool {
 			}
 		}
 		return false
+	case "muse":
+		// `muse acp -c key=value ...` is the form the CLI takes; the settings before the subcommand
+		// (`muse -c key=value acp`) are read the same way. `serve` and the other subcommands are not
+		// the stdio server.
+		return firstCoderPositional(args, "-c", "--config", "--preset", "--provider", "--model", "--contributor-mode", "--sandbox-network") == "acp"
 	case "agy":
 		if firstCoderPositional(args, "-m", "--model", "--cwd") == "acp" {
 			return true

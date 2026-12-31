@@ -505,7 +505,8 @@
             "claude",
             "agy",
             "grok",
-            "copilot"
+            "copilot",
+            "muse"
           ],
           "description": "Present when engine is coder: which external coding CLI ran the turn."
         },
