@@ -38,6 +38,7 @@ var (
 func IsQuotaNote(err error) bool {
 	return errors.Is(err, ErrGrokSignIn) || errors.Is(err, ErrGrokNoUsageHere) || errors.Is(err, ErrGrokTeamManaged) ||
 		errors.Is(err, ErrCopilotSignIn) || errors.Is(err, ErrCopilotUnlimited) || errors.Is(err, ErrCopilotNoQuota) ||
+		errors.Is(err, ErrMuseSignIn) || errors.Is(err, ErrMuseNoQuota) ||
 		errors.Is(err, ErrClaudeNoSubscriptionLimits)
 }
 

@@ -1,6 +1,6 @@
 // Package codersessions owns the coding CLIs' sessions: one process per session, talking JSON
 // lines over stdin and stdout (`codex app-server`, `agy` with `stream-json` streams, `grok agent stdio`,
-// `copilot --acp --disable-builtin-mcps`, `claude -p` with JSON streams; `agy acp` is retained in code).
+// `copilot --acp --disable-builtin-mcps`, `muse acp`, `claude -p` with JSON streams; `agy acp` is retained in code).
 // It reads no screen: only what the CLIs report over an interface made for a host program, and
 // Codex's rollout files for its usage.
 package codersessions
@@ -266,7 +266,7 @@ func (m *Sessions) SessionID(scope, backend string) string {
 
 func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output string, err error) {
 	switch req.Backend {
-	case "codex", "claude", "agy", "grok", "copilot":
+	case "codex", "claude", "agy", "grok", "copilot", "muse":
 	default:
 		return "", fmt.Errorf("unsupported coder: %s", req.Backend)
 	}
@@ -428,6 +428,8 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 		output, run, keepWarm, err = s.grok(ctx, req)
 	case "copilot":
 		output, run, keepWarm, err = s.copilot(ctx, req)
+	case "muse":
+		output, run, keepWarm, err = s.muse(ctx, req)
 	default:
 		// Checked above: a backend this switch does not know never runs as another one.
 		err = fmt.Errorf("unsupported coder: %s", req.Backend)
