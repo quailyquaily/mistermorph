@@ -148,3 +148,11 @@ Tests: gofmt clean; `go vet ./...` clean; focused `go test ./providers/xaioauth 
 Not checked: no live xAI endpoint (mocked servers only); no live provider calls.
 
 Written outside worktree/TMPDIR (other than installs/caches): none found this round (the /tmp before/after diff around the coder call is empty). The coder's memory note from rounds 1-2 under ~/.claude/projects/.../factory build clone memory/ was not rewritten this round.
+
+## factory · review · 2026-12-31 10:31
+head: ae4545cd199d0cc5937a4ad167c2855a70705ae0
+verdict: pass
+notes:
+- [P3] internal/plugins/plugins_test.go:1120: on 31 December two extra badges unlock (4 of 64, expected 2); reproduced on origin/master, unrelated to this branch.
+- Round 2 P1 verified closed: origin-based sanitisation in providers/xaioauth replaces every inner-client error with a package-written error (status mapping preserved; generic upstream-failure otherwise); top-level {"error":...} events and response.incomplete with arbitrary reason leak no marker into the returned error or any debug payload (streaming and non-streaming). Debug placeholder takes text only via debugErrorText and never carries unsanitised text. context.Canceled/DeadlineExceeded pass through unchanged, including wrapped and context-ended cases.
+- Tests: gofmt and go vet clean; go test -count=1 ./providers/xaioauth ./providers/uniai ./llm ./internal/modelslibrary pass (manager re-verified xaioauth+uniai); full go test ./... fails only on TestAchievementsHook above. Root and both demo modules tidy-clean against uniai v0.1.95. Installs: none. Not checked: no live provider calls or real OAuth credentials; 2xx Bedrock event-stream exceptions not exercised (carried from round 1).
