@@ -1,42 +1,36 @@
 mistermorph - factory board
 ===========================
-1 at your gates | 1 with the agent | 389 done | 117 sent back
-Drawn Dec 31, 09:17 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 3 with the agent | 394 done | 121 sent back
+Drawn Jan 1, 08:48 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (4)                                 never built
-    FT351    5d  iOS share extension: verify nsh embedding and App Group handoff
-                 (spike)
-    FT352    5d  iOS share extension: receive URLs and text into a new topic or
-                 Solo
-    FT406   13h  Recheck YAML and WebSocket dependencies after upstream uniai
-                 changes
-    FT407   13h  Evaluate optional terminal syntax highlighting for headless
-                 builds
-
-NEW (1)                                     avg stay 2h
-    FT411   23m  Upgrade uniai and migrate parameter recovery and xAI OAuth to
-                 chat.HTTPError
-
-REVIEW (0)                                  avg stay 31m
+BACKLOG (0)                                 never built
     Nothing here
 
-READY (1) [!]                               avg stay 5h
-  * FT410    1m  iOS share: JS receiving side for a future native share target
+NEW (3)                                     avg stay 2h
+    FT413    1m  read_file binary guard and shell output CR folding
+    FT414    1m  CamelCase tool parameter folding and explicit shell timeout
+                 defaults
+    FT415    1m  edit_file tool: exact replacement edits returning a
+                 line-numbered diff
+
+REVIEW (0)                                  avg stay 30m
+    Nothing here
+
+READY (0)                                   avg stay 5h
+    Nothing here
+
+DONE (394)
+    FT351   49m  iOS share extension: verify nsh embedding and App Group handoff
+                 (spike) (round 2)
+    FT352   49m  iOS share extension: receive URLs and text into a new topic or
+                 Solo
+    FT412   15h  Muse Code (`muse`): sixth coder backend over ACP stdio
+                 (round 2)
+    FT410   19h  iOS share: JS receiving side for a future native share target
                  (no native code)
-                 > Check, then ship
                  ! Check the file: a section heading not in the form ## name ·
                    YYYY-MM-DD HH:MM
-
-DONE (389)
-    FT400    3m  Replace native Go Lark/Feishu runtime with built-in
-                 channel-lark JS plugin and drop oapi-sdk-go (round 3)
-    FT401    3m  Replace native Go LINE runtime with built-in channel-line JS
-                 webhook plugin (round 2)
-    FT402    3m  Replace native Go WeChat runtime and login endpoints with
-                 built-in channel-wechat JS plugin (round 2)
-    FT403    3m  Replace native Go Mixin runtime with built-in channel-mixin JS
-                 plugin (round 2)
-    ... 385 more in .factory/done/
+    ... 390 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
