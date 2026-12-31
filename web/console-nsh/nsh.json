@@ -53,6 +53,15 @@
     "targetSdk": 36
   },
   "ios": {
+    "entitlements": {
+      "com.apple.security.application-groups": ["group.com.mistermorph.console"]
+    },
+    "extensions": [{
+      "path": "ios-spike/build/iphoneos/MorphShareProbe.appex",
+      "entitlements": {
+        "com.apple.security.application-groups": ["group.com.mistermorph.console"]
+      }
+    }],
     "infoPlist": {
       "ITSAppUsesNonExemptEncryption": false,
       "NSAppTransportSecurity": {

@@ -1,45 +1,11 @@
-name: Build iOS App
-
-# The iPhone app (web/console-nsh/scripts/build-ios.sh): Morph.ipa, signed for the App Store and
-# uploaded to TestFlight. Run by hand (Actions → Build iOS App → Run workflow) or by release.yml on
-# each tag. It needs macOS, so it runs on GitHub's runner; nothing here needs a Mac of your own.
-#
-# Secrets: IOS_CERTIFICATE_BASE64 and IOS_CERTIFICATE_PASSWORD (the Apple Distribution .p12),
-# IOS_CODESIGN_IDENTITY ("Apple Distribution: Example Inc (TEAMID1234)"),
-# IOS_PROVISIONING_PROFILE_BASE64 (the App Store .mobileprovision), IOS_APP_STORE_APP_ID (the app's
-# numeric Apple ID in App Store Connect), and an App Store Connect API key of its own,
-# IOS_API_KEY_BASE64 and IOS_API_KEY_ID, with the team's APPLE_API_ISSUER_ID. Without them there is
-# no iOS app.
-#
-# The key has the App Manager role, which TestFlight groups and Beta App Review need; it can also
-# change the App Store listing, so it is not the release's Developer key (APPLE_API_KEY_*, for
-# notarization) but a second one that only this workflow reads (docs/release/ios_release.md, Part 5).
+name: FT351 signed share probe
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version, e.g. 0.3.80 (build number 3080; App Store Connect takes each build once)
+        description: Version for the local IPA
         required: true
-      upload:
-        description: Upload to TestFlight
-        type: boolean
-        default: true
-      submit:
-        description: Send to external testers (Beta App Review), after the upload
-        type: boolean
-        default: true
-  workflow_call:
-    inputs:
-      version:
-        type: string
-        required: true
-      upload:
-        type: boolean
-        default: true
-      submit:
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -53,7 +19,7 @@ jobs:
       IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
       IOS_CODESIGN_IDENTITY: ${{ secrets.IOS_CODESIGN_IDENTITY }}
       IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-      IOS_APP_STORE_APP_ID: ${{ secrets.IOS_APP_STORE_APP_ID }}
+      IOS_SHARE_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_SHARE_PROVISIONING_PROFILE_BASE64 }}
       IOS_API_KEY_BASE64: ${{ secrets.IOS_API_KEY_BASE64 }}
       IOS_API_KEY_ID: ${{ secrets.IOS_API_KEY_ID }}
       APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
@@ -65,13 +31,13 @@ jobs:
         run: |
           missing=()
           for name in IOS_CERTIFICATE_BASE64 IOS_CERTIFICATE_PASSWORD IOS_CODESIGN_IDENTITY \
-            IOS_PROVISIONING_PROFILE_BASE64 IOS_APP_STORE_APP_ID IOS_API_KEY_BASE64 IOS_API_KEY_ID \
+            IOS_PROVISIONING_PROFILE_BASE64 IOS_SHARE_PROVISIONING_PROFILE_BASE64 IOS_API_KEY_BASE64 IOS_API_KEY_ID \
             APPLE_API_ISSUER_ID; do
             [[ -n "${!name}" ]] || missing+=("${name}")
           done
           if (( ${#missing[@]} > 0 )); then
-            echo "::warning::${missing[*]} not set: no iOS app"
-            echo "ready=false" >> "${GITHUB_OUTPUT}"
+            echo "::error::${missing[*]} not set"
+            exit 1
           else
             echo "ready=true" >> "${GITHUB_OUTPUT}"
           fi
@@ -122,6 +88,23 @@ jobs:
           printf '%s' "${IOS_PROVISIONING_PROFILE_BASE64}" | base64 --decode > "${profile}"
           echo "IOS_PROFILE_PATH=${profile}" >> "${GITHUB_ENV}"
 
+          share="${RUNNER_TEMP}/MorphShare.mobileprovision"
+          printf '%s' "$IOS_SHARE_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$share"
+          test -s "$share"
+          echo "IOS_SHARE_PROFILE_PATH=$share" >> "$GITHUB_ENV"
+
+      - name: Compile the FT351 extension
+        shell: bash
+        run: |
+          probe=docs/release/ios-share-extension-spike/probe
+          out=web/console-nsh/ios-spike/build/iphoneos/MorphShareProbe.appex
+          mkdir -p "$out"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios15.0 \
+            -module-name MorphShareProbe -parse-as-library -application-extension \
+            -O "$probe/ShareViewController.swift" -Xlinker -e -Xlinker _NSExtensionMain \
+            -o "$out/MorphShareProbe"
+          cp "$probe/Info.plist" "$out/Info.plist"
+
       - name: Build Morph.ipa
         if: steps.secrets.outputs.ready == 'true'
         shell: bash
@@ -129,7 +112,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           web/console-nsh/scripts/build-ios.sh --sign "${CODESIGN_IDENTITY}" \
-            --profile "${IOS_PROFILE_PATH}" --out dist/Morph.ipa
+            --profile "${IOS_PROFILE_PATH}" --profile "${IOS_SHARE_PROFILE_PATH}" --out dist/Morph.ipa
           (cd dist && shasum -a 256 Morph.ipa > Morph.ipa.sha256)
 
       - name: Upload iOS artifact
@@ -142,27 +125,3 @@ jobs:
             dist/Morph.ipa.sha256
           if-no-files-found: error
           retention-days: 7
-
-      # Apple's altool, not `nsh publish ios`: nsh 0.5.1's upload is refused when it commits the file
-      # (HTTP 409, "not a valid value for the attribute 'sourceFileChecksums'"). altool finds the
-      # key as AuthKey_<id>.p8 in ~/.appstoreconnect/private_keys.
-      - name: Upload to TestFlight
-        if: steps.secrets.outputs.ready == 'true' && inputs.upload
-        shell: bash
-        run: |
-          mkdir -p ~/.appstoreconnect/private_keys
-          cp "${APPLE_API_KEY_PATH}" ~/.appstoreconnect/private_keys/
-          xcrun altool --upload-app --type ios --file dist/Morph.ipa \
-            --apiKey "${APPLE_API_KEY_ID}" --apiIssuer "${APPLE_API_ISSUER_ID}"
-
-      # Waits for Apple to process the build, then submits it to Beta App Review and adds it to the
-      # external group (the repository variable IOS_TESTFLIGHT_GROUP, else "Beta"). Builds go out
-      # on every tag; a submission refused while an earlier build is still in review only warns.
-      - name: Send to external testers
-        if: steps.secrets.outputs.ready == 'true' && inputs.upload && inputs.submit
-        shell: bash
-        timeout-minutes: 75
-        env:
-          VERSION: ${{ inputs.version }}
-          TESTFLIGHT_GROUP: ${{ vars.IOS_TESTFLIGHT_GROUP }}
-        run: node web/console-nsh/scripts/testflight-submit.mjs
