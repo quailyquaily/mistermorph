@@ -1,23 +1,26 @@
 package uniai
 
 import (
-	"bytes"
 	"errors"
-	"io"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/smithy-go"
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
+	uniaichat "github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/evaluate"
 )
 
 const maxParamHealStrips = 3
+
+// maxInspectedHTTPErrorBody bounds how much of an upstream error body is kept as metadata.
+const maxInspectedHTTPErrorBody = 16 * 1024
 
 var allowlistedOptionalParams = map[string]struct{}{
 	"reasoning_effort":       {},
@@ -136,9 +139,8 @@ func parseParamHealHTTPStatus(err error, msg string) (int, bool) {
 	if meta, ok := llm.ExtractHTTPErrorMeta(err); ok && meta.StatusCode >= 100 && meta.StatusCode <= 599 {
 		return meta.StatusCode, true
 	}
-	var apiErr *openai.Error
-	if errors.As(err, &apiErr) && apiErr != nil && apiErr.StatusCode >= 100 && apiErr.StatusCode <= 599 {
-		return apiErr.StatusCode, true
+	if httpErr, ok := providerHTTPError(err); ok && httpErr.StatusCode >= 100 && httpErr.StatusCode <= 599 {
+		return httpErr.StatusCode, true
 	}
 	msg = strings.TrimSpace(msg)
 	if msg == "" {
@@ -157,8 +159,49 @@ func parseParamHealHTTPStatus(err error, msg string) (int, bool) {
 	return 0, false
 }
 
-// inspectProviderHTTPError extracts structured HTTP status, Retry-After / Retry-After-Ms headers,
-// body emptiness, and any non-OpenAI-schema error body omitted from (*openai.Error).Error().
+// providerHTTPError returns the uniai HTTP error in err's chain. It is the only shape of an
+// upstream HTTP failure read here: its cause (an SDK error, or nothing) is never looked at.
+func providerHTTPError(err error) (*uniaichat.HTTPError, bool) {
+	var httpErr *uniaichat.HTTPError
+	if !errors.As(err, &httpErr) || httpErr == nil {
+		return nil, false
+	}
+	return httpErr, true
+}
+
+// boundedHTTPErrorBody returns the trimmed body uniai kept on the error, cut to
+// maxInspectedHTTPErrorBody bytes on a rune boundary.
+func boundedHTTPErrorBody(body []byte) string {
+	if len(body) > maxInspectedHTTPErrorBody {
+		body = body[:maxInspectedHTTPErrorBody]
+		for i := 0; i < utf8.UTFMax && len(body) > 0 && !utf8.Valid(body); i++ {
+			body = body[:len(body)-1]
+		}
+	}
+	return strings.TrimSpace(string(body))
+}
+
+// splitHTTPErrorRetryAfter turns the one RetryAfter value of a uniai HTTP error back into the
+// Retry-After / Retry-After-Ms pair: a duration with a unit ("250ms", written by uniai for a
+// Retry-After-Ms header) becomes milliseconds, anything else (seconds, an HTTP date, or a value
+// nothing can parse) stays as the Retry-After text.
+func splitHTTPErrorRetryAfter(raw string) (retryAfter, retryAfterMS string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", ""
+	}
+	if _, err := strconv.ParseFloat(raw, 64); err == nil {
+		return raw, ""
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return "", strconv.FormatFloat(float64(d)/float64(time.Millisecond), 'f', -1, 64)
+	}
+	return raw, ""
+}
+
+// inspectProviderHTTPError extracts structured HTTP status, Retry-After / Retry-After-Ms values,
+// body emptiness, and any non-OpenAI-schema error body that (*chat.HTTPError).Error() leaves out.
+// It only reads fields: nothing is read from a response and err is left as it was.
 func inspectProviderHTTPError(err error) (meta llm.HTTPErrorMeta, extraBody string, hasMeta bool) {
 	if err == nil {
 		return llm.HTTPErrorMeta{}, "", false
@@ -166,32 +209,25 @@ func inspectProviderHTTPError(err error) (meta llm.HTTPErrorMeta, extraBody stri
 	if existing, ok := llm.ExtractHTTPErrorMeta(err); ok {
 		return existing, "", true
 	}
-	var apiErr *openai.Error
-	if errors.As(err, &apiErr) && apiErr != nil {
-		hasMeta = true
-		meta.StatusCode = apiErr.StatusCode
-		if apiErr.Response != nil {
-			meta.RetryAfter = strings.TrimSpace(apiErr.Response.Header.Get("Retry-After"))
-			meta.RetryAfterMS = strings.TrimSpace(apiErr.Response.Header.Get("Retry-After-Ms"))
-		}
-		if rawJSON := strings.TrimSpace(apiErr.RawJSON()); rawJSON != "" {
+	// An HTTP error without a status is an error event of a stream, not a response.
+	if httpErr, ok := providerHTTPError(err); ok && httpErr.StatusCode > 0 {
+		meta.StatusCode = httpErr.StatusCode
+		meta.RetryAfter, meta.RetryAfterMS = splitHTTPErrorRetryAfter(httpErr.RetryAfter)
+		body := boundedHTTPErrorBody(httpErr.Body)
+		hasFields := strings.TrimSpace(httpErr.Code) != "" || strings.TrimSpace(httpErr.Message) != ""
+		switch {
+		case body != "":
 			meta.BodyKnown = true
-			meta.BodyEmpty = llm.IsBareStatusBody(meta.StatusCode, rawJSON)
-			meta.Body = rawJSON
-			return meta, "", true
-		}
-		if apiErr.Response != nil && apiErr.Response.Body != nil {
-			data, readErr := io.ReadAll(io.LimitReader(apiErr.Response.Body, 16*1024))
-			apiErr.Response.Body = io.NopCloser(bytes.NewReader(data))
-			if readErr == nil {
-				trimmed := strings.TrimSpace(string(data))
-				meta.BodyKnown = true
-				meta.BodyEmpty = llm.IsBareStatusBody(meta.StatusCode, trimmed)
-				meta.Body = trimmed
-				if !meta.BodyEmpty {
-					extraBody = trimmed
-				}
+			meta.BodyEmpty = llm.IsBareStatusBody(meta.StatusCode, body)
+			meta.Body = body
+			// The error text carries the code and message of an OpenAI-schema body; a body of
+			// another shape appears nowhere else.
+			if !meta.BodyEmpty && !hasFields {
+				extraBody = body
 			}
+		case !hasFields:
+			meta.BodyKnown = true
+			meta.BodyEmpty = llm.IsBareStatusBody(meta.StatusCode, "")
 		}
 		return meta, extraBody, true
 	}
@@ -243,6 +279,14 @@ func paramHealErrorText(err error) string {
 		return ""
 	}
 	msg := strings.TrimSpace(err.Error())
+	// The error text shortens and redacts the message; the fields hold it whole.
+	if httpErr, ok := providerHTTPError(err); ok {
+		for _, field := range []string{httpErr.Code, httpErr.Message} {
+			if field = strings.TrimSpace(field); field != "" && !strings.Contains(msg, field) {
+				msg = strings.TrimSpace(msg + " " + field)
+			}
+		}
+	}
 	meta, extraBody, hasMeta := inspectProviderHTTPError(err)
 	if extraBody != "" && !strings.Contains(msg, extraBody) {
 		msg = strings.TrimSpace(msg + " " + extraBody)
@@ -265,7 +309,8 @@ func extractUnsupportedParams(err error) []string {
 	if !ok || (status != 400 && status != 422) {
 		return nil
 	}
-	if !paramRejectionPhrasePattern.MatchString(msg) {
+	httpErr, _ := providerHTTPError(err)
+	if !paramRejectionPhrasePattern.MatchString(msg) && !isParamRejectionCode(httpErr) {
 		return nil
 	}
 
@@ -275,6 +320,11 @@ func extractUnsupportedParams(err error) []string {
 		if raw != "" {
 			candidates = append(candidates, raw)
 		}
+	}
+
+	// The parameter the provider named itself comes first.
+	if httpErr != nil {
+		appendCandidate(httpErr.Param)
 	}
 
 	for _, m := range jsonParamFieldPattern.FindAllStringSubmatch(msg, -1) {
@@ -336,6 +386,20 @@ func extractUnsupportedParams(err error) []string {
 		out = append(out, canon)
 	}
 	return out
+}
+
+// isParamRejectionCode reports whether the error code of a provider says a parameter was refused
+// ("unsupported_parameter", "unknown_parameter", "extra_forbidden"...).
+func isParamRejectionCode(httpErr *uniaichat.HTTPError) bool {
+	if httpErr == nil {
+		return false
+	}
+	code := strings.TrimSpace(httpErr.Code)
+	if code == "" {
+		return false
+	}
+	return paramRejectionPhrasePattern.MatchString(code) ||
+		paramRejectionPhrasePattern.MatchString(strings.NewReplacer("_", " ", "-", " ").Replace(code))
 }
 
 func detectUnsupportedParam(err error) (string, bool) {
