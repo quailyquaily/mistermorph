@@ -146,18 +146,54 @@ func TestConsoleSteerGetsAContextualLLMReply(t *testing.T) {
 	}
 }
 
+// Text that only looks like a command, with no runtime command behind it, is a message like any
+// other: the run gets it as written and it gets a reply.
 func TestConsoleSteerCommandInputGetsAReply(t *testing.T) {
 	f := newConsoleSteerFixture(t)
-	resp := f.submit(t, "/think consider a winter haiku too")
+	resp := f.submit(t, "/haiku consider a winter one too")
 	f.rt.steerResponder().Wait()
 	if resp.SteerTargetTaskID != "task_active" {
 		t.Fatalf("submit response = %+v, want a steer", resp)
 	}
-	if items := f.lease.SteerQueue.Drain(); len(items) != 1 || items[0] != "/think consider a winter haiku too" {
+	if items := f.lease.SteerQueue.Drain(); len(items) != 1 || items[0] != "/haiku consider a winter one too" {
 		t.Fatalf("steer queue = %#v", items)
 	}
 	if _, output := f.output(t, resp.ID); !strings.Contains(output, "Understood") {
 		t.Fatalf("reply = %q", output)
+	}
+}
+
+// /think sent while a run is in progress is a task of its own, with its own reasoning effort: the
+// run never gets it as text, and no steer reply is written for it.
+func TestConsoleThinkDoesNotSteerARun(t *testing.T) {
+	for name, req := range map[string]daemonruntime.SubmitTaskRequest{
+		"typed":      {Task: "/think consider a winter haiku too"},
+		"upper case": {Task: "/THINK consider a winter haiku too"},
+		"structured": {Task: "consider a winter haiku too", Think: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newConsoleSteerFixture(t)
+			req.TopicID = f.topicID
+			// The fixture has no task queue: a submission that gets as far as the queue ends in
+			// this error, which is how a new task is told from a steer here.
+			resp, err := f.rt.submitTask(context.Background(), req)
+			if err == nil || !strings.Contains(err.Error(), "console bus is not initialized") {
+				t.Fatalf("submitTask() = %+v, %v, want it to reach the task queue", resp, err)
+			}
+			f.rt.steerResponder().Wait()
+			if items := f.lease.SteerQueue.Drain(); len(items) != 0 || resp.SteerTargetTaskID != "" {
+				t.Fatalf("the run got %q (response %+v)", items, resp)
+			}
+			f.mu.Lock()
+			requests := len(f.requests)
+			f.mu.Unlock()
+			if requests != 0 {
+				t.Fatalf("steer reply requests = %d, want 0", requests)
+			}
+			if target, _ := f.store.Get("task_active"); target == nil || target.Status != daemonruntime.TaskRunning {
+				t.Fatalf("target task = %+v, want still running", target)
+			}
+		})
 	}
 }
 

@@ -1974,11 +1974,16 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	if op.Kind == chatcommands.Compact && topicID == "" {
 		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("topic_id is required for /compact")
 	}
+	// A direct coder topic hands its text to the coding CLI as written. /compact typed there is the
+	// CLI's own command, so only the structured compact operation is the runtime's and is refused.
+	if isDirectCoder && req.Operation.Kind == chatcommands.Prompt && op.Kind == chatcommands.Compact {
+		op = chatcommands.TaskOperation{}
+	}
 	if isDirectCoder {
 		switch {
 		case command == "/workspace":
 			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest(consoleCoderTopicWorkspaceFixed)
-		case op.Kind == chatcommands.Compact:
+		case req.Operation.Kind == chatcommands.Compact:
 			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("context compaction is managed by the coding CLI in a direct coder topic")
 		case req.Operation.Kind == chatcommands.Init || req.Operation.Kind == chatcommands.ForceInit:
 			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("workspace init is unavailable in direct coder topics")
@@ -3034,7 +3039,7 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	contextCheckpoint := latestContextCheckpoint
 	contextCompactionMeta := cloneConsoleArgs(latestContextCompactionMeta)
 	progressMu.Unlock()
-	if contextCheckpoint == "" && runErr == nil && job.operation().Kind == chatcommands.Compact &&
+	if contextCheckpoint == "" && runErr == nil && !r.isDirectCoderTopic(job.TopicID) && job.operation().Kind == chatcommands.Compact &&
 		job.Generation != nil && job.Generation.bundle != nil && job.Generation.bundle.taskRuntime != nil {
 		isIncognito := false
 		if topic, exists := r.store.GetTopic(strings.TrimSpace(job.TopicID)); exists && topic != nil && topic.Incognito {

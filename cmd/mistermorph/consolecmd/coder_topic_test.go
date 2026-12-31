@@ -726,6 +726,32 @@ func TestDirectCoderThreadReadsItsRolePromptInEveryTask(t *testing.T) {
 	}
 }
 
+// /compact typed in a direct coder topic is the coding CLI's own command and is handed to it as
+// written; the runtime's own compaction, asked for by its route, has nothing to compact there and
+// is refused.
+func TestDirectCoderTopicCompactIsTheCLIsOwn(t *testing.T) {
+	installFakeConsoleCoderCommand(t)
+	h := startSoloHarness(t, t.TempDir(), t.TempDir(), t.TempDir(), nil)
+	var opened daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		Task:    "hello-plain",
+		Coder:   "codex",
+		Trigger: &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &opened)
+	waitConsoleTaskTerminal(t, h.client, opened.ID)
+
+	for _, text := range []string{"/compact", "/COMPACT"} {
+		sent := h.chat(opened.TopicID, text)
+		done := waitConsoleTaskTerminal(t, h.client, sent.ID)
+		if got := codexGot(t, done); done.Status != daemonruntime.TaskDone || got != text {
+			t.Fatalf("%s: status %s, the CLI was handed %q", text, done.Status, got)
+		}
+	}
+	if status := h.client.request("POST", "/topics/"+opened.TopicID+"/compact", nil, nil); status != http.StatusBadRequest {
+		t.Fatalf("the runtime's compact in a direct coder topic: HTTP %d, want 400", status)
+	}
+}
+
 // A direct coder topic hands the CLI the task as it is when nobody chose a role for it (its avatar
 // only took the set's first role), and when its role has no prompt.
 func TestDirectCoderTopicWithoutAChosenRolePromptIsUnchanged(t *testing.T) {

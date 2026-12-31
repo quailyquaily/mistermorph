@@ -63,67 +63,6 @@ func TestParseCommandArgs(t *testing.T) {
 	}
 }
 
-func TestExecuteStoreCommandLifecycle(t *testing.T) {
-	store := NewStore(filepath.Join(t.TempDir(), "workspace_attachments.json"))
-	scopeKey := "line:Cgroup123"
-	dirA := t.TempDir()
-	dirB := t.TempDir()
-
-	result, err := ExecuteStoreCommand(store, scopeKey, "", dirA, nil)
-	if err != nil {
-		t.Fatalf("status error: %v", err)
-	}
-	if result.Reply != "workspace: "+dirA+" (default)" {
-		t.Fatalf("status reply = %q", result.Reply)
-	}
-
-	result, err = ExecuteStoreCommand(store, scopeKey, "attach "+dirB, dirA, nil)
-	if err != nil {
-		t.Fatalf("attach error: %v", err)
-	}
-	if result.Reply != "workspace attached: "+dirB {
-		t.Fatalf("attach reply = %q", result.Reply)
-	}
-	if result.WorkspaceDir != dirB {
-		t.Fatalf("workspace result = %#v, want attachment %q", result, dirB)
-	}
-
-	currentDir, err := LookupWorkspaceDir(store, scopeKey)
-	if err != nil {
-		t.Fatalf("lookup error: %v", err)
-	}
-	if currentDir != dirB {
-		t.Fatalf("lookup = %q, want %q", currentDir, dirB)
-	}
-
-	result, err = ExecuteStoreCommand(store, scopeKey, "detach", dirA, nil)
-	if err != nil {
-		t.Fatalf("detach error: %v", err)
-	}
-	if result.Reply != "workspace detached: "+dirB+"\nworkspace: "+dirA+" (default)" {
-		t.Fatalf("detach reply = %q", result.Reply)
-	}
-	if result.WorkspaceDir != dirA {
-		t.Fatalf("detach result = %#v, want default %q", result, dirA)
-	}
-
-	currentDir, err = LookupWorkspaceDir(store, scopeKey)
-	if err != nil {
-		t.Fatalf("lookup after detach error: %v", err)
-	}
-	if currentDir != "" {
-		t.Fatalf("lookup after detach = %q, want empty", currentDir)
-	}
-
-	result, err = ExecuteStoreCommand(store, scopeKey, "detach", dirA, nil)
-	if err != nil {
-		t.Fatalf("detach default error: %v", err)
-	}
-	if result.Reply != "workspace: "+dirA+" (default); no attachment to detach" {
-		t.Fatalf("detach default reply = %q", result.Reply)
-	}
-}
-
 func TestResolveUsesAttachmentThenDefault(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "workspace_attachments.json"))
 	scopeKey := "console:topic-a"

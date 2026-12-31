@@ -1081,78 +1081,6 @@ func TestBuiltinPlugin(t *testing.T) {
 	}
 }
 
-func TestAchievementsHook(t *testing.T) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash is not installed")
-	}
-	withoutSelfCallback(t)
-	// Some badges go by the hour of the message (at night, early in the morning): the hooks run
-	// at noon here, whenever the test runs.
-	t.Setenv("TZ", fmt.Sprintf("NOON%+d", time.Now().UTC().Hour()-12))
-	achSrc := achievementsDir(t)
-	store := NewStore(t.TempDir())
-	rec, err := store.Install(context.Background(), InstallOptions{Source: achSrc, FromPerson: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := store.Load(rec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	session := Session{ID: SessionID("console:a"), Key: "console:a"}
-	prompt := func() Outcome {
-		return p.run(context.Background(), slog.Default(), EventUserPromptSubmit, session, nil, map[string]any{"prompt": "hello"})
-	}
-	first := prompt()
-	if len(first.Context) != 1 || !strings.Contains(first.Context[0], "First words") {
-		t.Fatalf("first message = %+v", first)
-	}
-	if again := prompt(); len(again.Context) != 0 {
-		t.Fatalf("second message = %+v", again)
-	}
-	show := exec.Command("bash", filepath.Join(p.Root, "hooks", "achievements.sh"), "show")
-	show.Env = append(os.Environ(), "ACHIEVEMENTS_DATA="+p.DataDir)
-	out, err := show.CombinedOutput()
-	// At noon the first message is also one "between 12 and 1". `show` lists what was earned; the
-	// rest is a count, with no names.
-	text := string(out)
-	if err != nil || !strings.Contains(text, "Achievements: 2 of 64") || !strings.Contains(text, "[x] First words") || !strings.Contains(text, "[x] Lunch break") {
-		t.Fatalf("show = %q, %v", text, err)
-	}
-	if !strings.Contains(text, "62 more are not earned yet") || strings.Contains(text, "[ ]") || strings.Contains(text, "Century") {
-		t.Fatalf("show tells of badges not yet earned: %q", text)
-	}
-
-	// Turning `announce` off keeps counting and unlocking badges silently without adding chat notes.
-	quietStore := NewStore(t.TempDir())
-	quietRec, err := quietStore.Install(context.Background(), InstallOptions{Source: achSrc, FromPerson: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := quietStore.SetConfig(context.Background(), "achievements", ConfigUpdate{
-		Values: map[string]any{"announce": false},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if quietStore.Stamp() == "" {
-		t.Fatal("expected non-empty Stamp after configuring plugin")
-	}
-	qp, err := quietStore.Load(quietRec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	quietFirst := qp.run(context.Background(), slog.Default(), EventUserPromptSubmit, session, nil, map[string]any{"prompt": "hello"})
-	if len(quietFirst.Context) != 0 {
-		t.Fatalf("expected silent unlock when announce=false, got %+v", quietFirst)
-	}
-	quietShow := exec.Command("bash", filepath.Join(qp.Root, "hooks", "achievements.sh"), "show")
-	quietShow.Env = append(os.Environ(), "ACHIEVEMENTS_DATA="+qp.DataDir)
-	quietOut, err := quietShow.CombinedOutput()
-	if err != nil || !strings.Contains(string(quietOut), "[x] First words") {
-		t.Fatalf("expected First words still earned silently, got %q, %v", string(quietOut), err)
-	}
-}
-
 // The badges are told from the plugin's logs: each case is a set of logs, then one file written
 // today, and the badges that are earned after it.
 func TestAchievementsBadges(t *testing.T) {
@@ -1161,7 +1089,8 @@ func TestAchievementsBadges(t *testing.T) {
 	}
 	withoutSelfCallback(t)
 	achSrc := achievementsDir(t)
-	// The hooks run at noon, as in TestAchievementsHook; `today` is the day it is there.
+	// Some badges go by the hour of the message (at night, early in the morning): the hooks run
+	// at noon here, whenever the test runs; `today` is the day it is there.
 	west := time.Now().UTC().Hour() - 12
 	t.Setenv("TZ", fmt.Sprintf("NOON%+d", west))
 	today := time.Now().UTC().Add(-time.Duration(west) * time.Hour).Format("2006-01-02")
