@@ -45,3 +45,15 @@ Verification: manager re-ran `go test ./internal/wecom/... ./cmd/mistermorph/con
 Not checked: no live WeCom bot was contacted, so acceptance of a passive reply to an unbound sender rests on the fake-socket tests; the successful pair_code→confirm path is covered at runtime/UI level, not through the HTTP handler (consolecmd cannot reach a connected runtime in tests; handler refusals are covered); UI was viewed headless in English desktop width only (other locales, phone layout, dark mode not viewed).
 
 Outside the worktree/TMPDIR: coder wrote one memory note under ~/.claude/projects/.../memory/, used a removed /tmp/nsh symlink for screenshots, and two /tmp/claude-995 background-task outputs; a mistyped redirect to /env.sh was denied and wrote nothing. /tmp paths seen around the coder (legiod-board-*) are not named after this item and may belong to other runs.
+
+## factory · review · 2027-01-01 15:47
+head: 9356d3978c7e9526734567e2ec194fa1167adcce
+verdict: pass
+notes:
+- [P2] internal/wecom/pairing.go:144: after a correct code validates the challenge, a repeat submit still increments attempts; at the 5-attempt cap ValidatePairing clears the already-validated candidate, so a legitimate Confirm then fails (trigger: 4 wrong, 5th correct, then resubmit correct once). Invariant: a code validates successfully once and resubmission must not evict a candidate already in the confirmation stage. No wrong authorization results; existing concurrent test submits only 4 times and misses this boundary.
+- [P3] docs/channels/wecom.md:56: states every inbound message goes through 7-day persistent dedupe, but /pair returns early at internal/wecom/runtime.go:305 before reserveMessage, so a replayed /pair callback after reconnect (within its window) can create a fresh challenge. The old code stays invalid and binding still needs Console validate+confirm. Invariant: scope the 7-day dedupe claim to authorized business messages, or route /pair through dedupe.
+- Console web tests: 278 files, 2 failures (chat-detail-panel 26/27, chat-escape-stop 51/52) reproduced identically on origin/master bb2231071 with the same script and retries; chat-solo-threads-popup flaked once (JS timeout) and passed 19/19 on rerun. settings-page-sections 35/35 (build report said 36/36; the 2 new pairing tests pass). Not branch-caused.
+- Manager re-ran go test ./internal/wecom/... ./cmd/mistermorph/consolecmd/... (pass) and gofmt clean; go vet clean in coder full run.
+- Not checked: no live WeCom bot (fake-socket passive reply only); successful pair_code-to-confirm not exercised end-to-end over HTTP (handler refusals covered); no visual check of locales/phone/dark mode; existing-binding compat by unchanged durable format, not an old production state file.
+- Branch merges cleanly with origin/master (master is ancestor; merge-tree clean), so no conflict fix was needed.
+- Installs: none. Outside dir: /tmp/nsh.* symlinks to this run's TMPDIR from the Console test script (recorded in outside; see summary).
