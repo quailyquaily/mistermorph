@@ -299,6 +299,8 @@ func Apply(v *viper.Viper) {
 
 	v.SetDefault("tools.write_file.enabled", true)
 	v.SetDefault("tools.write_file.max_bytes", 512*1024)
+	v.SetDefault("tools.edit_file.enabled", true)
+	v.SetDefault("tools.edit_file.max_bytes", 512*1024)
 	v.SetDefault("tools.spawn.enabled", true)
 	v.SetDefault("tools.coder.enabled", false)
 	v.SetDefault("tools.coder.path_extra", []string{})

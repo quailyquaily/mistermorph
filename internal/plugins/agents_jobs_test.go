@@ -39,7 +39,7 @@ func TestPluginAgents(t *testing.T) {
 	for _, agent := range p.Agents {
 		got = append(got, agent.ID+"="+strings.Join(agent.Tools, "+"))
 	}
-	want := "quality-auditor=read_file+Grep+bash builder=read_file+write_file+bash+spawn plain="
+	want := "quality-auditor=read_file+Grep+bash builder=read_file+write_file+edit_file+bash+spawn plain="
 	if strings.Join(got, " ") != want {
 		t.Fatalf("agents = %q, want %q", strings.Join(got, " "), want)
 	}
@@ -94,8 +94,18 @@ func TestToolNameHere(t *testing.T) {
 			t.Errorf("ToolNameHere(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if got := NormalizeToolList([]string{"Read", "read_file", "", "Edit", "Write"}); strings.Join(got, ",") != "read_file,write_file" {
+	if got := NormalizeToolList([]string{"Read", "read_file", "", "Edit", "Write"}); strings.Join(got, ",") != "read_file,write_file,edit_file" {
 		t.Fatalf("NormalizeToolList = %v", got)
+	}
+	// Write alone is write_file alone; Edit, which write_file also stands in for, is both.
+	if got := NormalizeToolList([]string{"Write", "edit_file"}); strings.Join(got, ",") != "write_file,edit_file" {
+		t.Fatalf("NormalizeToolList = %v", got)
+	}
+	if got := NormalizeToolList([]string{"Write"}); strings.Join(got, ",") != "write_file" {
+		t.Fatalf("NormalizeToolList = %v", got)
+	}
+	if got := NormalizeDisabledTools([]string{"MultiEdit(src/*)"}); strings.Join(got, ",") != "write_file,edit_file" {
+		t.Fatalf("NormalizeDisabledTools = %v", got)
 	}
 }
 

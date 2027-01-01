@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/tools"
+	"github.com/quailyquaily/mistermorph/tools/builtin"
 	"github.com/spf13/viper"
 )
 
@@ -164,6 +165,37 @@ func TestRegisterStaticToolsExplicitDoesNotBypassSelectedTools(t *testing.T) {
 
 	if _, ok := reg.Get(BuiltinWriteFile); ok {
 		t.Fatalf("write_file registered despite selected allowlist")
+	}
+}
+
+func TestRegisterStaticToolsEditFile(t *testing.T) {
+	has := func(cfg StaticEditFileConfig, selected, triggers map[string]bool) (tools.Tool, bool) {
+		reg := tools.NewRegistry()
+		RegisterStaticTools(reg, StaticRegistryConfig{
+			EditFile: cfg,
+			ReadFile: StaticReadFileConfig{DenyPaths: []string{"secrets.env"}},
+		}, selected, triggers)
+		return reg.Get(BuiltinEditFile)
+	}
+	tool, ok := has(StaticEditFileConfig{Enabled: true, MaxBytes: 1024}, nil, nil)
+	if !ok {
+		t.Fatalf("edit_file not registered when enabled")
+	}
+	editTool, isEdit := tool.(*builtin.EditFileTool)
+	if !isEdit || !editTool.Enabled || editTool.MaxBytes != 1024 || len(editTool.DenyPaths) != 1 || editTool.DenyPaths[0] != "secrets.env" {
+		t.Fatalf("edit_file = %#v, want it enabled with the configured size and read_file's deny paths", tool)
+	}
+	if _, ok := has(StaticEditFileConfig{Enabled: false}, nil, nil); ok {
+		t.Fatalf("edit_file registered while disabled")
+	}
+	if _, ok := has(StaticEditFileConfig{Enabled: false}, nil, map[string]bool{BuiltinEditFile: true}); !ok {
+		t.Fatalf("edit_file not registered when named explicitly")
+	}
+	if _, ok := has(StaticEditFileConfig{Enabled: true}, map[string]bool{BuiltinBash: true}, map[string]bool{BuiltinEditFile: true}); ok {
+		t.Fatalf("edit_file registered despite selected allowlist")
+	}
+	if refs := ExplicitBuiltinToolRefs("fix it with $edit_file", nil); !refs[BuiltinEditFile] {
+		t.Fatalf("refs = %#v, want edit_file", refs)
 	}
 }
 

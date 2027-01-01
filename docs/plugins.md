@@ -453,7 +453,7 @@ You review. Change nothing. Report P0 and P1 findings only.
 | `name` (defaults to filename) | Role name and ID (lowercased; other characters normalized to `-`). |
 | `description` | "Use when" summary used by the agent to pick a role (at most **300 characters**). |
 | Markdown body | Role system prompt (at most **20,000 characters**). |
-| `tools` | Allowlist of tools the helper may call (comma-separated string or YAML list). Claude Code names translate automatically: `Read` → `read_file`, `Write` / `Edit` → `write_file`, `Bash` → `bash`, `WebFetch` → `url_fetch`, `WebSearch` → `web_search`, `Task` / `Agent` → `spawn`. Scoped patterns like `Bash(git *)` map to the base tool (`bash`); the argument pattern is ignored. Unknown tool names (`Grep`, `Glob`) remain in the allowlist and match nothing. Omitting `tools` imposes no tool restriction. |
+| `tools` | Allowlist of tools the helper may call (comma-separated string or YAML list). Claude Code names translate automatically: `Read` → `read_file`, `Write` → `write_file`, `Edit` / `MultiEdit` → `write_file` and `edit_file`, `Bash` → `bash`, `WebFetch` → `url_fetch`, `WebSearch` → `web_search`, `Task` / `Agent` → `spawn`. Scoped patterns like `Bash(git *)` map to the base tool (`bash`); the argument pattern is ignored. Unknown tool names (`Grep`, `Glob`) remain in the allowlist and match nothing. Omitting `tools` imposes no tool restriction. |
 | `model_profile` | Target profile from `llm.profiles`, or an external coding CLI via `coder:<backend>` (e.g. `coder:claude`); see [Assigning a role](arch/agents.md#assigning-a-role). |
 | `model`, `disallowedTools`, other keys | Ignored. |
 
@@ -1066,7 +1066,7 @@ Other Claude Code events (`SessionEnd`, `PermissionRequest`, `PreCompact`, etc.)
   - **Exit `2`**: Blocks the action using `stderr` as the block reason.
   - **Any other non-zero exit**: Logged and ignored (except malformed JSON on `PreToolUse`; see below).
 - **Execution order and timeouts**: Matching hooks for an event run **sequentially**. Default timeout is **60 seconds** (**30 seconds** on `UserPromptSubmit`), overridable via the hook's `timeout` field; timed-out hooks are terminated and ignored. Hooks declaring `"async": true` are spawned in the background without waiting.
-- **Tool name and parameter aliases**: Tools appear to hooks under Claude Code names—`bash` ↔ `Bash`, `powershell` ↔ `PowerShell`, `read_file` ↔ `Read`, `write_file` ↔ `Write`, `url_fetch` ↔ `WebFetch`, `web_search` ↔ `WebSearch`, `spawn` ↔ `Task`—and matchers accept either spelling. `tool_input` exposes the tool's parameters plus `file_path` whenever `path` is present, and `command` from string `cmd` on `bash`/`powershell` when `command` is absent. Conversely, tools declaring `file_path` or `command` in their schema also accept `path` or `cmd` aliases from hooks.
+- **Tool name and parameter aliases**: Tools appear to hooks under Claude Code names—`bash` ↔ `Bash`, `powershell` ↔ `PowerShell`, `read_file` ↔ `Read`, `write_file` ↔ `Write`, `edit_file` ↔ `Edit`, `url_fetch` ↔ `WebFetch`, `web_search` ↔ `WebSearch`, `spawn` ↔ `Task`—and matchers accept either spelling. `tool_input` exposes the tool's parameters plus `file_path` whenever `path` is present, and `command` from string `cmd` on `bash`/`powershell` when `command` is absent. Conversely, tools declaring `file_path` or `command` in their schema also accept `path` or `cmd` aliases from hooks.
 
 ### Hooks that call an MCP tool
 

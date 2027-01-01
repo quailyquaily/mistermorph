@@ -7,7 +7,7 @@
 - `integration/`: embeddable Go runtime API (`NewChecked`, `RunTask`, `ServeRuntimeAPI`, channel bots, coder passthrough).
 - `llm/`: shared LLM types, interfaces, pricing/context catalogs (`model_context_windows.yaml`, `model_latest.yaml`).
 - `providers/`: LLM backends (`providers/uniai/`, `providers/codex/`, `providers/xaioauth/`).
-- `tools/` and `tools/builtin/`: tool registry, built-ins (`bash`, `powershell`, `read_file`, `write_file`, `url_fetch`, `web_search`, `contacts_*`, `agent_send`, `job_list`, `job_manage`, `plan_create`, `image_*`, `channel_post`), and channel-specific tools (`tools/accountdm/`).
+- `tools/` and `tools/builtin/`: tool registry, built-ins (`bash`, `powershell`, `read_file`, `write_file`, `edit_file`, `url_fetch`, `web_search`, `contacts_*`, `agent_send`, `job_list`, `job_manage`, `plan_create`, `image_*`, `channel_post`), and channel-specific tools (`tools/accountdm/`).
 - `skills/`: skill discovery, selection, and installation logic for `SKILL.md`.
 - `internal/plugins/`: Claude Code-format and `.morph-plugin` plugins (skills, hooks via `command`, `mcp_tool`, or embedded `moejs` `js`, MCP servers, agent files as a role set, offered jobs, Console Canvas pages including standalone `surface` workbenches, embedded `moejs` custom tools, background `service` workers, channel plugins, memory modules, and `"orchestration"` multi-topic host APIs); `docs/plugins.md` documents the contract.
 - `internal/pluginjs/` and `internal/pluginmemory/`: the `moejs` host a plugin's JavaScript module runs in, and the runtime of a plugin that keeps the agent's memories (its `memory` module: `search`, `add`, `ingest`, `forget`).

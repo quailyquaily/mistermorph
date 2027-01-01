@@ -19,6 +19,7 @@ var aliases = map[string][]alias{
 	"web_search":            {{"q", "query"}, {"max_results", "limit"}},
 	"read_file":             fileAliases,
 	"write_file":            fileAliases,
+	"edit_file":             fileAliases,
 	"job_manage":            {{"at", "run_at"}, {"tz", "timezone"}},
 	"skill_install_preview": {{"link", "url"}},
 	"work_thread":           {{"workspace", "workspace_dir"}},

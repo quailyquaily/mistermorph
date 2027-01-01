@@ -128,6 +128,8 @@ Shell defaults are platform-specific:
 - `tools.read_file.deny_paths` (also applies to `send_file`) (`agent.db`, `jobs.db`, `config.yaml.imported` and the SQLite `-wal`, `-shm` and `-journal` files of those and of every listed entry are always denied, even by a list that leaves them out)
 - `tools.write_file.enabled`
 - `tools.write_file.max_bytes`
+- `tools.edit_file.enabled`
+- `tools.edit_file.max_bytes` (largest file `edit_file` edits, and largest result it writes)
 - `tools.spawn.enabled`
 - `tools.coder.enabled`
 - `tools.coder.path_extra`

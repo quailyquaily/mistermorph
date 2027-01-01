@@ -14,7 +14,7 @@ Mister Morph registers tools in four layers according to the runtime environment
 
 With `tools.tool_search.enabled: true` (the default), tool visibility follows three tiers:
 
-- **Always visible (Core + orchestration & lightweight interaction)**: `read_file`, `write_file`, `bash` / `powershell`, `url_fetch`, `web_search`, `contacts_list`, `job_list`, `memory_save`, `tool_search`, `codemode`, `spawn`, `coder`, `list_model_profiles`, plus context-specific direct tools (`ask_user`, `message_react`, `workspace_list`, `topic_search`, and `work_thread` in Console owner chats, and `channel_post` on post-capable channels).
+- **Always visible (Core + orchestration & lightweight interaction)**: `read_file`, `write_file`, `edit_file`, `bash` / `powershell`, `url_fetch`, `web_search`, `contacts_list`, `job_list`, `memory_save`, `tool_search`, `codemode`, `spawn`, `coder`, `list_model_profiles`, plus context-specific direct tools (`ask_user`, `message_react`, `workspace_list`, `topic_search`, and `work_thread` in Console owner chats, and `channel_post` on post-capable channels).
 - **Progressive disclosure (`tool_search`)**: MCP tools, `job_manage`, `plan_create`, `agent_send`, `contacts_send` (in ordinary chats), `send_file` / `send_photo` / `send_voice`, `memory_search` / `memory_forget` / `journal_search` / `journal_read`, `config_get` / `config_set`, `workspace_use` / `topic_read` in Console owner chats, and Console install tools (`skill_install*`, `plugin_install*`). Naming `$tool_name` in task text exposes an enabled or disabled built-in tool immediately for that turn.
 - **Intent-triggered**: `image_generate` and `image_edit` attach dynamically when a turn carries image intent (or `$image_generate` / `$image_edit`) or retains active image session state.
 
@@ -22,7 +22,7 @@ With `tools.tool_search.enabled: true` (the default), tool visibility follows th
 
 | Group | Tools |
 |---|---|
-| Static tools | `read_file`, `write_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_list`, `contacts_send`, `agent_send`, `job_list`, `config_get`, `config_set` |
+| Static tools | `read_file`, `write_file`, `edit_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_list`, `contacts_send`, `agent_send`, `job_list`, `config_get`, `config_set` |
 | Engine tools | `spawn`, `coder`, `codemode`, `tool_search`, `list_model_profiles` |
 | Runtime & audience tools | `job_manage`, `plan_create`, `image_generate`, `image_edit`, `memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read` |
 | Console owner & Solo tools | `workspace_list`, `workspace_use`, `topic_search`, `topic_read`, `work_thread`, `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install` |
@@ -46,6 +46,12 @@ Reads local text files (workspace source files, `SKILL.md`, cached downloads, lo
 
 Writes local files in overwrite or append mode.
 - Writes are allowed under `workspace_dir`, `file_cache_dir`, or `file_state_dir`. Relative paths resolve under `workspace_dir` when a workspace is attached (otherwise `file_cache_dir`); size is capped by `tools.write_file.max_bytes`.
+
+### `edit_file`
+
+Changes an existing file by exact string replacement and returns a line-numbered diff.
+- Takes `file_path` and `edits`, a list of `{"old": "...", "new": "...", "replace_all": false}`. `old` must match the file's text exactly and exactly once, unless `replace_all` is true. Edits apply in order, and the file is written only if all of them succeed.
+- Never creates a file. Paths resolve as for `write_file`; the files `read_file` denies are refused; file and result size are capped by `tools.edit_file.max_bytes`.
 
 ### `bash` & `powershell`
 

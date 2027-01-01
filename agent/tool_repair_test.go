@@ -17,6 +17,7 @@ func TestResolveToolName(t *testing.T) {
 	for _, name := range []string{
 		"read_file",
 		"write_file",
+		"edit_file",
 		"bash",
 		"url_fetch",
 		"web_search",
@@ -53,6 +54,8 @@ func TestResolveToolName(t *testing.T) {
 		{name: "read aliases", input: "view_file", want: "read_file", wantOK: true},
 		{name: "cat alias with prefix", input: "default_api:cat", want: "read_file", wantOK: true},
 		{name: "write alias", input: "overwrite-file", want: "write_file", wantOK: true},
+		{name: "edit aliases", input: "functions.Edit", want: "edit_file", wantOK: true},
+		{name: "edit alias by another name", input: "str_replace", want: "edit_file", wantOK: true},
 		{name: "bash aliases", input: "functions.run_terminal_command", want: "bash", wantOK: true},
 		{name: "url_fetch alias", input: "http_request", want: "url_fetch", wantOK: true},
 		{name: "web_search alias", input: "google_search", want: "web_search", wantOK: true},

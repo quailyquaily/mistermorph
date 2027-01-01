@@ -39,7 +39,7 @@ func (s *Collector) HandleEvent(ctx context.Context, event agent.Event) {
 	if ctx != nil {
 		entry.Deadline, _ = ctx.Deadline()
 	}
-	if event.ToolName == "write_file" {
+	if event.ToolName == "write_file" || event.ToolName == "edit_file" {
 		path, ok := event.Args["file_path"].(string)
 		if !ok {
 			path, _ = event.Args["path"].(string)

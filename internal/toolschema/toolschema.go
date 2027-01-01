@@ -38,6 +38,7 @@ func Build() Catalog {
 	general := []tools.Tool{
 		builtin.NewReadFileTool(0),
 		builtin.NewWriteFileTool(true, 0, roots),
+		builtin.NewEditFileTool(true, 0, roots),
 		builtin.NewBashTool(true, 0, 0, roots),
 		builtin.NewPowerShellTool(true, 0, 0, roots),
 		builtin.NewURLFetchTool(true, 0, 0, "", ""),

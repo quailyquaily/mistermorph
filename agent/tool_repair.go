@@ -65,6 +65,13 @@ var toolNameAliases = map[string]string{
 	"savefile":      "write_file",
 	"overwritefile": "write_file",
 
+	// edit_file <- edit, replace_in_file, str_replace, patch_file
+	"edit":          "edit_file",
+	"multiedit":     "edit_file",
+	"replaceinfile": "edit_file",
+	"strreplace":    "edit_file",
+	"patchfile":     "edit_file",
+
 	// bash <- shell, terminal, exec, execute, run_command, bash_command, run_bash, run_shell, run_terminal_command
 	"shell":              "bash",
 	"terminal":           "bash",

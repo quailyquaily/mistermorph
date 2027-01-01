@@ -276,7 +276,8 @@ type SoloSource struct {
 const (
 	// SoloUseSelect: the run made the folder its workspace (workspace_use).
 	SoloUseSelect = "select"
-	// SoloUseReadFile and SoloUseWriteFile: read_file and write_file calls on files inside the workspace.
+	// SoloUseReadFile and SoloUseWriteFile: read_file calls, and write_file and edit_file calls, on
+	// files inside the workspace.
 	SoloUseReadFile  = "read_file"
 	SoloUseWriteFile = "write_file"
 	// SoloUseShell: shell commands run in the workspace (bash, powershell).

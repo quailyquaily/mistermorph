@@ -385,7 +385,7 @@ func renderPluginsPromptBlock(plugins []*Plugin, notes []string, includeHookNote
 	for _, p := range plugins {
 		if !p.Native {
 			if len(disabled) == 0 {
-				b.WriteString("- Plugins written for Claude Code name its tools: `Skill` is the step above, `Bash` is `bash`, `Read` is `read_file`, `Write` and `Edit` are `write_file`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task`/`Agent` (a subagent) is `spawn`. A tool you do not have: do that step yourself, do not invent a call.\n")
+				b.WriteString("- Plugins written for Claude Code name its tools: `Skill` is the step above, `Bash` is `bash`, `Read` is `read_file`, `Write` is `write_file`, `Edit` is `edit_file`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task`/`Agent` (a subagent) is `spawn`. A tool you do not have: do that step yourself, do not invent a call.\n")
 			} else {
 				var mappings []string
 				if !disabled["read_file"] {
@@ -398,7 +398,10 @@ func renderPluginsPromptBlock(plugins []*Plugin, notes []string, includeHookNote
 					mappings = append(mappings, "`Read` is `read_file`")
 				}
 				if !disabled["write_file"] {
-					mappings = append(mappings, "`Write` and `Edit` are `write_file`")
+					mappings = append(mappings, "`Write` is `write_file`")
+				}
+				if !disabled["edit_file"] {
+					mappings = append(mappings, "`Edit` is `edit_file`")
 				}
 				if !disabled["url_fetch"] {
 					mappings = append(mappings, "`WebFetch` is `url_fetch`")
@@ -464,6 +467,7 @@ var claudeToolNames = map[string]string{
 	"powershell": "PowerShell",
 	"read_file":  "Read",
 	"write_file": "Write",
+	"edit_file":  "Edit",
 	"url_fetch":  "WebFetch",
 	"web_search": "WebSearch",
 	"spawn":      "Task",
@@ -535,7 +539,7 @@ func defaultToHookInput(name string, params map[string]any) map[string]any {
 	for k, v := range params {
 		input[k] = v
 	}
-	if name == "read_file" || name == "write_file" {
+	if name == "read_file" || name == "write_file" || name == "edit_file" {
 		if path, ok := input["file_path"].(string); ok && input["path"] == nil {
 			input["path"] = path
 		}
