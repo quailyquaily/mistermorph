@@ -51,6 +51,8 @@ Writes local files in overwrite or append mode.
 
 Changes an existing file by exact string replacement and returns a line-numbered diff.
 - Takes `file_path` and `edits`, a list of `{"old": "...", "new": "...", "replace_all": false}`. `old` must match the file's text exactly and exactly once, unless `replace_all` is true. Edits apply in order, and the file is written only if all of them succeed.
+- LF and CRLF match interchangeably. New lines follow the file’s first line ending. Other whitespace must match exactly. On a failed match the error may suggest a similar line, but the tool never applies that suggestion automatically.
+- The tool rejects edits that leave the file unchanged, including batches that cancel themselves out. It writes a temporary file in the same directory and renames it over the target, preserving permission bits.
 - Never creates a file. Paths resolve as for `write_file`; the files `read_file` denies are refused; file and result size are capped by `tools.edit_file.max_bytes`.
 
 ### `bash` & `powershell`

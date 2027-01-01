@@ -619,3 +619,87 @@ func TestEditFileSchemaIsValidJSON(t *testing.T) {
 		t.Fatalf("Name() = %q", tool.Name())
 	}
 }
+
+func TestEditFileLineEndings(t *testing.T) {
+	for _, tc := range []struct{ name, input, old, replacement, want string }{
+		{"CRLF", "a\r\nb\r\nc\r\n", "a\nb", "one\ntwo", "one\r\ntwo\r\nc\r\n"},
+		{"LF", "a\nb\n", "a\r\nb", "one\r\ntwo", "one\ntwo\n"},
+		{"mixed", "a\r\nb\nx\na\nb\r\n", "a\nb", "one\ntwo", "one\r\ntwo\nx\none\r\ntwo\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, path := editFileFixture(t, tc.input)
+			res, err := runEditFile(t, tool, path, editAll(tc.old, tc.replacement))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mustReadFile(t, path); got != tc.want || res.Bytes != len(tc.want) {
+				t.Fatalf("got %q (%d bytes), want %q", got, res.Bytes, tc.want)
+			}
+		})
+	}
+}
+
+func TestEditFileHintAndNoChange(t *testing.T) {
+	const original = "first\r\n    return value\r\nlast\n"
+	tool, path := editFileFixture(t, original)
+	for _, tc := range []struct {
+		edits []any
+		want  string
+	}{
+		{[]any{edit("  return value\nlast\nx", "x")}, "closest line 2: \"    return value\""},
+		{[]any{edit("first", "changed"), edit("changed", "first")}, "unchanged"},
+		{[]any{edit("first\n", "first\r\n")}, "identical"},
+	} {
+		if _, err := runEditFile(t, tool, path, tc.edits...); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("got %v, want %q", err, tc.want)
+		}
+		if got := mustReadFile(t, path); got != original {
+			t.Fatalf("unexpected write: %q", got)
+		}
+	}
+}
+
+func TestEditFileMixedEndingsStillRequireUniqueMatch(t *testing.T) {
+	const original = "a\r\nb\na\nb\n"
+	tool, path := editFileFixture(t, original)
+	_, err := runEditFile(t, tool, path, edit("a\nb", "x"))
+	if err == nil || !strings.Contains(err.Error(), "found 2 occurrences") {
+		t.Fatalf("expected ambiguous match, got %v", err)
+	}
+	if got := mustReadFile(t, path); got != original {
+		t.Fatalf("unexpected write: %q", got)
+	}
+}
+
+func TestEditFileAtomicSymlink(t *testing.T) {
+	tool, path := editFileFixture(t, "before")
+	link := filepath.Join(filepath.Dir(path), "alias")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skip(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runEditFile(t, tool, link, edit("before", "after")); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) || mustReadFile(t, link) != "after" || after.Mode() != before.Mode() {
+		t.Fatal("expected target replacement preserving mode")
+	}
+	if _, err := os.Readlink(link); err != nil {
+		t.Fatal(err)
+	}
+	_, outside := editFileFixture(t, "outside")
+	escape := filepath.Join(filepath.Dir(path), "escape")
+	if err := os.Symlink(outside, escape); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runEditFile(t, tool, escape, edit("outside", "changed")); err == nil || mustReadFile(t, outside) != "outside" {
+		t.Fatal("expected refusal to edit a target outside the allowed roots")
+	}
+}

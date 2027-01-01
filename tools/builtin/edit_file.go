@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/quailyquaily/mistermorph/internal/fsstore"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/toolparams"
 )
@@ -62,8 +63,8 @@ func (t *EditFileTool) Name() string { return "edit_file" }
 
 func (t *EditFileTool) Description() string {
 	return "Edits an existing local text file by exact string replacement and returns a line-numbered diff of the change. " +
-		"Each edit replaces `old` with `new`; `old` must match the file's current text exactly (whitespace and line breaks included) and exactly once, unless `replace_all` is true. " +
-		"Edits apply in order, each to the result of the one before, and the file is written only if every edit succeeds. " +
+		"Each edit replaces `old` with `new`; `old` must match the file's current text exactly (including whitespace, treating LF and CRLF as equivalent) and exactly once, unless `replace_all` is true. " +
+		"Edits apply in order, each to the result of the one before, and the file is written only if every edit succeeds and the final content changes. " +
 		"It never creates a file (use write_file for that). Edits are restricted to workspace_dir, file_cache_dir, or file_state_dir."
 }
 
@@ -153,18 +154,24 @@ func (t *EditFileTool) Execute(ctx context.Context, params map[string]any) (stri
 		}
 		return "", fmt.Errorf("edit_file: cannot read %s: %w", path, err)
 	}
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		if offending, ok := denyPath(real, denied); ok {
-			return "", fmt.Errorf("edit_file: editing %s is denied (matches %q)", path, offending)
-		}
+	// Rename the target, keeping a symlink at the requested path intact.
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("edit_file: cannot resolve %s: %w", path, err)
+	}
+	if offending, ok := denyPath(real, denied); ok {
+		return "", fmt.Errorf("edit_file: editing %s is denied (matches %q)", path, offending)
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("edit_file: not a regular file: %s", path)
 	}
+	if !withinResolvedRoot(roots.WorkspaceDir, real) && !withinResolvedRoot(roots.FileCacheDir, real) && !withinResolvedRoot(roots.FileStateDir, real) {
+		return "", fmt.Errorf("edit_file: resolved path outside allowed base dirs: %s", path)
+	}
 	if info.Size() > int64(maxBytes) {
 		return "", fmt.Errorf("edit_file: file too large to edit: %s (%d bytes > %d max)", path, info.Size(), maxBytes)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(real)
 	if err != nil {
 		return "", fmt.Errorf("edit_file: cannot read %s: %w", path, err)
 	}
@@ -173,11 +180,14 @@ func (t *EditFileTool) Execute(ctx context.Context, params map[string]any) (stri
 	}
 
 	original := string(raw)
+	firstLF := strings.IndexByte(original, '\n')
+	crlf := firstLF > 0 && original[firstLF-1] == '\r'
 	current := original
 	replacements := 0
 	for i, edit := range edits {
 		label := fmt.Sprintf("edit_file: edit %d of %d", i+1, len(edits))
-		count := strings.Count(current, edit.Old)
+		view := strings.ReplaceAll(current, "\r\n", "\n")
+		count := strings.Count(view, edit.Old)
 		after := ""
 		if i > 0 {
 			after = fmt.Sprintf(" as it stands after edit(s) 1-%d", i)
@@ -186,26 +196,57 @@ func (t *EditFileTool) Execute(ctx context.Context, params map[string]any) (stri
 			}
 		}
 		switch {
-		case count == 0 && edit.ReplaceAll:
-			return "", fmt.Errorf("%s: old text not found in %s%s (found 0 occurrences, expected at least 1); old must match the file exactly, whitespace and line breaks included; nothing was written", label, path, after)
 		case count == 0:
-			return "", fmt.Errorf("%s: old text not found in %s%s (found 0 occurrences, expected exactly 1); old must match the file exactly, whitespace and line breaks included; nothing was written", label, path, after)
+			expected := "exactly 1"
+			if edit.ReplaceAll {
+				expected = "at least 1"
+			}
+			return "", fmt.Errorf("%s: old text not found in %s%s (found 0 occurrences, expected %s); check whitespace and line breaks; nothing was written%s", label, path, after, expected, editMatchHint(view, edit.Old))
 		case count > 1 && !edit.ReplaceAll:
-			return "", fmt.Errorf("%s: old text is ambiguous in %s%s (found %d occurrences, expected exactly 1; they start at %s); add surrounding text to old to make it unique, or set replace_all=true; nothing was written", label, path, after, count, occurrenceLines(current, edit.Old))
+			return "", fmt.Errorf("%s: old text is ambiguous in %s%s (found %d occurrences, expected exactly 1; they start at %s); add surrounding text to old to make it unique, or set replace_all=true; nothing was written", label, path, after, count, occurrenceLines(view, edit.Old))
 		}
-		size := len(current) + count*(len(edit.New)-len(edit.Old))
-		if size > maxBytes {
+		if crlf {
+			edit.New = strings.ReplaceAll(edit.New, "\n", "\r\n")
+		}
+		// Keep unmatched bytes verbatim, even in a file with mixed line endings.
+		var result strings.Builder
+		rest := current
+		var size int64
+		for range count {
+			before, tail, _ := strings.Cut(view, edit.Old)
+			start := editRawOffset(rest, len(before))
+			end := start + editRawOffset(rest[start:], len(edit.Old))
+			size += int64(start) + int64(len(edit.New))
+			if size <= int64(maxBytes) {
+				result.WriteString(rest[:start])
+				result.WriteString(edit.New)
+			}
+			rest, view = rest[end:], tail
+		}
+		size += int64(len(rest))
+		if size > int64(maxBytes) {
 			return "", fmt.Errorf("%s: result too large for %s (%d bytes > %d max); nothing was written", label, path, size, maxBytes)
 		}
-		if edit.ReplaceAll {
-			current = strings.ReplaceAll(current, edit.Old, edit.New)
-		} else {
-			current = strings.Replace(current, edit.Old, edit.New, 1)
-		}
+		result.WriteString(rest)
+		current = result.String()
 		replacements += count
 	}
 
-	if err := os.WriteFile(path, []byte(current), info.Mode().Perm()); err != nil {
+	if current == original {
+		return "", fmt.Errorf("edit_file: edits leave %s unchanged; nothing was written", path)
+	}
+	// fsstore trims paths and defaults mode 0 to 0600. Never redirect a
+	// resolved target or grant extra permissions through those defaults.
+	if strings.TrimSpace(real) != real || info.Mode().Perm() == 0 {
+		return "", fmt.Errorf("edit_file: cannot safely replace %s", path)
+	}
+	// Rename only requires directory access. Retain the original write permission check.
+	f, err := os.OpenFile(real, os.O_WRONLY, 0)
+	if err != nil {
+		return "", fmt.Errorf("edit_file: cannot write %s: %w", path, err)
+	}
+	_ = f.Close()
+	if err := fsstore.WriteTextAtomic(real, current, fsstore.FileOptions{FilePerm: info.Mode().Perm()}); err != nil {
 		return "", fmt.Errorf("edit_file: cannot write %s: %w", path, err)
 	}
 
@@ -228,6 +269,64 @@ func (t *EditFileTool) Execute(ctx context.Context, params map[string]any) (stri
 		"diff_truncated": truncated,
 	})
 	return strings.TrimRight(out.String(), "\n"), nil
+}
+
+// editRawOffset maps an LF-normalized prefix length back to the original bytes.
+func editRawOffset(raw string, n int) int {
+	for i := 0; i < n; i++ {
+		if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
+			n++
+		}
+	}
+	return n
+}
+
+// Rank candidate lines by shared character pairs. Hints never select a write target.
+func editMatchHint(text, old string) string {
+	var anchor string
+	for line := range strings.SplitSeq(old, "\n") {
+		if line = strings.TrimSpace(line); len(line) > len(anchor) {
+			anchor = line
+		}
+	}
+	if anchor == "" {
+		return ""
+	}
+	pairs := make(map[[2]rune]bool)
+	var prev rune
+	for _, r := range anchor {
+		pairs[[2]rune{prev, r}] = true
+		prev = r
+	}
+	var best string
+	var lineNo, bestLine int
+	bestScore := 0.0
+	seen := make(map[[2]rune]int)
+	for line := range strings.SplitSeq(text, "\n") {
+		lineNo++
+		prev = 0
+		hits, size := 0, 0
+		for _, r := range strings.TrimSpace(line) {
+			pair := [2]rune{prev, r}
+			if pairs[pair] && seen[pair] != lineNo {
+				hits++
+				seen[pair] = lineNo
+			}
+			size++
+			prev = r
+		}
+		score := float64(2*hits) / float64(len(pairs)+size)
+		if score > bestScore {
+			best, bestLine, bestScore = line, lineNo, score
+		}
+	}
+	if bestLine == 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(best) > 240 {
+		best = string([]rune(best)[:240]) + "…"
+	}
+	return fmt.Sprintf("; closest line %d: %q", bestLine, best)
 }
 
 // parseFileEdits reads the edits parameter: a non-empty array of {old, new, replace_all} objects.
@@ -280,6 +379,8 @@ func parseFileEdits(raw any, maxBytes int) ([]fileEdit, error) {
 		if !hasNew {
 			return nil, fmt.Errorf("%s: new is missing; give the replacement text (\"\" deletes old)", label)
 		}
+		edit.Old = strings.ReplaceAll(edit.Old, "\r\n", "\n")
+		edit.New = strings.ReplaceAll(edit.New, "\r\n", "\n")
 		if edit.Old == edit.New {
 			return nil, fmt.Errorf("%s: old and new are identical; nothing to change", label)
 		}
