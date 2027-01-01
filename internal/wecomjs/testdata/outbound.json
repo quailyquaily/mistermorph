@@ -1,0 +1,1128 @@
+{
+ "cases": [
+  {
+   "kind": "parts",
+   "name": "one message",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "你好",
+     1
+    ]
+   ],
+   "limit": 20480,
+   "expect": {
+    "error": false,
+    "count": 1,
+    "sizes": [
+     15
+    ],
+    "sha256": "8c8dee22b9a438edb4a6bcd8f9a1164575e420baa9efe09afd6c9038d7e7e990"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "no label",
+   "text": [
+    [
+     "hello",
+     1
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 1,
+    "sizes": [
+     5
+    ],
+    "sha256": "f3aefe62965a91903610f0e23cc8a69d5b87cea6d28e75489b0d2ca02ed7993c"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "exactly the limit",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "a",
+     55
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 1,
+    "sizes": [
+     64
+    ],
+    "sha256": "fd38ab83230b4ec1024505e898ff7626d9ec9628312708a7ae9b2afdde12e341"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "one byte over the limit",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "a",
+     56
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 2,
+    "sizes": [
+     62,
+     30
+    ],
+    "sha256": "cc8b777854763774c4aa5309b1da199ba6804d61a8db86de7add8a4b56f7cb5b"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "multi-byte exactly the limit",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "你",
+     6823
+    ],
+    [
+     "a",
+     2
+    ]
+   ],
+   "limit": 20480,
+   "expect": {
+    "error": false,
+    "count": 1,
+    "sizes": [
+     20480
+    ],
+    "sha256": "4f4473eefe0ee2474945acc8fc537e4497e669fa6a23d5f638d448256e20c5eb"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "multi-byte one byte over",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "你",
+     6823
+    ],
+    [
+     "a",
+     3
+    ]
+   ],
+   "limit": 20480,
+   "expect": {
+    "error": false,
+    "count": 2,
+    "sizes": [
+     20478,
+     30
+    ],
+    "sha256": "bcf1398e5098b8f074c417920a93af992c2f6907d0e515c6d6ccc393b7d992c1"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "three-byte characters across the cut",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "你",
+     400
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 29,
+    "sizes": [
+     61,
+     61,
+     61,
+     61,
+     61,
+     61,
+     61,
+     61,
+     61,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     62,
+     44
+    ],
+    "sha256": "674269f755a4532fc1e0cec59de4af9cbd21e56c815396191608b1464a24c4b1"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "four-byte characters across the cut",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "😀",
+     300
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 28,
+    "sizes": [
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     32
+    ],
+    "sha256": "6e9109dab56236cabfed3fca8a4095612e48941af2a9ca1b501ab48b2539b334"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "two-byte characters across the cut",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "é",
+     500
+    ]
+   ],
+   "limit": 65,
+   "expect": {
+    "error": false,
+    "count": 23,
+    "sizes": [
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     52
+    ],
+    "sha256": "e7f1c0ce26eaaa1f6b524593e523a3aa651ff65be3d4a8d657cac9b51c402e0b"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "mixed widths across the cut",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "a你😀é",
+     2000
+    ]
+   ],
+   "limit": 100,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "offset mixed widths",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "x",
+     1
+    ],
+    [
+     "a你😀é",
+     2000
+    ]
+   ],
+   "limit": 101,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "ASCII in many parts",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "abcdefghij",
+     500
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "99 parts",
+   "text": [
+    [
+     "a",
+     5247
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 99,
+    "sizes": [
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64
+    ],
+    "sha256": "9879a82035906bcad93bf8c793493d8fc504214919342dca059b98651f7083aa"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "98 parts and a byte",
+   "text": [
+    [
+     "a",
+     5195
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 99,
+    "sizes": [
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     64,
+     12
+    ],
+    "sha256": "3f69d19b9f8b0780b38c95d1c490180c8c19696d58c543f366c9aea3584ca667"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "100 parts",
+   "text": [
+    [
+     "a",
+     5248
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "far too long",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "a",
+     200000
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "default limit in two parts",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "你",
+     7000
+    ]
+   ],
+   "limit": 20480,
+   "expect": {
+    "error": false,
+    "count": 2,
+    "sizes": [
+     20478,
+     558
+    ],
+    "sha256": "4e8e3963f45439f727ddb3181b19f5bef79ee8bea800aafa41838dc8e751c1e7"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "default limit in many parts",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "好😀",
+     40000
+    ]
+   ],
+   "limit": 20480,
+   "expect": {
+    "error": false,
+    "count": 14,
+    "sizes": [
+     20476,
+     20477,
+     20476,
+     20477,
+     20476,
+     20477,
+     20476,
+     20477,
+     20476,
+     20478,
+     20477,
+     20478,
+     20477,
+     14073
+    ],
+    "sha256": "6473c5921ec5396e0ef53dee0844e2397efe89acf2e2d87f52d12b1022348245"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "empty text",
+   "label": "[task-1] ",
+   "text": [],
+   "limit": 20480,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "label leaves no room",
+   "label": "[llllllllllllllllllllllllllllllllllllllllllllllllllllllllllll] ",
+   "text": [
+    [
+     "a",
+     100
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "label leaves three bytes",
+   "label": "llllllllllllllllllllllllllllllllllllllllllllllllll",
+   "text": [
+    [
+     "a",
+     100
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "label leaves four bytes",
+   "label": "lllllllllllllllllllllllllllllllllllllllllllllllll",
+   "text": [
+    [
+     "你a",
+     10
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 10,
+    "sizes": [
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     63,
+     64
+    ],
+    "sha256": "29b57e8156c3e28014fcf1529475a0aa8a443ea2158bd81cb6177ec3ea9192e5"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "multi-byte label",
+   "label": "[任务-1] ",
+   "text": [
+    [
+     "你好，世界。",
+     200
+    ]
+   ],
+   "limit": 128,
+   "expect": {
+    "error": false,
+    "count": 35,
+    "sizes": [
+     126,
+     126,
+     126,
+     126,
+     126,
+     126,
+     126,
+     126,
+     126,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     127,
+     52
+    ],
+    "sha256": "1d17b91cd60c284627548d4eea0cdd88ae4dfde2bf8d6a06cfc4dbf2e1cdebb5"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "limit below the label",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "a",
+     10
+    ]
+   ],
+   "limit": 4,
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "text ends at a cut",
+   "text": [
+    [
+     "a",
+     106
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 2,
+    "sizes": [
+     62,
+     62
+    ],
+    "sha256": "ef79ab54244db4511f4b5c074be6d502431c2c03d6c83106c6f2c922531b3e81"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "text ends one past a cut",
+   "text": [
+    [
+     "a",
+     107
+    ]
+   ],
+   "limit": 64,
+   "expect": {
+    "error": false,
+    "count": 3,
+    "sizes": [
+     62,
+     62,
+     10
+    ],
+    "sha256": "1ce4853557ea59ae70cff022830f452d4b47209a212f201e6c6b96528ba782c7"
+   }
+  },
+  {
+   "kind": "parts",
+   "name": "newlines stay where they are",
+   "label": "[task-1] ",
+   "text": [
+    [
+     "line\n",
+     300
+    ]
+   ],
+   "limit": 80,
+   "expect": {
+    "error": false,
+    "count": 25,
+    "sizes": [
+     79,
+     79,
+     79,
+     79,
+     79,
+     79,
+     79,
+     79,
+     79,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80,
+     80
+    ],
+    "sha256": "83866afb9f39f916bbca01562f082231aed2757ef77230c2a979510223b09284"
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "short",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     "你好",
+     1
+    ]
+   ],
+   "expect": {
+    "error": false,
+    "frame": {
+     "cmd": "aibot_respond_msg",
+     "headers": {
+      "req_id": "callback"
+     },
+     "body": {
+      "msgtype": "stream",
+      "stream": {
+       "content": "你好",
+       "finish": true,
+       "id": "final"
+      }
+     }
+    }
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "empty",
+   "request": "callback",
+   "stream": "final",
+   "text": [],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "exactly the limit",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     "a",
+     20480
+    ]
+   ],
+   "expect": {
+    "error": false,
+    "count": 1,
+    "sizes": [
+     20480
+    ],
+    "sha256": "6fce34365dc8c8a013cba32ea322f4b3e7ddef3a0a27f3b28f165c8deb70b0c3"
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "one byte over the limit",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     "a",
+     20481
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "multi-byte exactly the limit",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     "你",
+     6826
+    ],
+    [
+     "a",
+     2
+    ]
+   ],
+   "expect": {
+    "error": false,
+    "count": 1,
+    "sizes": [
+     20480
+    ],
+    "sha256": "5eedce5c6bf3eec9da13daf4e22ec0d34abbc69eb233389171313c3730a44877"
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "multi-byte one byte over the limit",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     "你",
+     6826
+    ],
+    [
+     "a",
+     3
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "multi-byte over by part of a character",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     "你",
+     6827
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "four-byte exactly the limit",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     "😀",
+     5120
+    ]
+   ],
+   "expect": {
+    "error": false,
+    "count": 1,
+    "sizes": [
+     20480
+    ],
+    "sha256": "fcef165692ef1cf183911b24a1f756f9b2c94c44c3a8462a30a8160b4e8841d2"
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "four-byte over the limit",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     "😀",
+     5121
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "request with a space",
+   "request": "call back",
+   "stream": "final",
+   "text": [
+    [
+     "ok",
+     1
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "request empty",
+   "stream": "final",
+   "text": [
+    [
+     "ok",
+     1
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "stream empty",
+   "request": "callback",
+   "text": [
+    [
+     "ok",
+     1
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "stream with a newline",
+   "request": "callback",
+   "stream": "fi\nnal",
+   "text": [
+    [
+     "ok",
+     1
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "request of 257 bytes",
+   "request": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+   "stream": "final",
+   "text": [
+    [
+     "ok",
+     1
+    ]
+   ],
+   "expect": {
+    "error": true
+   }
+  },
+  {
+   "kind": "reply",
+   "name": "white space only",
+   "request": "callback",
+   "stream": "final",
+   "text": [
+    [
+     " \n",
+     1
+    ]
+   ],
+   "expect": {
+    "error": false,
+    "frame": {
+     "cmd": "aibot_respond_msg",
+     "headers": {
+      "req_id": "callback"
+     },
+     "body": {
+      "msgtype": "stream",
+      "stream": {
+       "content": " \n",
+       "finish": true,
+       "id": "final"
+      }
+     }
+    }
+   }
+  }
+ ]
+}
