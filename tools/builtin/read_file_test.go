@@ -359,3 +359,175 @@ func TestReadFileTool_LinePagination(t *testing.T) {
 		}
 	})
 }
+
+// pngHeader is the start of a PNG file: the signature and the length and type of its first chunk.
+const pngHeader = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+
+func TestReadFileTool_RefusesBinaryContent(t *testing.T) {
+	dir := t.TempDir()
+	textLines := strings.Repeat("a line of text\n", 40)
+
+	cases := []struct {
+		name     string
+		file     string
+		content  string
+		wantKind string
+	}{
+		{name: "png", file: "pixel.png", content: pngHeader + strings.Repeat("\x00\x01\xfe", 50), wantKind: "image/png"},
+		// The name says text; the content decides.
+		{name: "png_renamed_to_txt", file: "notes.txt", content: pngHeader + strings.Repeat("\x00\x01\xfe", 50), wantKind: "image/png"},
+		{name: "png_signature_without_nul", file: "short.png", content: "\x89PNG\r\n\x1a\n", wantKind: "image/png"},
+		{name: "jpeg", file: "photo.jpg", content: "\xff\xd8\xff\xe0\x10JFIF\x01\x01", wantKind: "image/jpeg"},
+		{name: "gif", file: "anim.gif", content: "GIF89a\x01\x00\x01\x00\x80\x00\x00", wantKind: "image/gif"},
+		{name: "pdf", file: "paper.pdf", content: "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n", wantKind: "application/pdf"},
+		{name: "zip", file: "bundle.zip", content: "PK\x03\x04\x14\x00\x08\x00data", wantKind: "application/zip"},
+		{name: "nul_in_text", file: "data.log", content: "line one\nline\x00two\n", wantKind: "binary"},
+		{name: "nul_after_many_lines", file: "late.log", content: textLines + "\x00\n", wantKind: "binary"},
+		{name: "elf", file: "tool", content: "\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00", wantKind: "binary"},
+		{name: "control_bytes_without_nul", file: "blob.dat", content: "\x01\x02\x03\x04\x05\x06\xff\xfe", wantKind: "binary"},
+		{name: "utf16_text", file: "wide.txt", content: "\xff\xfeh\x00i\x00\n\x00", wantKind: "binary"},
+	}
+
+	modes := []struct {
+		name   string
+		params map[string]any
+	}{
+		{name: "unpaged", params: map[string]any{}},
+		{name: "paged_first_page", params: map[string]any{"offset": 1, "limit": 5}},
+		// A page that starts after the binary bytes is refused as well.
+		{name: "paged_later_page", params: map[string]any{"offset": 30, "limit": 5}},
+		{name: "paged_limit_only", params: map[string]any{"limit": 1}},
+	}
+
+	for _, maxBytes := range []int64{0, 64, 256 * 1024} {
+		for _, tc := range cases {
+			path := filepath.Join(dir, tc.file)
+			if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range modes {
+				t.Run(fmt.Sprintf("%s/%s/max_%d", tc.name, mode.name, maxBytes), func(t *testing.T) {
+					params := map[string]any{"file_path": path}
+					for k, v := range mode.params {
+						params[k] = v
+					}
+					out, err := NewReadFileTool(maxBytes).Execute(context.Background(), params)
+					if err == nil {
+						t.Fatalf("expected a refusal, got output %q", out)
+					}
+					if out != "" {
+						t.Fatalf("refusal returned content %q", out)
+					}
+					msg := err.Error()
+					for _, want := range []string{
+						fmt.Sprintf("%q", path),
+						"detected " + tc.wantKind,
+						fmt.Sprintf("%d bytes", len(tc.content)),
+						"image or attachment tools",
+						"bash",
+					} {
+						if !strings.Contains(msg, want) {
+							t.Fatalf("error %q does not contain %q", msg, want)
+						}
+					}
+					if !utf8.ValidString(msg) || strings.ContainsAny(msg, "\x00\x01\x1a") || strings.Contains(msg, "IHDR") {
+						t.Fatalf("error carries bytes of the file: %q", msg)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestReadFileTool_ReadsTextAsBefore(t *testing.T) {
+	dir := t.TempDir()
+	big := strings.Repeat("0123456789abcdef0123456789abcde\n", 4096) // 128 KiB, 32-byte lines
+
+	cases := []struct {
+		name    string
+		content string
+		// wantPaged is the result of offset=1, limit=2.
+		wantPaged string
+	}{
+		{name: "empty", content: "", wantPaged: "Showing lines 0-0 of 0:"},
+		{name: "ascii", content: "one\ntwo\nthree\n", wantPaged: "Showing lines 1-2 of 3:\n1\tone\n2\ttwo"},
+		{name: "no_trailing_newline", content: "one\ntwo", wantPaged: "Showing lines 1-2 of 2:\n1\tone\n2\ttwo"},
+		{name: "single_byte", content: "x", wantPaged: "Showing lines 1-1 of 1:\n1\tx"},
+		{name: "crlf", content: "one\r\ntwo\r\nthree\r\n", wantPaged: "Showing lines 1-2 of 3:\n1\tone\n2\ttwo"},
+		{name: "utf8", content: "标题\n错误😀详情\nfin\n", wantPaged: "Showing lines 1-2 of 3:\n1\t标题\n2\t错误😀详情"},
+		{name: "utf8_bom", content: "\xef\xbb\xbfone\ntwo\n", wantPaged: "Showing lines 1-2 of 2:\n1\t\xef\xbb\xbfone\n2\ttwo"},
+		{name: "latin1", content: "caf\xe9\nna\xefve\n", wantPaged: "Showing lines 1-2 of 2:\n1\tcaf\xe9\n2\tna\xefve"},
+		{name: "tabs_form_feed_and_escape", content: "a\tb\n\f\x1b[31mred\x1b[0m\n", wantPaged: "Showing lines 1-2 of 2:\n1\ta\tb\n2\t\f\x1b[31mred\x1b[0m"},
+		{name: "html", content: "<!DOCTYPE html>\n<html><body>hi</body></html>\n", wantPaged: "Showing lines 1-2 of 2:\n1\t<!DOCTYPE html>\n2\t<html><body>hi</body></html>"},
+		{name: "svg", content: "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n", wantPaged: "Showing lines 1-2 of 2:\n1\t<?xml version=\"1.0\"?>\n2\t<svg xmlns=\"http://www.w3.org/2000/svg\"/>"},
+		{name: "json", content: "{\"a\": 1}\n", wantPaged: "Showing lines 1-1 of 1:\n1\t{\"a\": 1}"},
+		{name: "shell_script", content: "#!/bin/sh\necho hi\n", wantPaged: "Showing lines 1-2 of 2:\n1\t#!/bin/sh\n2\techo hi"},
+		// Text that begins with the bytes of a file signature is still text.
+		{name: "starts_like_bmp", content: "BMW sold more cars\nthan last year\n", wantPaged: "Showing lines 1-2 of 2:\n1\tBMW sold more cars\n2\tthan last year"},
+		{name: "starts_like_mp3", content: "ID3 tags explained\nsecond\n", wantPaged: "Showing lines 1-2 of 2:\n1\tID3 tags explained\n2\tsecond"},
+		{name: "postscript", content: "%!PS-Adobe-3.0\n%%Pages: 1\n", wantPaged: "Showing lines 1-2 of 2:\n1\t%!PS-Adobe-3.0\n2\t%%Pages: 1"},
+		{name: "large", content: big, wantPaged: "Showing lines 1-2 of 4096:\n1\t0123456789abcdef0123456789abcde\n2\t0123456789abcdef0123456789abcde"},
+		// A multi-byte rune lies across the end of the sniffed prefix.
+		{name: "rune_across_sniff_boundary", content: strings.Repeat("a", readFileSniffBytes-1) + "中\nend\n", wantPaged: "Showing lines 1-2 of 2:\n1\t" + strings.Repeat("a", readFileSniffBytes-1) + "中\n2\tend"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name+".bin") // The extension plays no part.
+			if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, maxBytes := range []int64{0, 256 * 1024} {
+				out, err := NewReadFileTool(maxBytes).Execute(context.Background(), map[string]any{"file_path": path})
+				if err != nil {
+					t.Fatalf("unpaged (max %d): %v", maxBytes, err)
+				}
+				if out != tc.content {
+					t.Fatalf("unpaged (max %d): got %d bytes, want the %d bytes of the file", maxBytes, len(out), len(tc.content))
+				}
+				out, err = NewReadFileTool(maxBytes).Execute(context.Background(), map[string]any{"file_path": path, "offset": 1, "limit": 2})
+				if err != nil {
+					t.Fatalf("paged (max %d): %v", maxBytes, err)
+				}
+				if out != tc.wantPaged {
+					t.Fatalf("paged (max %d): got %q, want %q", maxBytes, out, tc.wantPaged)
+				}
+			}
+		})
+	}
+
+	t.Run("large_truncates_as_before", func(t *testing.T) {
+		path := filepath.Join(dir, "big.txt")
+		if err := os.WriteFile(path, []byte(big), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Limits below, at, and above the sniffed prefix.
+		for _, maxBytes := range []int64{100, readFileSniffBytes, 3*readFileSniffBytes + 5} {
+			out, err := NewReadFileTool(maxBytes).Execute(context.Background(), map[string]any{"file_path": path})
+			if err != nil {
+				t.Fatalf("max %d: %v", maxBytes, err)
+			}
+			want := big[:maxBytes] + fmt.Sprintf(
+				"\n... [truncated at %d bytes of %d; pass offset and limit to read specific ranges]", maxBytes, len(big),
+			)
+			if out != want {
+				t.Fatalf("max %d: got %d bytes, want %d", maxBytes, len(out), len(want))
+			}
+		}
+		out, err := NewReadFileTool(256*1024).Execute(context.Background(), map[string]any{"file_path": path, "offset": 4095, "limit": 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "Showing lines 4095-4096 of 4096:\n4095\t0123456789abcdef0123456789abcde\n4096\t0123456789abcdef0123456789abcde"
+		if out != want {
+			t.Fatalf("last page: got %q, want %q", out, want)
+		}
+	})
+
+	t.Run("missing_file_error_unchanged", func(t *testing.T) {
+		_, err := NewReadFileTool(1024).Execute(context.Background(), map[string]any{"file_path": filepath.Join(dir, "absent.txt")})
+		if !os.IsNotExist(err) {
+			t.Fatalf("err = %v, want a not-exist error", err)
+		}
+	})
+}
