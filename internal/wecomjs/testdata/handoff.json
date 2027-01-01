@@ -1,0 +1,38 @@
+{
+ "about": "What the transport hands over for one private message, and which of it an InboundEvent of morph-plugin-channel.d.ts has no field for. Held to the module and to the host's InboundEvent by TestWeComTransportHandoffGap.",
+ "bot": "fixture-bot",
+ "frame": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"corpid\":\"corp-1\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"/pair\"},\"quote\":{\"msgtype\":\"text\",\"text\":{\"content\":\"earlier\"}},\"create_time\":1767250000}}",
+ "record": {
+  "requestId": "callback",
+  "messageId": "message",
+  "botId": "fixture-bot",
+  "organization": "corp-1",
+  "senderId": "fixture-user",
+  "chatType": "single",
+  "type": "text",
+  "text": "/pair",
+  "quoted": true,
+  "createdAt": 1767250000000
+ },
+ "inboundEvent": {
+  "carried": {
+   "messageId": "messageId",
+   "senderId": "senderId and chatId",
+   "text": "text",
+   "createdAt": "sentAt",
+   "chatType": "chatType (\"dm\")"
+  },
+  "lost": {
+   "botId": "no field. The binding is over bot, organization and sender together.",
+   "organization": "no field, and no way to say that there is none. guildId is the chat's server or workspace and is not the sender's organization.",
+   "requestId": "interactionToken can hold one string, but a reply must also name the connection the callback came on.",
+   "generation": "no field. A passive reply goes out only on the connection its callback came on.",
+   "quoted": "no field. replyTo is a message id, which a quote does not give.",
+   "type": "no field but unsupported, which tells the sender so at once."
+  }
+ },
+ "outcome": {
+  "states": ["accepted", "failed", "not_written", "uncertain"],
+  "lost": "sendText and sendProactive return a message id or throw. A throw is a failure: there is no way to say that a message may have been delivered."
+ }
+}

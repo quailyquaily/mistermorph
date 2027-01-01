@@ -1,0 +1,2865 @@
+{
+ "bot": "fixture-bot",
+ "cases": [
+  {
+   "name": "sdk text",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "sdk voice with a quote",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"voice\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"voice\",\"msgtype\":\"voice\",\"voice\":{\"content\":\"/approve fixture\"},\"quote\":{\"msgtype\":\"text\",\"text\":{\"content\":\"/pair fixture\"}}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "voice",
+     "code": null
+    },
+    "callback": {
+     "requestId": "voice",
+     "messageId": "voice",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "voice",
+     "text": null,
+     "quoted": true,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "sdk ack",
+   "raw": "{\"headers\":{\"req_id\":\"subscription\"},\"errcode\":0,\"errmsg\":\"ok\"}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "subscription",
+     "code": "0"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text with organization, time and quote",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"corpid\":\"corp-1\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":1767250000,\"quote\":{\"msgtype\":\"text\",\"text\":{\"content\":\"earlier\"}}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": "corp-1",
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": true,
+     "createdAt": 1767250000000
+    }
+   }
+  },
+  {
+   "name": "text keeps its white space",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"  /pair \\n\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "  /pair \n",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "surrounding white space",
+   "raw": " \t\r\n{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}\n ",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "another bot asked for",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "bot": "other-bot",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "organization empty",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"corpid\":\"\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "organization null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"corpid\":null},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "organization with a space",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"corpid\":\"corp 1\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "organization a number",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"corpid\":7},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "organization multi-byte",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"corpid\":\"企业-1\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": "企业-1",
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "chat id empty",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"chatid\":\"\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "chat id null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"chatid\":null}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "chat id given",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"chatid\":\"room-1\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "chat id a number",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"chatid\":0}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "group chat",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"group\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "chat type missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "chat type null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":null,\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "chat type in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"Single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "wrong bot",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"someone-else\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "bot missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender is the bot",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-bot\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender with a space",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender with a control character",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture\\u0007user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender with a no-break space",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender with a line separator",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture\u2028user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "sender with an escaped replacement character",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture\\ufffduser\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "sender with a lone surrogate escape",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture\\ud800user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "sender empty",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":null},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender a number",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":5},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender of 256 bytes",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "sender of 257 bytes",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender of 256 multi-byte bytes",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你a\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你a",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "sender of 258 multi-byte bytes",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你你\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "sender with an emoji",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"user-😀\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "user-😀",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "from null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":null,\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "from missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "from a string",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":\"fixture-user\",\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "from a list",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":[\"fixture-user\"],\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "message id missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "message id a number",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":12,\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "message id with a tab",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"mess\\tage\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "message id null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":null,\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "message id twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"msgid\":\"other\",\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "message id twice in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"MSGID\":\"other\",\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "message id in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"MsgId\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id twice in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\",\"Req_ID\":\"other\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"Req_ID\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "headers twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"headers\":{\"req_id\":\"other\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "command twice",
+   "raw": "{\"cmd\":\"ping\",\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "command in another case",
+   "raw": "{\"CMD\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "body twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "body in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"Body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "errcode twice",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":0,\"errcode\":1}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "errcode in another case",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"ErrCode\":0}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "aibotid twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "aibotid in upper case beside it",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"AIBOTID\":\"fixture-bot\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "chattype twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"chattype\":\"single\",\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "chattype in upper case beside it",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"CHATTYPE\":\"single\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "msgtype twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"msgtype\":\"text\",\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "msgtype in upper case beside it",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"MSGTYPE\":\"text\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "from twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"from\":{\"userid\":\"fixture-user\"},\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "from in upper case beside it",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"FROM\":{\"userid\":\"fixture-user\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "text twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"text\":{\"content\":\"你好\"},\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "text in upper case beside it",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"TEXT\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "quote twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"quote\":{}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": true,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "quote in upper case beside it",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"QUOTE\":{}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "create_time twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":1}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": 1000
+    }
+   }
+  },
+  {
+   "name": "create_time in upper case beside it",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"CREATE_TIME\":1}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "chatid twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"chatid\":\"\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "chatid in upper case beside it",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"CHATID\":\"\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "chat id twice, both empty",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"chatid\":\"\",\"chatid\":\"\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "time twice, unlike",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":1,\"create_time\":2}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "sender twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"userid\":\"intruder\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "sender twice in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"UserID\":\"intruder\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "organization twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"corpid\":\"a\",\"corpid\":\"b\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "organization in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\",\"CorpID\":\"a\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "content twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\",\"content\":\"/pair\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "content in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"Content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "unknown name twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"extra\":1,\"extra\":2}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "unknown name twice in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"extra\":1,\"EXTRA\":2}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "unknown name in mixed case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"Extra\":1}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "unknown name twice deep inside",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"extra\":[{\"a\":{\"b\":1,\"B\":2}}]}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "unknown non-ASCII name twice in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"Ärger\":1,\"ärger\":2}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "protocol name in another case deep inside",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"extra\":[{\"a\":{\"Content\":\"x\"}}]}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "protocol name in another case in a voice message",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"voice\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"voice\",\"msgtype\":\"voice\",\"voice\":{\"Content\":\"x\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "event name in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"Event\":{\"EventType\":\"x\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "same name in different objects",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"extra\":{\"msgid\":\"inner\",\"content\":\"inner\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "empty name twice",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"\":1,\"\":2}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "long s in a protocol name",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"mſgid\":\"other\"}}",
+   "jsStricter": true,
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "other",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "long s name in place of the message id",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"mſgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "jsStricter": true,
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "dotted capital I in a protocol name",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"chatİd\":\"room\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "kelvin sign in an unknown name",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"Key\":1,\"key\":2}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "time zero",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":0}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time negative",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":-5}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time minus zero",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":-0}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time a string",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":\"1767250000\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time a fraction",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":1.5}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time an exponent",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":1e3}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time a whole fraction",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":5.0}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":null}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "time one",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":1}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": 1000
+    }
+   }
+  },
+  {
+   "name": "time the largest",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":9223372036854775807}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": 9.223372036854776e+21
+    }
+   }
+  },
+  {
+   "name": "time past the largest",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":9223372036854775808}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time true",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":true}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time an object",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":{}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "time with leading zeros",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"create_time\":007}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "text empty",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text of spaces",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"  \\n\\t\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text of an ideographic space",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"　\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text of a zero-width space",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"​\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "​",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text content missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text content null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":null}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text content a number",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":5}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":null}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text a string",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":\"你好\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "voice message",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"voice\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"voice\",\"msgtype\":\"voice\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "voice",
+     "code": null
+    },
+    "callback": {
+     "requestId": "voice",
+     "messageId": "voice",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "voice",
+     "text": null,
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "image message",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"image\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"image\",\"msgtype\":\"image\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "image",
+     "code": null
+    },
+    "callback": {
+     "requestId": "image",
+     "messageId": "image",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "image",
+     "text": null,
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "mixed message",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"mixed\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"mixed\",\"msgtype\":\"mixed\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "mixed",
+     "code": null
+    },
+    "callback": {
+     "requestId": "mixed",
+     "messageId": "mixed",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "mixed",
+     "text": null,
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "file message",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"file\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"file\",\"msgtype\":\"file\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "file",
+     "code": null
+    },
+    "callback": {
+     "requestId": "file",
+     "messageId": "file",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "file",
+     "text": null,
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "video message",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"video\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"video\",\"msgtype\":\"video\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "video",
+     "code": null
+    },
+    "callback": {
+     "requestId": "video",
+     "messageId": "video",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "video",
+     "text": null,
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "voice with text",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"voice\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "voice with empty text object",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"voice\",\"text\":{}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "voice with text null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"voice\",\"text\":null}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "voice",
+     "text": null,
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "image with a null quote",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"image\",\"quote\":null}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "image",
+     "text": null,
+     "quoted": true,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text with a null quote",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"quote\":null}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": true,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text with a quote of false",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"quote\":false}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": true,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "unknown kind",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"event\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "stream kind",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"stream\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "kind missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "kind in another case",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"Text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "kind a number",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":1,\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "text with an emoji escape",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"\\ud83d\\ude00 ok\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "😀 ok",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text with a lone surrogate escape",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"a\\ud83dz\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "a�z",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text with a high surrogate and another escape",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"a\\ud83d\\u0041z\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "a�Az",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text with a low surrogate escape first",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"\\ude00\\ud83d\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "��",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text with an escaped replacement character",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"a\\ufffdz\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "a�z",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text with a written replacement character",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"a�z\"}}}",
+   "jsStricter": true,
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "a�z",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "text with every escape",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u00e9\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "\"\\/\b\f\n\r\té",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "event callback with a message body",
+   "raw": "{\"cmd\":\"aibot_event_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_event_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "message callback with an errcode",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"errcode\":0,\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": "0"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "message callback with a null errcode",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"errcode\":null,\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": {
+     "requestId": "callback",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "command missing",
+   "raw": "{\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "command null",
+   "raw": "{\"cmd\":null,\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "command a number",
+   "raw": "{\"cmd\":1,\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "body missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "body null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":null}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "body a string",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":\"x\"}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "body a list",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":[{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}]}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "callback",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "headers missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "headers null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":null,\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "headers a list",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":[],\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id missing",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id empty",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id with a space",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"call back\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id with a newline escape",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"call\\nback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id a number",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":7},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id null",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":null},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id of 257 bytes",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "request id multi-byte",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"请求-1\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": {
+     "command": "aibot_msg_callback",
+     "requestId": "请求-1",
+     "code": null
+    },
+    "callback": {
+     "requestId": "请求-1",
+     "messageId": "message",
+     "botId": "fixture-bot",
+     "organization": null,
+     "senderId": "fixture-user",
+     "chatType": "single",
+     "type": "text",
+     "text": "你好",
+     "quoted": false,
+     "createdAt": null
+    }
+   }
+  },
+  {
+   "name": "ack errcode zero",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":0}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": "0"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode minus zero",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":-0}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": "0"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode a code",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":40001}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": "40001"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode negative",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":-1}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": "-1"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode a fraction",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":0.0}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode an exponent",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":1e0}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode a string",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":\"0\"}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode null",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":null}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode the largest",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":9223372036854775807}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": "9223372036854775807"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode past the largest",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":9223372036854775808}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode the smallest",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":-9223372036854775808}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": "-9223372036854775808"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode past the smallest",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":-9223372036854775809}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "ack errcode true",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":true}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "ack with a command",
+   "raw": "{\"cmd\":\"aibot_respond_msg\",\"headers\":{\"req_id\":\"r\"},\"errcode\":0}",
+   "expect": {
+    "frame": {
+     "command": "aibot_respond_msg",
+     "requestId": "r",
+     "code": "0"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "empty frame",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "white space only",
+   "raw": "  \n",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "top level null",
+   "raw": "null",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "top level list",
+   "raw": "[]",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "top level string",
+   "raw": "\"x\"",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "top level number",
+   "raw": "1",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "empty object",
+   "raw": "{}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "two values",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "trailing text",
+   "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}} x",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "trailing comma",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":0,}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "trailing comma in a list",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":[1,]}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "missing comma",
+   "raw": "{\"headers\":{\"req_id\":\"r\"} \"errcode\":0}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "missing colon",
+   "raw": "{\"headers\":{\"req_id\" \"r\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "single quotes",
+   "raw": "{'headers':{'req_id':'r'}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "name without quotes",
+   "raw": "{headers:{\"req_id\":\"r\"}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "comment",
+   "raw": "{\"headers\":{\"req_id\":\"r\"}/* x */}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "unterminated string",
+   "raw": "{\"headers\":{\"req_id\":\"r",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "unterminated object",
+   "raw": "{\"headers\":{\"req_id\":\"r\"}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "byte order mark",
+   "raw": "﻿{\"headers\":{\"req_id\":\"r\"},\"errcode\":0}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "raw tab in a string",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":\"a\tb\"}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "raw newline in a string",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":\"a\nb\"}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "raw delete in a string",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":\"ab\"}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "bad escape",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":\"a\\xb\"}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "short unicode escape",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":\"\\u12\"}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "unicode escape with a bad digit",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":\"\\u12g4\"}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "upper case unicode escape",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":\"\\U0041\"}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "form feed between values",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\f\"x\":1}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "no-break space between values",
+   "raw": "{\"headers\":{\"req_id\":\"r\"}, \"x\":1}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number leading zero",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":01}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number plus sign",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":+1}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number no integer part",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":.5}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number no fraction digits",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":1.}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number lone minus",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":-}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number no exponent digits",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":1e}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number NaN",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":NaN}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number Infinity",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":Infinity}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number hex",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":0x10}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number a huge exponent",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":1e999}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number a huge negative",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":-1e999}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number a tiny exponent",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":1e-999}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "number just past the largest double",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":1.8e308}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number the largest double",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":1.7976931348623157e308}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "number a long integer",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":99999999999999999999999}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "number a long fraction",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":-0.000000000000000000001E+5}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "number True",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":True}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number nul",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":nul}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "number undefined",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":undefined}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "lists 31 deep around a number",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "lists 32 deep around a number",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "lists 32 deep and empty",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "lists 33 deep and empty",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "objects 32 deep",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": null
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "objects 33 deep",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"x\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "frame of 256 KiB",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":0,\"pad\":\"%PAD%\"}",
+   "padTo": 262144,
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": "0"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "frame of 256 KiB and a byte",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":0,\"pad\":\"%PAD%\"}",
+   "padTo": 262145,
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "multi-byte frame of 256 KiB",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":0,\"wide\":\"你好😀\",\"pad\":\"%PAD%\"}",
+   "padTo": 262144,
+   "expect": {
+    "frame": {
+     "command": "",
+     "requestId": "r",
+     "code": "0"
+    },
+    "callback": null
+   }
+  },
+  {
+   "name": "multi-byte frame of 256 KiB and a byte",
+   "raw": "{\"headers\":{\"req_id\":\"r\"},\"errcode\":0,\"wide\":\"你好😀\",\"pad\":\"%PAD%\"}",
+   "padTo": 262145,
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "invalid byte in the text",
+   "rawBase64": "eyJjbWQiOiJhaWJvdF9tc2dfY2FsbGJhY2siLCJoZWFkZXJzIjp7InJlcV9pZCI6ImNhbGxiYWNrIn0sImJvZHkiOnsiYWlib3RpZCI6ImZpeHR1cmUtYm90IiwiY2hhdHR5cGUiOiJzaW5nbGUiLCJmcm9tIjp7InVzZXJpZCI6ImZpeHR1cmUtdXNlciJ9LCJtc2dpZCI6Im1lc3NhZ2UiLCJtc2d0eXBlIjoidGV4dCIsInRleHQiOnsiY29udGVudCI6ImH/eiJ9fX0=",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "cut multi-byte character in the text",
+   "rawBase64": "eyJjbWQiOiJhaWJvdF9tc2dfY2FsbGJhY2siLCJoZWFkZXJzIjp7InJlcV9pZCI6ImNhbGxiYWNrIn0sImJvZHkiOnsiYWlib3RpZCI6ImZpeHR1cmUtYm90IiwiY2hhdHR5cGUiOiJzaW5nbGUiLCJmcm9tIjp7InVzZXJpZCI6ImZpeHR1cmUtdXNlciJ9LCJtc2dpZCI6Im1lc3NhZ2UiLCJtc2d0eXBlIjoidGV4dCIsInRleHQiOnsiY29udGVudCI6ImHkvXoifX19",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "overlong encoding in the text",
+   "rawBase64": "eyJjbWQiOiJhaWJvdF9tc2dfY2FsbGJhY2siLCJoZWFkZXJzIjp7InJlcV9pZCI6ImNhbGxiYWNrIn0sImJvZHkiOnsiYWlib3RpZCI6ImZpeHR1cmUtYm90IiwiY2hhdHR5cGUiOiJzaW5nbGUiLCJmcm9tIjp7InVzZXJpZCI6ImZpeHR1cmUtdXNlciJ9LCJtc2dpZCI6Im1lc3NhZ2UiLCJtc2d0eXBlIjoidGV4dCIsInRleHQiOnsiY29udGVudCI6ImHAgHoifX19",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "encoded surrogate in the text",
+   "rawBase64": "eyJjbWQiOiJhaWJvdF9tc2dfY2FsbGJhY2siLCJoZWFkZXJzIjp7InJlcV9pZCI6ImNhbGxiYWNrIn0sImJvZHkiOnsiYWlib3RpZCI6ImZpeHR1cmUtYm90IiwiY2hhdHR5cGUiOiJzaW5nbGUiLCJmcm9tIjp7InVzZXJpZCI6ImZpeHR1cmUtdXNlciJ9LCJtc2dpZCI6Im1lc3NhZ2UiLCJtc2d0eXBlIjoidGV4dCIsInRleHQiOnsiY29udGVudCI6ImHtoIB6In19fQ==",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "invalid byte in an unknown field",
+   "rawBase64": "eyJoZWFkZXJzIjp7InJlcV9pZCI6InIifSwiZXJyY29kZSI6MCwieCI6Iv4ifQ==",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  },
+  {
+   "name": "invalid byte in the sender",
+   "rawBase64": "eyJjbWQiOiJhaWJvdF9tc2dfY2FsbGJhY2siLCJoZWFkZXJzIjp7InJlcV9pZCI6ImNhbGxiYWNrIn0sImJvZHkiOnsiYWlib3RpZCI6ImZpeHR1cmUtYm90IiwiY2hhdHR5cGUiOiJzaW5nbGUiLCJmcm9tIjp7InVzZXJpZCI6ImZpeHR1cmWAdXNlciJ9LCJtc2dpZCI6Im1lc3NhZ2UiLCJtc2d0eXBlIjoidGV4dCIsInRleHQiOnsiY29udGVudCI6ImF6In19fQ==",
+   "expect": {
+    "frame": null,
+    "callback": null
+   }
+  }
+ ]
+}
