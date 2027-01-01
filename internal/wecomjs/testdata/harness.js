@@ -85,6 +85,8 @@ function world(options = {}) {
     dials,
     timers,
     now: () => now,
+    // The most sockets that were open at once: a socket is open until its close is over.
+    mostOpen: 0,
   };
 
   const settle = async () => {
@@ -117,6 +119,12 @@ function world(options = {}) {
       pings: [],
       closed: false,
       closes: 0,
+      // False once the close is over: until then the socket is still a connection.
+      open: true,
+      // How close() ends: "ok" (at once), "hold" (when finishClose is called), "never", or
+      // "throw" (it fails).
+      closing: "ok",
+      finishClose: () => {},
       // "ok", "throw" (the write fails) or "hang" (the write never ends).
       write: "ok",
       send(text) {
@@ -140,6 +148,17 @@ function world(options = {}) {
         s.closes++;
         s.closed = true;
         while (waiters.length > 0) waiters.shift()({ done: true });
+        if (s.closing === "never") return new Promise(() => {});
+        if (s.closing === "hold") {
+          return new Promise((resolve) => {
+            s.finishClose = () => {
+              s.open = false;
+              resolve();
+            };
+          });
+        }
+        s.open = false;
+        if (s.closing === "throw") return Promise.reject(new Error("close: broken pipe " + SECRET));
         return Promise.resolve();
       },
       give(frame) {
@@ -170,6 +189,7 @@ function world(options = {}) {
       },
     };
     sockets.push(s);
+    w.mostOpen = Math.max(w.mostOpen, sockets.filter((x) => x.open).length);
     return s;
   }
   w.socket = socket;
@@ -590,6 +610,159 @@ const scenarios = {
     t.eq(w.session.stats().connections, 2, "connections");
     w.session.stop();
     await w.settle();
+  },
+
+  // A socket that was left is closed before the next is dialed, however long its close takes:
+  // the bot never has two connections. The wait to dial again is not the wait for the close.
+  async delayed_close(t) {
+    const displaced = { cmd: "aibot_event_callback", headers: { req_id: "event" }, body: { event: { eventtype: "disconnected_event" } } };
+
+    // A ping that is not acknowledged.
+    let w = world();
+    w.random = 0;
+    w.answerPings = false;
+    let s = await w.connect();
+    s.closing = "hold";
+    await w.advance(35000);
+    t.ok(s.closed && s.open, "ping: the close of the socket has begun and is not over");
+    t.eq(w.statuses, ["connecting", "connected", "reconnecting"], "ping: status");
+    await w.advance(20000);
+    t.eq(w.dials.length, 1, "ping: dials while the socket before is closing, long after the wait to dial again");
+    s.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "ping: dials once the close is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "ping: sockets open at once");
+
+    // A subscription that is not acknowledged, and a close that is over within the wait.
+    w = world();
+    w.random = 0;
+    w.start();
+    await w.settle();
+    s = w.sockets[0];
+    s.closing = "hold";
+    await w.advance(5000);
+    t.ok(s.closed && s.open, "subscription: the close has begun and is not over");
+    await w.advance(500);
+    s.finishClose();
+    await w.advance(249);
+    t.eq(w.dials.length, 1, "subscription: dials before the wait to dial again is over");
+    await w.advance(1);
+    t.eq(w.dials.length, 2, "subscription: a close that is over in time does not lengthen the wait");
+    w.sockets[1].closing = "hold";
+    await w.advance(5000 + 1500 + 20000);
+    t.eq(w.dials.length, 2, "subscription: dials while the second socket is closing");
+    w.sockets[1].finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 3, "subscription: dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "subscription: sockets open at once");
+
+    // The service closes the connection: the host's close of the socket is waited for as well.
+    w = world();
+    w.random = 0;
+    s = await w.connect();
+    s.closing = "hold";
+    s.end();
+    await w.advance(20000);
+    t.eq(w.dials.length, 1, "service close: dials while the socket is closing");
+    s.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "service close: dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "service close: sockets open at once");
+
+    // Displaced, and asked to connect again before the close is over.
+    w = world();
+    s = await w.connect();
+    s.closing = "hold";
+    s.push(displaced);
+    await w.settle();
+    t.eq(w.statuses, ["connecting", "connected", "displaced"], "displaced: the status does not wait for the close");
+    w.session.reconnect();
+    await w.advance(20000);
+    t.eq(w.statuses, ["connecting", "connected", "displaced", "connecting"], "displaced: status after reconnect()");
+    t.eq(w.dials.length, 1, "displaced: dials while the socket is closing");
+    s.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "displaced: dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "displaced: sockets open at once");
+
+    // A socket that opens after its dial was given up is closed first, too.
+    w = world();
+    w.random = 0;
+    let late;
+    w.dial = () => new Promise((resolve) => (late = resolve));
+    w.start();
+    await w.advance(5000);
+    w.dial = "open";
+    const stray = w.socket();
+    stray.closing = "hold";
+    late(stray);
+    await w.advance(20000);
+    t.ok(stray.closed && stray.sent.length === 0, "late socket: it is closed unused");
+    t.eq(w.dials.length, 1, "late socket: dials while it is closing");
+    stray.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "late socket: dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "late socket: sockets open at once");
+
+    // A close that fails is over: the host ends the connection whatever the handshake came to.
+    w = world();
+    w.random = 0;
+    s = await w.connect();
+    s.closing = "throw";
+    s.end();
+    await w.advance(750);
+    t.eq(w.dials.length, 2, "failed close: dials after the wait");
+    w.session.stop();
+    await w.settle();
+    t.ok(w.error === null && !JSON.stringify(w.statuses).includes(SECRET), "failed close: its error goes nowhere");
+
+    // A close that is never over: nothing is dialed, and run gives up so that the host can take
+    // the sockets away.
+    w = world();
+    w.random = 0;
+    w.answerPings = false;
+    s = await w.connect();
+    s.closing = "never";
+    await w.advance(35000);
+    await w.advance(750 + 29999);
+    t.ok(!w.ended, "stuck close: run waits for the whole budget");
+    await w.advance(1);
+    t.ok(w.ended, "stuck close: run ends when the budget is over");
+    t.eq(w.error, "WeCom socket did not close", "stuck close: how run ended");
+    t.eq(w.statuses, ["connecting", "connected", "reconnecting", "disabled"], "stuck close: status");
+    await w.advance(3600000);
+    t.eq(w.dials.length, 1, "stuck close: dials");
+    t.eq(w.timers.size, 0, "stuck close: timers left");
+    // Run again, it still dials nothing while that socket is there.
+    w.start();
+    await w.advance(29999);
+    t.ok(!w.ended && w.dials.length === 1, "stuck close: a second run waits and dials nothing");
+    await w.advance(1);
+    t.eq([w.ended, w.error, w.dials.length], [true, "WeCom socket did not close", 1], "stuck close: the second run");
+
+    // stop() does not wait for a close.
+    w = world();
+    w.random = 0;
+    w.answerPings = false;
+    s = await w.connect();
+    s.closing = "never";
+    await w.advance(35000 + 750 + 1000);
+    t.ok(!w.ended, "stop: run is waiting for the close");
+    w.session.stop();
+    await w.settle();
+    t.ok(w.ended && w.error === null, "stop: run ends at once");
+    t.eq(w.timers.size, 0, "stop: timers left");
+    t.eq(w.dials.length, 1, "stop: dials");
   },
 
   // stop() ends everything at once, wherever the session is.
@@ -1102,6 +1275,11 @@ function liveStop() {
   return {};
 }
 
+function liveReconnect() {
+  liveState.session.reconnect();
+  return {};
+}
+
 export default {
   run,
   frames,
@@ -1112,4 +1290,5 @@ export default {
   liveReply,
   liveSend,
   liveStop,
+  liveReconnect,
 };

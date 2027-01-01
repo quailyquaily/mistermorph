@@ -585,6 +585,7 @@ An approval is decided only by the sender of the message its task came from: `ho
 
 Transport details:
 
+- **WebSocket close and end**: `await ws.close(code, reason)` settles when the close handshake is over and the connection is gone, also when the server never answered it; await it before opening the next connection when a service allows one at a time. Frames that arrived before a connection ended are still returned by `ws.nextFrame()`, in order, and `{ done: true }` follows the last of them.
 - **WebSocket subprotocols**: `host.openWebSocket(url, { headers, protocols: ["Mixin-Blaze-1"] })` offers the listed subprotocols in `Sec-WebSocket-Protocol`; `ws.protocol` is the one the server chose (`""` when none).
 - **Binary frames**: Binary frames are never converted to text. `await ws.nextFrame()` returns `{ done: false, binary: false, data }` for a text frame, `{ done: false, binary: true, dataBase64 }` for a binary frame, and `{ done: true }` once the connection is closed. `for await (const frame of ws)` still yields a `string` for a text frame and yields `{ binary: true, dataBase64 }` for a binary frame. `dataBase64` is standard padded base64. `init.binaryFrames: "object"` names this shape; it is also the default, and the only one.
 - **Sending binary**: `await ws.sendBinary(dataBase64)` writes one binary frame from standard or URL-safe base64 (padded or not) and rejects on anything else; `ws.send(data)` still writes a text frame (strings as-is, other values as JSON).

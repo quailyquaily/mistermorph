@@ -17,6 +17,9 @@ export const ACK_BUDGET_MS = 5000;
 export const HEARTBEAT_MS = 30000;
 export const RECONNECT_MIN_MS = 1000;
 export const RECONNECT_MAX_MS = 60000;
+// How long a socket that was left may take to close before the session gives up: longer than the
+// host's close can take (its close handshake and the wait for its reader come to 25 seconds).
+export const CLOSE_BUDGET_MS = 30000;
 export const MAX_PARTS = 99;
 
 export const COMMANDS = Object.freeze({
@@ -601,6 +604,8 @@ export function createSession(options) {
   let wakeStop = null; // ends whatever run is waiting for
   let reconnectAsked = false;
   let wakeReconnect = null;
+  const closing = new Set(); // the sockets that were left and whose close is not over
+  let wakeClosed = null;
   const stats = { connections: 0, refusedFrames: 0, refusedCallbacks: 0 };
 
   function report(next) {
@@ -646,6 +651,44 @@ export function createSession(options) {
     });
   }
 
+  // Closes a socket that is left. Until its close is over it may still be a connection of the
+  // bot's at the service, so it is kept in `closing` and nothing is dialed meanwhile (released).
+  // A close that fails is over too: the host ends the connection whatever became of the
+  // handshake.
+  function release(socket) {
+    closing.add(socket);
+    const over = () => {
+      closing.delete(socket);
+      if (closing.size === 0 && wakeClosed) wakeClosed();
+    };
+    let closed;
+    try {
+      closed = Promise.resolve(socket.close());
+    } catch (_) {
+      closed = Promise.resolve();
+    }
+    closed.then(over, over);
+  }
+
+  // Waits until every socket that was left is closed: the bot has one connection at a time, and
+  // the one before is gone before the next is dialed. Resolves "closed", "stopped" when stop
+  // came first, or "stuck" when a close is not over within its budget.
+  function released() {
+    return new Promise((resolve) => {
+      if (stopped) return resolve("stopped");
+      if (closing.size === 0) return resolve("closed");
+      const done = (how) => {
+        timers.clearTimeout(timer);
+        wakeStop = null;
+        wakeClosed = null;
+        resolve(how);
+      };
+      const timer = timers.setTimeout(() => done("stuck"), CLOSE_BUDGET_MS);
+      wakeStop = () => done("stopped");
+      wakeClosed = () => done("closed");
+    });
+  }
+
   // Opens a socket within the acknowledgement budget. A socket that opens later, or after stop,
   // is closed and never used.
   function dial() {
@@ -653,7 +696,7 @@ export function createSession(options) {
       let settled = false;
       const finish = (socket) => {
         if (settled) {
-          if (socket) closeQuietly(socket);
+          if (socket) release(socket);
           return;
         }
         settled = true;
@@ -674,15 +717,6 @@ export function createSession(options) {
         () => finish(null),
       );
     });
-  }
-
-  function closeQuietly(socket) {
-    try {
-      const closing = socket.close();
-      if (closing && typeof closing.catch === "function") closing.catch(() => {});
-    } catch (_) {
-      // Closing a socket that is gone.
-    }
   }
 
   // Serves one socket until it is to be left. Resolves { status, healthy }.
@@ -706,7 +740,7 @@ export function createSession(options) {
         if (live === connection) live = null;
         const reason = next === STATUS.disabled ? "stopped" : "connection_lost";
         for (const [id, wait] of Array.from(pending)) wait.settle({ state: OUTCOME.uncertain, reason, requestId: id });
-        closeQuietly(socket);
+        release(socket);
         resolve({ status: next, healthy });
       };
 
@@ -857,6 +891,10 @@ export function createSession(options) {
    * Connects and stays connected until stop(). Resolves after stop; rejects at once without
    * credentials or when it is running already. After the service refuses the credentials or
    * gives the bot's place to another connection, it waits for reconnect() and dials nothing.
+   *
+   * Nothing is dialed while a socket that was left is still closing. Should its close not be
+   * over in CLOSE_BUDGET_MS, run() rejects and dials nothing: the socket may still be the bot's
+   * connection, and only the host, which can take the module's sockets away, can start again.
    */
   async function run() {
     if (!identifier(botId) || typeof secret !== "string" || secret === "") throw new Error("missing WeCom credentials");
@@ -869,10 +907,13 @@ export function createSession(options) {
       let delay = RECONNECT_MIN_MS;
       report(STATUS.connecting);
       while (!stopped) {
+        const freed = await released();
+        if (freed === "stopped") break;
+        if (freed === "stuck") throw new Error("WeCom socket did not close");
         const socket = await dial();
         if (socket !== null) {
           if (stopped) {
-            closeQuietly(socket);
+            release(socket);
             break;
           }
           const served = await serve(socket);

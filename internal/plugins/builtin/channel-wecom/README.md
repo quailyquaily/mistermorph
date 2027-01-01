@@ -47,6 +47,12 @@ for this.
   over. Refused credentials (`credentials_rejected`) and a displaced connection (`displaced`, the
   `disconnected_event`) dial nothing until `reconnect()`. Stopping closes the socket and ends
   every wait at once.
+- **One connection.** A socket that was left (an unanswered ping or subscription, a displaced or
+  ended connection, a dial that came late) is closed, and nothing is dialed until its close is
+  over, however long the wait to dial again was: the close handshake of a real socket can take
+  longer than that wait. A close that is not over in 30 s is not waited out by dialing: `run`
+  ends with an error, the bridge closes the module's host, which takes every socket away, and
+  the channel reads `transport_unavailable` until **Reconnect**.
 - **Inbound.** A private message becomes
   `{ requestId, messageId, botId, organization, senderId, chatType: "single", type, text, quoted, createdAt }`.
   `organization` is `null` when the service gave none and is never `""`. `text` is `null` for

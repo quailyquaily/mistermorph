@@ -415,11 +415,17 @@ func WatchedFiles(host *Host, startErr error, defaultPath string) []string {
 	return nil
 }
 
+// wsSession is one WebSocket of a module. It stays in Host.conns until the module has read it to
+// its end or its close is over, and not merely until the connection is gone: what came before
+// the peer left is still the module's to read, and a close the module waits for has to last as
+// long as the connection does.
 type wsSession struct {
 	conn      *websocket.Conn
 	writeMu   sync.Mutex
 	frames    chan wsFrame
 	closeOnce sync.Once
+	closing   atomic.Bool   // Set when close begins: nothing more is written.
+	closed    chan struct{} // Closed once close is over.
 }
 
 // wsFrame is one message read from a WebSocket. A text message is kept in data; a binary one in
@@ -433,12 +439,25 @@ type wsFrame struct {
 	err     error
 }
 
+// close closes the connection with a close handshake and returns when it is over, whoever
+// started it: the connection is gone then, also when the peer never answered.
 func (w *wsSession) close(code int, reason string) {
+	w.closing.Store(true)
 	w.closeOnce.Do(func() {
 		w.writeMu.Lock()
 		_ = w.conn.CloseWithCode(code, reason)
 		w.writeMu.Unlock()
+		close(w.closed)
 	})
+}
+
+// forgetWS takes the session out of the host's table, unless another one has its place.
+func (h *Host) forgetWS(id int64, sess *wsSession) {
+	h.wsMu.Lock()
+	if h.conns[id] == sess {
+		delete(h.conns, id)
+	}
+	h.wsMu.Unlock()
 }
 
 // Options configure a single-module moejs Host actor.
@@ -2452,6 +2471,7 @@ func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 		sess := &wsSession{
 			conn:   conn,
 			frames: make(chan wsFrame, 64),
+			closed: make(chan struct{}),
 		}
 		if !h.trackCallConn(callID, id) {
 			sess.close(websocket.CloseGoingAway, "call canceled")
@@ -2462,19 +2482,23 @@ func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 		h.wsMu.Unlock()
 
 		go func() {
-			defer func() {
-				h.wsMu.Lock()
-				delete(h.conns, id)
-				h.wsMu.Unlock()
-				close(sess.frames)
-			}()
+			// The session stays in the table when the connection ends: the frames that came
+			// before the end are still to be read, and wsNext forgets it at the last of them.
+			defer close(sess.frames)
 			for {
 				msgType, msg, readErr := conn.ReadMessage()
 				if readErr != nil {
-					if websocket.IsCloseError(readErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-						sess.frames <- wsFrame{closed: true}
-					} else {
-						sess.frames <- wsFrame{closed: true, err: readErr}
+					// A read that failed leaves nothing to read or write. The connection is
+					// let go at once, so that it is gone by the time the module hears of it.
+					_ = conn.Close()
+					end := wsFrame{closed: true}
+					if !websocket.IsCloseError(readErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+						end.err = readErr
+					}
+					select {
+					case sess.frames <- end:
+					case <-sess.closed:
+					case <-h.ctx.Done():
 					}
 					return
 				}
@@ -2487,6 +2511,8 @@ func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 				}
 				select {
 				case sess.frames <- frame:
+				case <-sess.closed:
+					return
 				case <-h.ctx.Done():
 					return
 				}
@@ -2511,7 +2537,7 @@ func (h *Host) nativeWSSend(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (
 		h.wsMu.Lock()
 		sess := h.conns[id]
 		h.wsMu.Unlock()
-		if sess == nil {
+		if sess == nil || sess.closing.Load() {
 			return nil, 0, errors.New("websocket is closed")
 		}
 		sess.writeMu.Lock()
@@ -2541,7 +2567,7 @@ func (h *Host) nativeWSSendBinary(_ *moejs.Realm, _ moejs.Value, args []moejs.Va
 		h.wsMu.Lock()
 		sess := h.conns[id]
 		h.wsMu.Unlock()
-		if sess == nil {
+		if sess == nil || sess.closing.Load() {
 			return nil, 0, errors.New("websocket is closed")
 		}
 		sess.writeMu.Lock()
@@ -2573,10 +2599,12 @@ func (h *Host) nativeWSClose(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) 
 	return h.asyncJSONPromiseForCall(callID, func(_ context.Context) (any, int, error) {
 		h.wsMu.Lock()
 		sess := h.conns[id]
-		delete(h.conns, id)
 		h.wsMu.Unlock()
 		if sess != nil {
+			// The promise settles when the close is over and the connection is gone. Until
+			// then the session stays in the table, so that closing the host waits for it too.
 			sess.close(code, reason)
+			h.forgetWS(id, sess)
 		}
 		return true, 0, nil
 	}), nil
@@ -2599,6 +2627,7 @@ func (h *Host) nativeWSNext(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (
 		select {
 		case frame, ok := <-sess.frames:
 			if !ok || frame.closed {
+				h.forgetWS(id, sess)
 				if frame.err != nil && ctx.Err() == nil {
 					return nil, 0, frame.err
 				}

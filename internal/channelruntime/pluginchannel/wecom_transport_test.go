@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -412,7 +413,7 @@ func TestWeComTransportSession(t *testing.T) {
 	want := []string{
 		"subscribe_and_private_text", "rejected_callbacks", "keepalive", "keepalive_refused", "stale_connection",
 		"backoff_jitter_and_reset", "dial_timeout", "credentials_rejected", "displaced", "reconnect_is_kept",
-		"close_and_reconnect", "stop_is_prompt", "run_refusals", "listener_failures", "passive_reply", "write_failures",
+		"close_and_reconnect", "delayed_close", "stop_is_prompt", "run_refusals", "listener_failures", "passive_reply", "write_failures",
 		"host_writes", "proactive_parts", "proactive_refusals", "secret_stays_in_the_subscription",
 	}
 	if !reflect.DeepEqual(names, want) {
@@ -729,6 +730,196 @@ func TestWeComTransportOnARealSocket(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), wecomTestSecret) {
 		t.Errorf("the secret is in the log:\n%s", logs.String())
+	}
+}
+
+// wecomScript serves the Intelligent Robot endpoint with a function per connection, and keeps
+// when each connection came.
+type wecomScript struct {
+	srv *httptest.Server
+	mu  sync.Mutex
+	at  []time.Time
+}
+
+func newWeComScript(t *testing.T, serve func(n int, conn *websocket.Conn)) *wecomScript {
+	t.Helper()
+	s := &wecomScript{}
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		s.mu.Lock()
+		s.at = append(s.at, time.Now())
+		n := len(s.at)
+		s.mu.Unlock()
+		serve(n, conn)
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func (s *wecomScript) endpoint() string { return "ws" + strings.TrimPrefix(s.srv.URL, "http") }
+
+func (s *wecomScript) connections() []time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]time.Time(nil), s.at...)
+}
+
+// subscribe reads the subscription of a connection and acknowledges it.
+func (s *wecomScript) subscribe(conn *websocket.Conn) bool {
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		return false
+	}
+	var frame map[string]any
+	if json.Unmarshal(raw, &frame) != nil || frame["cmd"] != "aibot_subscribe" {
+		return false
+	}
+	ack, _ := json.Marshal(map[string]any{"headers": frame["headers"], "errcode": 0, "errmsg": "ok"})
+	return conn.WriteMessage(websocket.TextMessage, ack) == nil
+}
+
+const wecomDisplacedEvent = `{"cmd":"aibot_event_callback","headers":{"req_id":"event"},"body":{"event":{"eventtype":"disconnected_event"}}}`
+
+type wecomLiveStatuses struct {
+	Statuses  []string `json:"statuses"`
+	Callbacks []struct {
+		Message wecomRecord `json:"message"`
+	} `json:"callbacks"`
+}
+
+// startWeComLive runs the module against endpoint and returns how to look at it.
+func startWeComLive(t *testing.T, endpoint string) (*jsHost, func(what string, ok func(wecomLiveStatuses) bool) wecomLiveStatuses) {
+	t.Helper()
+	host := startWeComHost(t, wecomHostOptions{
+		entry:  "testdata/harness.js",
+		config: map[string]any{"bot_id": wecomTestBot, "bot_secret": wecomTestSecret, "endpoint": endpoint},
+	})
+	go func() { _ = host.CallHook(context.Background(), "run", nil, nil) }()
+	t.Cleanup(func() { _ = host.CallHook(context.Background(), "liveStop", nil, nil) })
+	waitFor := func(what string, ok func(wecomLiveStatuses) bool) wecomLiveStatuses {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			var v wecomLiveStatuses
+			if err := host.CallHook(context.Background(), "live", nil, &v); err != nil {
+				t.Fatalf("CallHook(live): %v", err)
+			}
+			if ok(v) {
+				return v
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: not in 10 seconds; the module has %+v", what, v)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	return host, waitFor
+}
+
+// The bot has one connection at a time on the host's own socket too: closing a socket takes as
+// long as its close handshake, and the module dials again only when it is over. Here the service
+// leaves the close unanswered for a while after it displaced the connection, and the owner asks
+// to connect again at once.
+func TestWeComTransportWaitsForTheCloseBeforeItDials(t *testing.T) {
+	const unanswered = 1500 * time.Millisecond
+	var holding, overlapped atomic.Bool
+	var released atomic.Int64
+	var script *wecomScript
+	script = newWeComScript(t, func(n int, conn *websocket.Conn) {
+		if holding.Load() {
+			overlapped.Store(true)
+		}
+		if !script.subscribe(conn) {
+			return
+		}
+		if n == 1 {
+			holding.Store(true)
+			if conn.WriteMessage(websocket.TextMessage, []byte(wecomDisplacedEvent)) != nil {
+				return
+			}
+			// Nothing is read meanwhile, so the module's close frame has no answer yet.
+			time.Sleep(unanswered)
+			released.Store(time.Now().UnixNano())
+			holding.Store(false)
+		}
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	})
+	host, waitFor := startWeComLive(t, script.endpoint())
+	waitFor("displaced", func(v wecomLiveStatuses) bool {
+		return len(v.Statuses) > 0 && v.Statuses[len(v.Statuses)-1] == "displaced"
+	})
+	if err := host.CallHook(context.Background(), "liveReconnect", nil, nil); err != nil {
+		t.Fatalf("CallHook(liveReconnect): %v", err)
+	}
+	got := waitFor("connected again", func(v wecomLiveStatuses) bool {
+		return len(v.Statuses) > 0 && v.Statuses[len(v.Statuses)-1] == "connected" && len(script.connections()) == 2
+	})
+	if want := []string{"connecting", "connected", "displaced", "connecting", "connected"}; !reflect.DeepEqual(got.Statuses, want) {
+		t.Errorf("statuses = %v, want %v", got.Statuses, want)
+	}
+	if overlapped.Load() {
+		t.Error("the module dialed while the socket before was still closing: two connections at once")
+	}
+	if at := script.connections(); at[1].UnixNano() < released.Load() {
+		t.Errorf("the second connection came %s before the first close was answered", time.Unix(0, released.Load()).Sub(at[1]))
+	}
+}
+
+// What the service sent before it left is read to the end: messages, then the event that says
+// another connection took the bot's place, then the connection is gone at once. The module must
+// still hear of the event, and stay down; a connection that merely ended would be dialed again.
+func TestWeComTransportReadsWhatCameBeforeTheServiceLeft(t *testing.T) {
+	const messages = 40
+	var script *wecomScript
+	script = newWeComScript(t, func(n int, conn *websocket.Conn) {
+		if !script.subscribe(conn) || n != 1 {
+			return
+		}
+		for i := 0; i < messages; i++ {
+			id := "m" + strconv.Itoa(i)
+			frame, _ := json.Marshal(map[string]any{
+				"cmd": "aibot_msg_callback", "headers": map[string]any{"req_id": id},
+				"body": map[string]any{
+					"aibotid": wecomTestBot, "chattype": "single", "from": map[string]any{"userid": "fixture-user"},
+					"msgid": id, "msgtype": "text", "text": map[string]any{"content": "hello"},
+				},
+			})
+			if conn.WriteMessage(websocket.TextMessage, frame) != nil {
+				return
+			}
+		}
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(wecomDisplacedEvent))
+		// Returning closes the connection, with no close handshake.
+	})
+	_, waitFor := startWeComLive(t, script.endpoint())
+	got := waitFor("the connection's end", func(v wecomLiveStatuses) bool {
+		return len(v.Statuses) > 2
+	})
+	if want := []string{"connecting", "connected", "displaced"}; !reflect.DeepEqual(got.Statuses, want) {
+		t.Fatalf("statuses = %v, want %v", got.Statuses, want)
+	}
+	if len(got.Callbacks) != messages {
+		t.Errorf("%d messages were handed over, want %d", len(got.Callbacks), messages)
+	}
+	for i, c := range got.Callbacks {
+		if want := "m" + strconv.Itoa(i); c.Message.MessageID != want {
+			t.Fatalf("message %d is %q, want %q", i, c.Message.MessageID, want)
+		}
+	}
+	// Longer than the wait before a connection that ended is dialed again.
+	time.Sleep(1500 * time.Millisecond)
+	still := waitFor("the status", func(wecomLiveStatuses) bool { return true })
+	if want := []string{"connecting", "connected", "displaced"}; !reflect.DeepEqual(still.Statuses, want) || len(script.connections()) != 1 {
+		t.Errorf("after the wait: statuses %v on %d connections, want %v on one", still.Statuses, len(script.connections()), want)
 	}
 }
 
