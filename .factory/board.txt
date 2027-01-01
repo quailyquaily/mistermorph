@@ -1,32 +1,31 @@
 mistermorph - factory board
 ===========================
 Nothing at your gates | 3 with the agent | 394 done | 121 sent back
-Drawn Jan 1, 08:48 | https://github.com/quailyquaily/mistermorph
+Drawn Jan 1, 09:13 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (3)                                     avg stay 2h
-    FT413    1m  read_file binary guard and shell output CR folding
-    FT414    1m  CamelCase tool parameter folding and explicit shell timeout
+NEW (2)                                     avg stay 2h
+    FT414   24m  CamelCase tool parameter folding and explicit shell timeout
                  defaults
-    FT415    1m  edit_file tool: exact replacement edits returning a
+    FT415   24m  edit_file tool: exact replacement edits returning a
                  line-numbered diff
 
-REVIEW (0)                                  avg stay 30m
-    Nothing here
+REVIEW (1)                                  avg stay 30m
+    FT413    1m  read_file binary guard and shell output CR folding
 
 READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (394)
-    FT351   49m  iOS share extension: verify nsh embedding and App Group handoff
+    FT351    1h  iOS share extension: verify nsh embedding and App Group handoff
                  (spike) (round 2)
-    FT352   49m  iOS share extension: receive URLs and text into a new topic or
+    FT352    1h  iOS share extension: receive URLs and text into a new topic or
                  Solo
     FT412   15h  Muse Code (`muse`): sixth coder backend over ACP stdio
                  (round 2)
-    FT410   19h  iOS share: JS receiving side for a future native share target
+    FT410   20h  iOS share: JS receiving side for a future native share target
                  (no native code)
                  ! Check the file: a section heading not in the form ## name ·
                    YYYY-MM-DD HH:MM
