@@ -57,3 +57,6 @@ notes:
 - Not checked: no live WeCom bot (fake-socket passive reply only); successful pair_code-to-confirm not exercised end-to-end over HTTP (handler refusals covered); no visual check of locales/phone/dark mode; existing-binding compat by unchanged durable format, not an old production state file.
 - Branch merges cleanly with origin/master (master is ancestor; merge-tree clean), so no conflict fix was needed.
 - Installs: none. Outside dir: /tmp/nsh.* symlinks to this run's TMPDIR from the Console test script (recorded in outside; see summary).
+
+## factory · 2027-01-01 19:41
+Shipped: merged into `master` at `a88a31c01` (branch `factory/FT416-wecom-simplify-owner-pairing` head `9356d3978`), released in `v0.3.233`. Linked GitHub issues/PRs: none (no source in header, no Closes/Fixes/Resolves link in owner sections); nothing closed. Branch not deleted: `clean` is not in this repo's ship actions. Ship fix commit d1401b25c (fold U+0130 in foldKey and refresh parity fixtures) also shipped on this base; see FT418 section.
