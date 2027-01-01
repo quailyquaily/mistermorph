@@ -107,6 +107,17 @@ func TestConsoleShellSuccessKeepsNoDiagnostics(t *testing.T) {
 	}
 }
 
+// A keep_running command its timeout left running did not fail: it gets no failure card, though its
+// observation has no exit code 0.
+func TestConsoleShellLeftRunningKeepsNoDiagnostics(t *testing.T) {
+	sink, hub := newConsoleShellSink(false)
+	entry := runConsoleShellCall(t, sink, hub, "kept", map[string]any{"cmd": "echo up; sleep 2", "keep_running": true, "timeout_seconds": 0.3}, 4096)
+	sink.Close()
+	if entry.Status != "done" || entry.Shell != nil || entry.Error != "" {
+		t.Fatalf("left-running call = %+v (shell %+v)", entry, entry.Shell)
+	}
+}
+
 func TestConsoleShellDiagnosticsSurviveLaterEvents(t *testing.T) {
 	sink, hub := newConsoleShellSink(false)
 	defer sink.Close()

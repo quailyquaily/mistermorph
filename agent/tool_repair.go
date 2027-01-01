@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1103,16 +1104,7 @@ func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {
 			if _, alreadyPresent := out[rule.canonical]; alreadyPresent {
 				continue
 			}
-			ambiguousSchema := false
-			for _, sibling := range rule.conflictGroup {
-				if _, siblingDeclared := node.properties[sibling]; siblingDeclared {
-					if _, siblingProvided := out[sibling]; !siblingProvided {
-						ambiguousSchema = true
-						break
-					}
-				}
-			}
-			if ambiguousSchema {
+			if aliasRuleAmbiguousInSchema(rule, node, out) {
 				continue
 			}
 			matchedAlias := ""
@@ -1141,6 +1133,7 @@ func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {
 			out[rule.canonical] = matchedVal
 			delete(out, matchedAlias)
 		}
+		foldUndeclaredParamKeys(node, out)
 	}
 
 	// 2. Null-strip nil values only for schema-declared optional properties whose schema disallows null.
@@ -1171,6 +1164,129 @@ func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {
 	}
 
 	return out
+}
+
+// aliasRuleAmbiguousInSchema reports whether the schema declares a sibling of the rule's canonical
+// property that the params leave out: an alias could then mean either of them.
+func aliasRuleAmbiguousInSchema(rule paramAliasRule, node *healSchemaNode, params map[string]any) bool {
+	for _, sibling := range rule.conflictGroup {
+		if _, siblingDeclared := node.properties[sibling]; siblingDeclared {
+			if _, siblingProvided := params[sibling]; !siblingProvided {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// foldParamKey is a parameter key without its case and its word separators: "timeoutSeconds",
+// "timeout_seconds", "timeout-seconds" and "TimeoutSeconds" all fold to "timeoutseconds".
+func foldParamKey(key string) string {
+	var b strings.Builder
+	b.Grow(len(key))
+	for _, r := range key {
+		if r == '_' || r == '-' {
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
+// foldUndeclaredParamKeys renames keys the schema does not declare to the declared property they
+// spell in another case style (timeoutSeconds -> timeout_seconds, filePath -> file_path), or whose
+// alias (paramAliasRules) they spell that way (filePath -> path, timeoutMs -> timeout_seconds).
+// It works on any schema: the declared properties say what a key may fold to.
+//
+// A key is renamed only when there is nothing to guess: it folds to exactly one declared property,
+// no other undeclared key folds to that property, and the params do not hold that property yet.
+// Anything else (the canonical key is present, two declared properties fold alike, two keys want
+// the same property) is left as it came, for the tool or the schema check to judge. Declared keys
+// are never touched. It runs after the exact alias rules, so a property they filled is taken.
+func foldUndeclaredParamKeys(node *healSchemaNode, out map[string]any) {
+	var undeclared []string
+	for key := range out {
+		if _, declared := node.properties[key]; !declared {
+			undeclared = append(undeclared, key)
+		}
+	}
+	if len(undeclared) == 0 {
+		return
+	}
+	sort.Strings(undeclared)
+
+	declaredByFold := make(map[string][]string, len(node.properties))
+	for prop := range node.properties {
+		folded := foldParamKey(prop)
+		declaredByFold[folded] = append(declaredByFold[folded], prop)
+	}
+
+	type foldTarget struct {
+		// exactAlias: the key is the alias as written; the alias rules above already decided on it.
+		exactAlias bool
+		// blocked: the alias rule may not be applied for this schema (aliasRuleAmbiguousInSchema).
+		blocked bool
+		// millis: the key spells timeout_ms, whose value is converted to seconds.
+		millis bool
+	}
+	targets := make(map[string]map[string]foldTarget, len(undeclared))
+	claims := make(map[string]int)
+	for _, key := range undeclared {
+		folded := foldParamKey(key)
+		if folded == "" {
+			continue
+		}
+		found := map[string]foldTarget{}
+		for _, prop := range declaredByFold[folded] {
+			found[prop] = foldTarget{}
+		}
+		for _, rule := range paramAliasRules {
+			if _, declared := node.properties[rule.canonical]; !declared {
+				continue
+			}
+			if _, direct := found[rule.canonical]; direct {
+				continue
+			}
+			for _, alias := range rule.aliases {
+				if _, aliasDeclared := node.properties[alias]; aliasDeclared || foldParamKey(alias) != folded {
+					continue
+				}
+				found[rule.canonical] = foldTarget{
+					exactAlias: alias == key,
+					blocked:    aliasRuleAmbiguousInSchema(rule, node, out),
+					millis:     rule.canonical == "timeout_seconds" && alias == "timeout_ms",
+				}
+				break
+			}
+		}
+		targets[key] = found
+		for prop := range found {
+			claims[prop]++
+		}
+	}
+
+	for _, key := range undeclared {
+		found := targets[key]
+		if len(found) != 1 {
+			continue
+		}
+		for prop, target := range found {
+			if claims[prop] != 1 || target.exactAlias || target.blocked {
+				continue
+			}
+			if _, present := out[prop]; present {
+				continue
+			}
+			val := out[key]
+			if target.millis && val != nil {
+				if converted, ok := convertTimeoutMillisToSeconds(val, node.properties[prop]); ok {
+					val = converted
+				}
+			}
+			out[prop] = val
+			delete(out, key)
+		}
+	}
 }
 
 func (n *healSchemaNode) objectHasAllRequired(obj map[string]any) bool {

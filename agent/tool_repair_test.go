@@ -630,3 +630,138 @@ func TestEngineToolRepairMCPInputSchemaWebSearchAndForbiddenMapKeys(t *testing.T
 		t.Fatalf("expected forbidden key rejection on step 1, got steps: %+v", agentCtx.Steps)
 	}
 }
+
+func TestHealToolParamsFoldsKeyCaseStyles(t *testing.T) {
+	shellSchema := `{
+		"type": "object",
+		"properties": {
+			"command": {"type": "string"},
+			"cwd": {"type": "string"},
+			"timeout_seconds": {"type": "number"},
+			"keep_running": {"type": "boolean"}
+		},
+		"required": ["command"]
+	}`
+	filePathSchema := `{"type": "object", "properties": {"file_path": {"type": "string"}, "offset": {"type": "integer"}}}`
+	pathSchema := `{"type": "object", "properties": {"path": {"type": "string"}}}`
+	bothSpellingsSchema := `{"type": "object", "properties": {"file_path": {"type": "string"}, "filepath": {"type": "string"}}}`
+	nestedSchema := `{
+		"type": "object",
+		"properties": {
+			"options": {
+				"type": "object",
+				"properties": {"max_results": {"type": "integer"}, "include_hidden": {"type": "boolean"}}
+			}
+		}
+	}`
+
+	cases := []struct {
+		name   string
+		schema string
+		in     map[string]any
+		want   map[string]any
+	}{
+		{
+			name:   "camelCase folds to the declared snake_case property",
+			schema: shellSchema,
+			in:     map[string]any{"command": "sleep 9", "timeoutSeconds": float64(5), "keepRunning": true},
+			want:   map[string]any{"command": "sleep 9", "timeout_seconds": float64(5), "keep_running": true},
+		},
+		{
+			name:   "filePath folds to file_path",
+			schema: filePathSchema,
+			in:     map[string]any{"filePath": "a.go"},
+			want:   map[string]any{"file_path": "a.go"},
+		},
+		{
+			name:   "PascalCase, kebab-case and the collapsed spelling fold too",
+			schema: shellSchema,
+			in:     map[string]any{"Command": "ls", "timeout-seconds": float64(3), "keeprunning": false},
+			want:   map[string]any{"command": "ls", "timeout_seconds": float64(3), "keep_running": false},
+		},
+		{
+			name:   "a folded value is coerced like the canonical one",
+			schema: shellSchema,
+			in:     map[string]any{"command": "ls", "timeoutSeconds": "5", "keepRunning": "true"},
+			want:   map[string]any{"command": "ls", "timeout_seconds": float64(5), "keep_running": true},
+		},
+		{
+			name:   "a key folds to a property through the alias table",
+			schema: pathSchema,
+			in:     map[string]any{"filePath": "a.go"},
+			want:   map[string]any{"path": "a.go"},
+		},
+		{
+			name:   "workDir reaches cwd through the workdir alias",
+			schema: shellSchema,
+			in:     map[string]any{"command": "ls", "workDir": "sub"},
+			want:   map[string]any{"command": "ls", "cwd": "sub"},
+		},
+		{
+			name:   "timeoutMs is converted like timeout_ms",
+			schema: shellSchema,
+			in:     map[string]any{"command": "ls", "timeoutMs": 2500},
+			want:   map[string]any{"command": "ls", "timeout_seconds": 2.5},
+		},
+		{
+			name:   "the canonical key wins: a folded duplicate is left beside it",
+			schema: shellSchema,
+			in:     map[string]any{"command": "ls", "timeout_seconds": float64(7), "timeoutSeconds": float64(5)},
+			want:   map[string]any{"command": "ls", "timeout_seconds": float64(7), "timeoutSeconds": float64(5)},
+		},
+		{
+			name:   "a property an exact alias filled is not filled again",
+			schema: shellSchema,
+			in:     map[string]any{"command": "ls", "timeout": float64(7), "timeoutSeconds": float64(5)},
+			want:   map[string]any{"command": "ls", "timeout_seconds": float64(7), "timeoutSeconds": float64(5)},
+		},
+		{
+			name:   "two declared properties fold to the key: left untouched",
+			schema: bothSpellingsSchema,
+			in:     map[string]any{"filePath": "a.go"},
+			want:   map[string]any{"filePath": "a.go"},
+		},
+		{
+			name:   "two keys fold to one property: both left untouched",
+			schema: shellSchema,
+			in:     map[string]any{"command": "ls", "timeoutSeconds": float64(5), "TimeoutSeconds": float64(6)},
+			want:   map[string]any{"command": "ls", "timeoutSeconds": float64(5), "TimeoutSeconds": float64(6)},
+		},
+		{
+			name:   "a folded key and an unapplied alias for one property: left untouched",
+			schema: pathSchema,
+			in:     map[string]any{"file": "a.go", "filename": "b.go", "filePath": "c.go"},
+			want:   map[string]any{"file": "a.go", "filename": "b.go", "filePath": "c.go"},
+		},
+		{
+			name:   "a key that folds to nothing declared is left alone",
+			schema: shellSchema,
+			in:     map[string]any{"command": "ls", "someOther": float64(1)},
+			want:   map[string]any{"command": "ls", "someOther": float64(1)},
+		},
+		{
+			name:   "nested objects fold against their own properties",
+			schema: nestedSchema,
+			in:     map[string]any{"options": map[string]any{"maxResults": "3", "includeHidden": true}},
+			want:   map[string]any{"options": map[string]any{"max_results": 3, "include_hidden": true}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Map order must not change the outcome.
+			for range 20 {
+				got := HealToolParams(tc.schema, tc.in)
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("HealToolParams() = %#v, want %#v", got, tc.want)
+				}
+			}
+		})
+	}
+
+	t.Run("an object schema without properties is left as it came", func(t *testing.T) {
+		in := map[string]any{"timeoutSeconds": float64(5)}
+		if got := HealToolParams(`{"type": "object"}`, in); !reflect.DeepEqual(got, in) {
+			t.Fatalf("HealToolParams() = %#v, want %#v", got, in)
+		}
+	})
+}

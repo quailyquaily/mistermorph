@@ -69,7 +69,7 @@ func (t *PowerShellTool) ParameterSchema() string {
 			},
 			"timeout_seconds": map[string]any{
 				"type":        "number",
-				"description": "Optional timeout in seconds.",
+				"description": shellTimeoutParamDescription(t.DefaultTimeout),
 			},
 		},
 		"required": []string{"command"},

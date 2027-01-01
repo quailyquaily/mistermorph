@@ -180,7 +180,7 @@ Purpose: execute local `bash` commands.
 | `timeout_seconds` | `number` | No | `tools.bash.timeout` | Per-call timeout override in seconds. |
 | `run_in_subtask` | `boolean` | No | `false` | Execute inside a direct bash subtask boundary and return the structured subtask envelope JSON. At the maximum subtask nesting depth (depth 2), executes directly in the current subtask instead. |
 | `elevated` | `boolean` | No | `false` | Linux and macOS: run as `root` via `sudo` after explicit user approval (see [Elevated commands](#elevated-commands)). Exposed in the schema only when elevation is available. |
-| `keep_running` | `boolean` | No | `false` | Linux and macOS: allow background processes spawned by the command (dev servers, tunnels, watchers, or GUI apps/browsers launched via `xdg-open`) to outlive the task. When `false`, leftover processes are terminated when the task finishes (see [Leftover processes](#leftover-processes)). |
+| `keep_running` | `boolean` | No | `false` | Linux and macOS: allow background processes spawned by the command (dev servers, tunnels, watchers, or GUI apps/browsers launched via `xdg-open`) to outlive the task. When `false`, leftover processes are terminated when the task finishes (see [Leftover processes](#leftover-processes)). A command still running in the foreground when its timeout fires is not killed either: the call returns what it printed so far with a `left_running: true` line and `exit_code: -1`, and the command keeps running. |
 
 Constraints:
 

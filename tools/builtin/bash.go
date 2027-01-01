@@ -70,7 +70,7 @@ func (t *BashTool) ParameterSchema() string {
 			},
 			"timeout_seconds": map[string]any{
 				"type":        "number",
-				"description": "Optional timeout in seconds.",
+				"description": shellTimeoutParamDescription(t.DefaultTimeout),
 			},
 			"run_in_subtask": map[string]any{
 				"type":        "boolean",
@@ -253,6 +253,9 @@ func buildBashSubtaskResult(taskID string, payload bashExecutionPayload, execErr
 		OutputSchema: "subtask.bash.result.v1",
 		Output:       payload,
 		Error:        "",
+	}
+	if payload.LeftRunning {
+		result.Summary = "bash left the command running when its timeout ended the call"
 	}
 	if execErr != nil {
 		result.Status = agent.SubtaskStatusFailed

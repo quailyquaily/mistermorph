@@ -21,6 +21,8 @@ func TestParseShellObservation(t *testing.T) {
 		{name: "truncated", payload: shellExecutionPayload{ExitCode: 1, Stdout: "a", Stderr: "b", StdoutTruncated: true, StderrTruncated: true}},
 		{name: "stdout holds the stderr heading", payload: shellExecutionPayload{ExitCode: 3, Stdout: "x\n\nstderr:\ny", Stderr: "real"}},
 		{name: "multiline with blank lines", payload: shellExecutionPayload{ExitCode: 1, Stdout: "\n\nline\n\n", Stderr: "\n"}},
+		{name: "left running", payload: shellExecutionPayload{ExitCode: -1, Stdout: "listening on :8080\n", LeftRunning: true}},
+		{name: "stdout holds the left-running line", payload: shellExecutionPayload{ExitCode: 0, Stdout: shellLeftRunningLine + "\n"}},
 		{name: "elevation hint", payload: shellExecutionPayload{ExitCode: 1, Stderr: "sudo: a terminal is required"}, suffix: "\n\n" + sudoElevationHint},
 	}
 	for _, tc := range cases {
