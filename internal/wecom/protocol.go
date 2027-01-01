@@ -66,8 +66,13 @@ var protectedKeys = func() map[string]string {
 // foldKey maps a key onto the form under which encoding/json matches struct
 // fields: every rune becomes the smallest member of its simple case-fold
 // orbit. strings.ToLower is not enough; it keeps U+017F apart from "s".
+// U+0130 is alone in its orbit, but readers that lower a name make it "i",
+// so it folds with "i" here too.
 func foldKey(name string) string {
 	return strings.Map(func(r rune) rune {
+		if r == '\u0130' {
+			r = 'i'
+		}
 		for {
 			next := unicode.SimpleFold(r)
 			if next <= r {

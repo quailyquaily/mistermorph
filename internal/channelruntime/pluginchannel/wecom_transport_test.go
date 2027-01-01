@@ -252,8 +252,8 @@ func TestWeComTransportReadsFramesAsGoDoes(t *testing.T) {
 			}
 		})
 	}
-	if stricter != 3 || accepted < 30 {
-		t.Errorf("%d cases are stricter than Go and %d messages are taken; want 3 and at least 30", stricter, accepted)
+	if stricter != 1 || accepted < 30 {
+		t.Errorf("%d cases are stricter than Go and %d messages are taken; want 1 and at least 30", stricter, accepted)
 	}
 }
 

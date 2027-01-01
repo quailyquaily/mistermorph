@@ -1098,49 +1098,17 @@
   {
    "name": "long s in a protocol name",
    "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"msgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"},\"mſgid\":\"other\"}}",
-   "jsStricter": true,
    "expect": {
-    "frame": {
-     "command": "aibot_msg_callback",
-     "requestId": "callback",
-     "code": null
-    },
-    "callback": {
-     "requestId": "callback",
-     "messageId": "other",
-     "botId": "fixture-bot",
-     "organization": null,
-     "senderId": "fixture-user",
-     "chatType": "single",
-     "type": "text",
-     "text": "你好",
-     "quoted": false,
-     "createdAt": null
-    }
+    "frame": null,
+    "callback": null
    }
   },
   {
    "name": "long s name in place of the message id",
    "raw": "{\"cmd\":\"aibot_msg_callback\",\"headers\":{\"req_id\":\"callback\"},\"body\":{\"aibotid\":\"fixture-bot\",\"chattype\":\"single\",\"from\":{\"userid\":\"fixture-user\"},\"mſgid\":\"message\",\"msgtype\":\"text\",\"text\":{\"content\":\"你好\"}}}",
-   "jsStricter": true,
    "expect": {
-    "frame": {
-     "command": "aibot_msg_callback",
-     "requestId": "callback",
-     "code": null
-    },
-    "callback": {
-     "requestId": "callback",
-     "messageId": "message",
-     "botId": "fixture-bot",
-     "organization": null,
-     "senderId": "fixture-user",
-     "chatType": "single",
-     "type": "text",
-     "text": "你好",
-     "quoted": false,
-     "createdAt": null
-    }
+    "frame": null,
+    "callback": null
    }
   },
   {

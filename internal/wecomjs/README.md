@@ -68,16 +68,13 @@ go test ./internal/channelruntime/pluginchannel -run TestWeCom   # the module ag
 `parity.sh` is not part of `go test ./...`: its test file is compiled into `internal/wecom` with
 `go test -overlay`, so that `internal/wecom` itself stays as it is. Run it when either side changes.
 
-The module refuses three frames that Go takes (`"jsStricter": true` in `frames.json`), two of the
-first kind and one of the second:
+The module refuses one frame that Go takes (`"jsStricter": true` in `frames.json`): **a frame with
+U+FFFD written in it.** See the first gap below.
 
-1. **A protocol name written with U+017F (long s)**, such as `"mſgid"`. Go's own check lowers the
-   name, which leaves the long s as it is, and lets it pass; `encoding/json` then folds it to
-   `msgid`. In the shipping decoder a frame with both `"msgid"` and `"mſgid"` is accepted, and the
-   second value wins: the duplicate-field rejection can be walked around. This is a finding about
-   `internal/wecom/protocol.go`, which this item does not change. The module folds the name first
-   and refuses both forms.
-2. **A frame with U+FFFD written in it.** See the first gap below.
+Both refuse a protocol name written with a character that folds onto it, such as `"mſgid"`
+(U+017F, long s) or `"chatİd"` (U+0130), and two names that fold together. Go once let the long s
+pass, so that a second `"mſgid"` replaced the value of `"msgid"`; `foldKey` in
+`internal/wecom/protocol.go` now folds names as the module does.
 
 ## What the host contract cannot carry
 
