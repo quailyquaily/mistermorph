@@ -1,36 +1,29 @@
 mistermorph - factory board
 ===========================
-1 at your gates | 2 with the agent | 394 done | 121 sent back
-Drawn Jan 1, 09:21 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 1 with the agent | 400 done | 122 sent back
+Drawn Jan 1, 23:42 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (2)                                     avg stay 2h
-    FT414   32m  CamelCase tool parameter folding and explicit shell timeout
-                 defaults
-    FT415   32m  edit_file tool: exact replacement edits returning a
-                 line-numbered diff
-
-REVIEW (0)                                  avg stay 30m
+NEW (0)                                     avg stay 2h
     Nothing here
 
-READY (1) [!]                               avg stay 5h
-  * FT413    1m  read_file binary guard and shell output CR folding
-                 > Check, then ship
+REVIEW (1)                                  avg stay 30m
+    FT419    1m  WeCom 4/4 — Switch Console to built-in channel-wecom and retire
+                 the Go transport (round 2)
 
-DONE (394)
-    FT351    1h  iOS share extension: verify nsh embedding and App Group handoff
-                 (spike) (round 2)
-    FT352    1h  iOS share extension: receive URLs and text into a new topic or
-                 Solo
-    FT412   15h  Muse Code (`muse`): sixth coder backend over ACP stdio
-                 (round 2)
-    FT410   20h  iOS share: JS receiving side for a future native share target
-                 (no native code)
-                 ! Check the file: a section heading not in the form ## name ·
-                   YYYY-MM-DD HH:MM
-    ... 390 more in .factory/done/
+READY (0)                                   avg stay 5h
+    Nothing here
+
+DONE (400)
+    FT416    4h  WeCom 1/4 — Simplify owner pairing in the authenticated Console
+    FT417    4h  WeCom 2/4 — Implement the JavaScript channel transport against
+                 protocol fixtures
+    FT418    4h  WeCom 3/4 — Separate host authorization and reliable delivery
+                 from the Go socket
+    FT413    9h  read_file binary guard and shell output CR folding
+    ... 396 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
