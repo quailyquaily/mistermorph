@@ -60,7 +60,7 @@ func TestManagedPrivateRuntimePairAnswerHistoryAndRevoke(t *testing.T) {
 			return "已检查 ✅", nil
 		})
 		ws := &fakeSocket{in: make(chan []byte, 8), out: make(chan frame, 8), done: make(chan struct{})}
-		r.dial = func(context.Context) (socket, error) { return ws, nil }
+		r.transport = socketTransport(r, func(context.Context) (socket, error) { return ws, nil })
 		rctx, stop := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() { done <- r.Run(rctx) }()
@@ -425,7 +425,7 @@ func TestOutboxHeadOfLineInvalidAndTransientDeliveriesDoNotBlockRest(t *testing.
 		d := s.Deliveries[deletedRunID]
 		d.Expires = now.Add(2 * time.Hour)
 		s.Deliveries[deletedRunID] = d
-		// Third: transient write failure (errNotWritten) that should back off.
+		// Third: transient write failure (ErrNotWritten) that should back off.
 		s.Deliveries["transient-msg"] = delivery{
 			Scope: scope, Final: randomToken(), Content: "retry me", State: "pending",
 			Parts: []string{"retry me"}, Expires: now.Add(3 * time.Hour), NoHistory: true,
@@ -443,7 +443,7 @@ func TestOutboxHeadOfLineInvalidAndTransientDeliveriesDoNotBlockRest(t *testing.
 	var sent []string
 	r.tick(ctx, "generation", func(f frame) error {
 		if strings.Contains(string(f.Body), "retry me") {
-			return errNotWritten
+			return ErrNotWritten
 		}
 		sent = append(sent, string(f.Body))
 		return nil

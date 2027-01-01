@@ -1,7 +1,8 @@
-// The WeCom Intelligent Robot transport for a JavaScript channel: a candidate, not a registered
-// channel. It is the protocol half of internal/wecom (protocol.go, session.go and the encoding in
-// outbox.go) and nothing more: it decides nothing about who may talk to the agent, binds no owner,
-// keeps no receipts and retries no delivery whose outcome it does not know. See README.md.
+// The WeCom Intelligent Robot transport: the socket protocol of the built-in channel-wecom plugin
+// (channel.js beside it). It is the protocol and nothing more: it decides nothing about who may
+// talk to the agent, binds no owner, keeps no receipts and retries no delivery whose outcome it
+// does not know. Those are the host's (internal/wecom). See README.md, and
+// internal/wecomjs/README.md for the cases it is held to.
 //
 // The module needs nothing of the host but what it is given: a function that opens a socket (the
 // shape of host.openWebSocket's connection: send, nextFrame, close), a source of random tokens,
@@ -16,6 +17,9 @@ export const ACK_BUDGET_MS = 5000;
 export const HEARTBEAT_MS = 30000;
 export const RECONNECT_MIN_MS = 1000;
 export const RECONNECT_MAX_MS = 60000;
+// How long a socket that was left may take to close before the session gives up: longer than the
+// host's close can take (its close handshake and the wait for its reader come to 25 seconds).
+export const CLOSE_BUDGET_MS = 30000;
 export const MAX_PARTS = 99;
 
 export const COMMANDS = Object.freeze({
@@ -600,6 +604,12 @@ export function createSession(options) {
   let wakeStop = null; // ends whatever run is waiting for
   let reconnectAsked = false;
   let wakeReconnect = null;
+  // The bot has one connection at a time, so every socket is counted from the moment its dial
+  // begins until its close is over or its dial is known to have failed. One of them is `live`;
+  // the others are here, and nothing is dialed while there is one (released):
+  const closing = new Set(); // the sockets that were left and whose close is not over
+  let dialing = 0; // the dials that were given up and have not ended: each may still open a socket
+  let wakeFree = null;
   const stats = { connections: 0, refusedFrames: 0, refusedCallbacks: 0 };
 
   function report(next) {
@@ -645,43 +655,84 @@ export function createSession(options) {
     });
   }
 
-  // Opens a socket within the acknowledgement budget. A socket that opens later, or after stop,
-  // is closed and never used.
-  function dial() {
+  const freed = () => {
+    if (closing.size === 0 && dialing === 0 && wakeFree) wakeFree();
+  };
+
+  // Closes a socket that is left. Until its close is over it may still be a connection of the
+  // bot's at the service, so it is kept in `closing` and nothing is dialed meanwhile (released).
+  // A close that fails is over too: the host ends the connection whatever became of the
+  // handshake.
+  function release(socket) {
+    closing.add(socket);
+    const over = () => {
+      closing.delete(socket);
+      freed();
+    };
+    let closed;
+    try {
+      closed = Promise.resolve(socket.close());
+    } catch (_) {
+      closed = Promise.resolve();
+    }
+    closed.then(over, over);
+  }
+
+  // Waits until no socket is left over from before: every socket that was left is closed, and
+  // every dial that was given up has failed or had the socket it opened closed. Resolves "free",
+  // "stopped" when stop came first, or "stuck" when that is not so within the budget.
+  function released() {
     return new Promise((resolve) => {
-      let settled = false;
-      const finish = (socket) => {
-        if (settled) {
-          if (socket) closeQuietly(socket);
-          return;
-        }
-        settled = true;
+      if (stopped) return resolve("stopped");
+      if (closing.size === 0 && dialing === 0) return resolve("free");
+      const done = (how) => {
         timers.clearTimeout(timer);
         wakeStop = null;
-        resolve(socket);
+        wakeFree = null;
+        resolve(how);
       };
-      const timer = timers.setTimeout(() => finish(null), ACK_BUDGET_MS);
-      wakeStop = () => finish(null);
+      const timer = timers.setTimeout(() => done("stuck"), CLOSE_BUDGET_MS);
+      wakeStop = () => done("stopped");
+      wakeFree = () => done("free");
+    });
+  }
+
+  // Opens a socket within the acknowledgement budget, and resolves it or null. Nothing is dialed
+  // after stop. A dial that is given up, in time or at stop, has not ended: the host may still
+  // open its socket. It is counted in `dialing` until it fails, or until it opens, and then its
+  // socket is closed unused and kept in `closing` as every socket that is left.
+  function dial() {
+    return new Promise((resolve) => {
+      if (stopped) return resolve(null);
+      let givenUp = false;
+      const giveUp = () => {
+        givenUp = true;
+        dialing++;
+        timers.clearTimeout(timer);
+        wakeStop = null;
+        resolve(null);
+      };
+      const ended = (socket) => {
+        if (givenUp) {
+          if (socket) release(socket);
+          dialing--;
+          freed();
+          return;
+        }
+        timers.clearTimeout(timer);
+        wakeStop = null;
+        resolve(socket || null);
+      };
+      const timer = timers.setTimeout(giveUp, ACK_BUDGET_MS);
+      wakeStop = giveUp;
       let opening;
       try {
         opening = Promise.resolve(openSocket());
       } catch (_) {
-        return finish(null);
+        return ended(null);
       }
-      opening.then(
-        (socket) => finish(socket || null),
-        () => finish(null),
-      );
+      opening.then(ended, () => ended(null));
     });
-  }
-
-  function closeQuietly(socket) {
-    try {
-      const closing = socket.close();
-      if (closing && typeof closing.catch === "function") closing.catch(() => {});
-    } catch (_) {
-      // Closing a socket that is gone.
-    }
   }
 
   // Serves one socket until it is to be left. Resolves { status, healthy }.
@@ -705,7 +756,7 @@ export function createSession(options) {
         if (live === connection) live = null;
         const reason = next === STATUS.disabled ? "stopped" : "connection_lost";
         for (const [id, wait] of Array.from(pending)) wait.settle({ state: OUTCOME.uncertain, reason, requestId: id });
-        closeQuietly(socket);
+        release(socket);
         resolve({ status: next, healthy });
       };
 
@@ -737,8 +788,9 @@ export function createSession(options) {
         }, HEARTBEAT_MS);
       };
 
-      // Sends one frame of the host's and resolves how it ended.
-      const deliver = (frame) =>
+      // Sends one frame of the host's and resolves how it ended. `onWritten`, when given, is
+      // called once the socket took the frame.
+      const deliver = (frame, onWritten) =>
         new Promise((settleOutcome) => {
           const id = frame.headers.req_id;
           if (done || !healthy) return settleOutcome({ state: OUTCOME.notWritten, reason: "not_connected", requestId: id });
@@ -760,7 +812,9 @@ export function createSession(options) {
           wait.timer = timers.setTimeout(() => wait.settle({ state: OUTCOME.uncertain, reason: "ack_timeout", requestId: id }), ACK_BUDGET_MS);
           pending.set(id, wait);
           write(frame).then(
-            () => {},
+            () => {
+              if (typeof onWritten === "function") onWritten();
+            },
             () => {
               // The socket took no whole frame, so the service read none. The connection is
               // of no more use.
@@ -853,6 +907,12 @@ export function createSession(options) {
    * Connects and stays connected until stop(). Resolves after stop; rejects at once without
    * credentials or when it is running already. After the service refuses the credentials or
    * gives the bot's place to another connection, it waits for reconnect() and dials nothing.
+   *
+   * Nothing is dialed while a socket that was left is still closing, or while a dial that was
+   * given up may still open one. The wait for that begins when run() is next about to dial: after
+   * the wait to dial again, or at reconnect(). Should it not be over in CLOSE_BUDGET_MS, run()
+   * rejects and dials nothing: there may still be a connection of the bot's, and only the host,
+   * which can take the module's sockets away, can start again.
    */
   async function run() {
     if (!identifier(botId) || typeof secret !== "string" || secret === "") throw new Error("missing WeCom credentials");
@@ -865,10 +925,13 @@ export function createSession(options) {
       let delay = RECONNECT_MIN_MS;
       report(STATUS.connecting);
       while (!stopped) {
+        const before = await released();
+        if (before === "stuck") throw new Error(closing.size > 0 ? "WeCom socket did not close" : "WeCom dial did not end");
+        // Stop may have come since, also with nothing to wait for: dial() opens nothing then.
         const socket = await dial();
         if (socket !== null) {
           if (stopped) {
-            closeQuietly(socket);
+            release(socket);
             break;
           }
           const served = await serve(socket);
@@ -966,6 +1029,47 @@ export function createSession(options) {
     return { state: OUTCOME.accepted, accepted, total: parts.length, outcomes };
   }
 
+  /**
+   * Writes one message the host made, under the request the host named, on the connection the
+   * host names: { generation, command, requestId, streamId, recipient, content }. `command` is
+   * aibot_respond_msg (a finished reply to the callback `requestId`, on stream `streamId`) or
+   * aibot_send_msg (Markdown to `recipient`). It is written once and never again.
+   *
+   * Returns two promises. `written` resolves as soon as it is known whether the frame left:
+   * { state: "written" }, { state: "not_written", reason } when it certainly did not, and
+   * { state: "uncertain", reason } when that cannot be told. `outcome` resolves how it ended,
+   * as every send's does.
+   */
+  function write(req) {
+    const requestId = req && req.requestId;
+    const never = (reason) => {
+      const outcome = refused(reason, requestId);
+      return { written: Promise.resolve({ state: OUTCOME.notWritten, reason }), outcome };
+    };
+    let frame;
+    try {
+      if (req.command === COMMANDS.respond) frame = finishedReply(requestId, req.streamId, req.content);
+      else if (req.command === COMMANDS.send) frame = markdownFrame(requestId, req.recipient, req.content, PASSIVE_LIMIT);
+      else throw new FrameError();
+    } catch (_) {
+      return never("invalid_frame");
+    }
+    if (!live || !live.healthy()) return never("not_connected");
+    if (typeof req.generation !== "string" || live.generation !== req.generation) return never("stale_connection");
+    let left;
+    const written = new Promise((resolve) => {
+      left = resolve;
+    });
+    const outcome = live.deliver(frame, () => left({ state: "written" }));
+    outcome.then((ended) => {
+      // An outcome before the socket said the frame left: an answer means it did.
+      if (ended.state === OUTCOME.notWritten) left({ state: OUTCOME.notWritten, reason: ended.reason });
+      else if (ended.state === OUTCOME.uncertain) left({ state: OUTCOME.uncertain, reason: ended.reason });
+      else left({ state: "written" });
+    });
+    return { written, outcome };
+  }
+
   return Object.freeze({
     run,
     stop,
@@ -973,6 +1077,7 @@ export function createSession(options) {
     reply,
     sendMarkdown,
     sendParts,
+    write,
     status: () => status,
     generation: () => (live && live.healthy() ? live.generation : ""),
     stats: () => ({ ...stats }),

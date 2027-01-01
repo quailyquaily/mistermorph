@@ -177,7 +177,7 @@ func (s *Store) Load(r Record) (*Plugin, error) {
 			return nil, err
 		}
 	}
-	p, err := Load(s.Root(r), LoadOptions{Name: r.Name, SkillDirs: r.Skills, DataDir: s.DataDir(r.Name), StateDir: s.stateDir})
+	p, err := Load(s.Root(r), LoadOptions{Name: r.Name, SkillDirs: r.Skills, DataDir: s.DataDir(r.Name), StateDir: s.stateDir, builtin: r.Builtin})
 	if err != nil {
 		return nil, err
 	}

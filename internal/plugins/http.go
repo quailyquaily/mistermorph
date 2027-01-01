@@ -193,6 +193,11 @@ func (h *HTTPHandler) view(r Record) View {
 	v.HookProblems = append([]string(nil), p.HookProblems...)
 	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
 	v.Channel, v.ChannelProblem = p.Channel, p.ChannelProblem
+	if p.Channel != nil && p.Channel.HostManaged {
+		// The channel's settings are its host's entry (Settings > Channels > WeCom). Listing it
+		// here too would make a second one.
+		v.Channel = nil
+	}
 	v.Memory, v.MemoryProblem = p.Memory, p.MemoryProblem
 	v.Tools, v.ToolsProblem = p.Tools, p.ToolsProblem
 	v.Service, v.ServiceProblem = p.Service, p.ServiceProblem

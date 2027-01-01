@@ -23,8 +23,8 @@ type fakeTransport struct {
 	r          *Runtime
 	generation string
 	serial     int
-	sent       []outbound
-	fail       func(outbound) error
+	sent       []Outbound
+	fail       func(Outbound) error
 }
 
 func (f *fakeTransport) connect(generation string) {
@@ -36,9 +36,9 @@ func (f *fakeTransport) connect(generation string) {
 func (f *fakeTransport) drop() { f.r.reportConnection(reconnecting) }
 
 // pump is one delivery turn; it returns what the host wrote during it.
-func (f *fakeTransport) pump() []outbound {
+func (f *fakeTransport) pump() []Outbound {
 	before := len(f.sent)
-	f.r.deliver(f.ctx, f.generation, func(o outbound) error {
+	f.r.deliver(f.ctx, f.generation, func(o Outbound) error {
 		f.sent = append(f.sent, o)
 		if f.fail != nil {
 			return f.fail(o)
@@ -57,9 +57,9 @@ func (f *fakeTransport) quiet(what string) {
 	}
 }
 
-func (f *fakeTransport) message(sender, message, text string) inbound {
+func (f *fakeTransport) message(sender, message, text string) Inbound {
 	f.serial++
-	return inbound{
+	return Inbound{
 		Bot: "fixture-bot", Sender: sender, MessageID: message,
 		RequestID: fmt.Sprintf("req-%d", f.serial), Type: "text", Text: &text,
 	}
@@ -69,13 +69,13 @@ func (f *fakeTransport) text(sender, message, text string) {
 	f.r.accept(f.ctx, f.generation, f.message(sender, message, text))
 }
 
-func (f *fakeTransport) answer(o outbound, result ackResult) {
-	f.r.acknowledge(f.ctx, f.generation, ack{Request: o.Request, Command: o.Command, Result: result})
+func (f *fakeTransport) answer(o Outbound, result AckResult) {
+	f.r.acknowledge(f.ctx, f.generation, Ack{Request: o.Request, Command: o.Command, Result: result})
 }
 
 // resend asks for the owner's explicit resend and keeps the connection
 // turning until the host has answered.
-func (f *fakeTransport) resend(task, final string, part int) ([]outbound, error) {
+func (f *fakeTransport) resend(task, final string, part int) ([]Outbound, error) {
 	before := len(f.sent)
 	result := make(chan error, 1)
 	go func() { result <- f.r.Resend(f.ctx, task, final, part) }()
@@ -101,7 +101,7 @@ func (f *fakeTransport) converse(message string) {
 	if len(wrote) != 1 || wrote[0].Command != respond {
 		f.t.Fatalf("no passive reply for %s: %+v", message, wrote)
 	}
-	f.answer(wrote[0], ackAccepted)
+	f.answer(wrote[0], AckAccepted)
 }
 
 func echo(_ context.Context, req Request) (string, error) { return "done: " + req.Text, nil }
@@ -157,7 +157,7 @@ func proactive(t *testing.T, r *Runtime, operation string) string {
 	return ""
 }
 
-func sends(wrote []outbound) (result []outbound) {
+func sends(wrote []Outbound) (result []Outbound) {
 	for _, o := range wrote {
 		if o.Command == send {
 			result = append(result, o)
@@ -170,8 +170,8 @@ func TestHostInboundRecordCarriesIdentityOnly(t *testing.T) {
 	// A new field here is a new claim a transport can make about a sender.
 	// Authority comes from the binding; do not add an owner flag or role.
 	var names []string
-	for i := range reflect.TypeFor[inbound]().NumField() {
-		names = append(names, reflect.TypeFor[inbound]().Field(i).Name)
+	for i := range reflect.TypeFor[Inbound]().NumField() {
+		names = append(names, reflect.TypeFor[Inbound]().Field(i).Name)
 	}
 	want := []string{"Bot", "Organization", "Sender", "MessageID", "RequestID", "Created", "Type", "Text", "Quoted"}
 	if !reflect.DeepEqual(names, want) {
@@ -180,7 +180,7 @@ func TestHostInboundRecordCarriesIdentityOnly(t *testing.T) {
 
 	organization := "corp"
 	text := "hello"
-	full := inbound{Bot: "fixture-bot", Organization: &organization, Sender: "owner", MessageID: "m", RequestID: "r", Created: 100, Type: "text", Text: &text, Quoted: true}
+	full := Inbound{Bot: "fixture-bot", Organization: &organization, Sender: "owner", MessageID: "m", RequestID: "r", Created: 100, Type: "text", Text: &text, Quoted: true}
 	c, err := full.callback("fixture-bot")
 	if err != nil {
 		t.Fatal(err)
@@ -189,20 +189,20 @@ func TestHostInboundRecordCarriesIdentityOnly(t *testing.T) {
 		t.Fatalf("record changed on the way in: %+v", back)
 	}
 	blank, space, long := "  ", "a b", strings.Repeat("x", 256*1024+1)
-	for name, change := range map[string]func(*inbound){
-		"other bot":          func(in *inbound) { in.Bot = "other-bot" },
-		"no sender":          func(in *inbound) { in.Sender = "" },
-		"sender is the bot":  func(in *inbound) { in.Sender = "fixture-bot" },
-		"sender with space":  func(in *inbound) { in.Sender = space },
-		"no message id":      func(in *inbound) { in.MessageID = "" },
-		"no request id":      func(in *inbound) { in.RequestID = "" },
-		"empty organization": func(in *inbound) { empty := ""; in.Organization = &empty },
-		"negative time":      func(in *inbound) { in.Created = -1 },
-		"unknown type":       func(in *inbound) { in.Type = "event" },
-		"text without text":  func(in *inbound) { in.Text = nil },
-		"blank text":         func(in *inbound) { in.Text = &blank },
-		"oversized text":     func(in *inbound) { in.Text = &long },
-		"media with text":    func(in *inbound) { in.Type = "voice" },
+	for name, change := range map[string]func(*Inbound){
+		"other bot":          func(in *Inbound) { in.Bot = "other-bot" },
+		"no sender":          func(in *Inbound) { in.Sender = "" },
+		"sender is the bot":  func(in *Inbound) { in.Sender = "fixture-bot" },
+		"sender with space":  func(in *Inbound) { in.Sender = space },
+		"no message id":      func(in *Inbound) { in.MessageID = "" },
+		"no request id":      func(in *Inbound) { in.RequestID = "" },
+		"empty organization": func(in *Inbound) { empty := ""; in.Organization = &empty },
+		"negative time":      func(in *Inbound) { in.Created = -1 },
+		"unknown type":       func(in *Inbound) { in.Type = "event" },
+		"text without text":  func(in *Inbound) { in.Text = nil },
+		"blank text":         func(in *Inbound) { in.Text = &blank },
+		"oversized text":     func(in *Inbound) { in.Text = &long },
+		"media with text":    func(in *Inbound) { in.Type = "voice" },
 	} {
 		in := full
 		change(&in)
@@ -248,44 +248,44 @@ func TestHostBindingIsTheOnlyOwnerAuthority(t *testing.T) {
 	}
 	before = loadState(t, r.store)
 	corp, other := "corp", "other-corp"
-	owner := func(id string) inbound {
+	owner := func(id string) Inbound {
 		in := ft.message("owner", id, "hello")
 		in.Organization = &corp
 		return in
 	}
-	refused := map[string]func() (string, inbound){
-		"another sender": func() (string, inbound) {
+	refused := map[string]func() (string, Inbound){
+		"another sender": func() (string, Inbound) {
 			in := owner("p-1")
 			in.Sender = "stranger"
 			return ft.generation, in
 		},
-		"owner ID without the organization": func() (string, inbound) {
+		"owner ID without the organization": func() (string, Inbound) {
 			in := owner("p-2")
 			in.Organization = nil
 			return ft.generation, in
 		},
-		"owner ID in another organization": func() (string, inbound) {
+		"owner ID in another organization": func() (string, Inbound) {
 			in := owner("p-3")
 			in.Organization = &other
 			return ft.generation, in
 		},
-		"another robot": func() (string, inbound) {
+		"another robot": func() (string, Inbound) {
 			in := owner("p-4")
 			in.Bot = "other-bot"
 			return ft.generation, in
 		},
-		"sent before the binding": func() (string, inbound) {
+		"sent before the binding": func() (string, Inbound) {
 			in := owner("p-5")
 			in.Created = time.Now().Add(-2 * time.Minute).Unix()
 			return ft.generation, in
 		},
-		"sent in the future": func() (string, inbound) {
+		"sent in the future": func() (string, Inbound) {
 			in := owner("p-6")
 			in.Created = time.Now().Add(time.Minute).Unix()
 			return ft.generation, in
 		},
-		"another connection": func() (string, inbound) { return "gen-0", owner("p-7") },
-		"no connection":      func() (string, inbound) { return "", owner("p-8") },
+		"another connection": func() (string, Inbound) { return "gen-0", owner("p-7") },
+		"no connection":      func() (string, Inbound) { return "", owner("p-8") },
 	}
 	for name, build := range refused {
 		generation, in := build()
@@ -341,7 +341,7 @@ func TestHostDuplicateInbound(t *testing.T) {
 	if len(wrote) != 1 || wrote[0].Request != first.RequestID {
 		t.Fatalf("reply: %+v", wrote)
 	}
-	ft.answer(wrote[0], ackAccepted)
+	ft.answer(wrote[0], AckAccepted)
 
 	again := first
 	again.RequestID = "req-redelivered"
@@ -496,7 +496,7 @@ func TestHostRebindingSameSenderResurrectsNothing(t *testing.T) {
 	// resume, and a reminder target.
 	id := proactive(t, r, "op-1")
 	part := ft.pump()
-	ft.answer(part[0], ackUncertain)
+	ft.answer(part[0], AckUncertain)
 	final := loadState(t, r.store).Deliveries[id].Final
 	captured, err := r.captureSend(ft.ctx, "owner_send", "op-2", "wecom:"+oldHandle)
 	if err != nil {
@@ -633,11 +633,11 @@ func TestHostReconnectDuringDelivery(t *testing.T) {
 	ft.text("owner", "m-2", "second")
 	r.work(ft.ctx)
 	r.workers.Wait()
-	ft.fail = func(o outbound) error {
+	ft.fail = func(o Outbound) error {
 		if o.Command == send {
 			return errors.New("connection reset")
 		}
-		return errNotWritten
+		return ErrNotWritten
 	}
 	before := len(ft.sent)
 	ft.pump()
@@ -662,8 +662,8 @@ func TestHostReconnectDuringDelivery(t *testing.T) {
 
 	// An answer for the old connection's write settles nothing here, whether
 	// it is attributed to the old connection or to the new one.
-	r.acknowledge(ft.ctx, "gen-1", ack{Request: first[0].Request, Command: send, Result: ackAccepted})
-	ft.answer(first[0], ackAccepted)
+	r.acknowledge(ft.ctx, "gen-1", Ack{Request: first[0].Request, Command: send, Result: AckAccepted})
+	ft.answer(first[0], AckAccepted)
 	if d := loadState(t, r.store).Deliveries[id]; d.State != "unknown" || d.AcceptedParts != 0 {
 		t.Fatalf("stale acknowledgement advanced the delivery: %+v", d)
 	}
@@ -691,19 +691,19 @@ func TestHostReconnectDuringDelivery(t *testing.T) {
 	}
 	// The one resend is spent even when it goes uncertain in turn. Its own
 	// late answer is what moves the delivery on.
-	ft.answer(again[0], ackUncertain)
+	ft.answer(again[0], AckUncertain)
 	if more, err := ft.resend(id, d.Final, 1); !errors.Is(err, errScope) || len(more) != 0 {
 		t.Fatalf("second resend: %v %+v", err, more)
 	}
 	ft.quiet("after the spent resend")
-	ft.answer(again[0], ackAccepted)
+	ft.answer(again[0], AckAccepted)
 	for i := 1; i < len(parts); i++ {
 		next := ft.pump()
 		if len(next) != 1 || next[0].Content != parts[i] {
 			t.Fatalf("part %d: %+v", i+1, next)
 		}
 		ft.quiet("unanswered part")
-		ft.answer(next[0], ackAccepted)
+		ft.answer(next[0], AckAccepted)
 	}
 	ft.quiet("after the last part")
 	if d := loadState(t, r.store).Deliveries[id]; d.State != "accepted" || d.AcceptedParts != len(parts) {
@@ -720,7 +720,7 @@ func TestHostDelayedAcknowledgement(t *testing.T) {
 		ft    *fakeTransport
 		id    string
 		parts []string
-		first outbound
+		first Outbound
 	}
 	start := func(t *testing.T) world {
 		r, ft := hostRuntime(t, Config{ProactiveLimit: 200}, echo)
@@ -732,7 +732,7 @@ func TestHostDelayedAcknowledgement(t *testing.T) {
 		if len(wrote) != 1 || wrote[0].Command != send {
 			t.Fatalf("first part: %+v", wrote)
 		}
-		ft.answer(wrote[0], ackUncertain)
+		ft.answer(wrote[0], AckUncertain)
 		d := loadState(t, r.store).Deliveries[id]
 		if d.State != "unknown" || d.Attempts[0].State != "unknown" {
 			t.Fatalf("uncertain answer: %+v", d)
@@ -752,8 +752,8 @@ func TestHostDelayedAcknowledgement(t *testing.T) {
 			if len(next) != 1 || next[0].Content != w.parts[i] {
 				t.Fatalf("part %d: %+v", i+1, next)
 			}
-			w.ft.answer(next[0], ackAccepted)
-			w.ft.answer(next[0], ackAccepted)
+			w.ft.answer(next[0], AckAccepted)
+			w.ft.answer(next[0], AckAccepted)
 			if d := accepted(t, w); d.AcceptedParts != i+1 {
 				t.Fatalf("part %d counted %d", i+1, d.AcceptedParts)
 			}
@@ -782,9 +782,9 @@ func TestHostDelayedAcknowledgement(t *testing.T) {
 
 	t.Run("late success", func(t *testing.T) {
 		w := start(t)
-		w.ft.answer(w.first, ackAccepted)
-		w.ft.answer(w.first, ackAccepted)
-		w.ft.answer(w.first, ackUncertain)
+		w.ft.answer(w.first, AckAccepted)
+		w.ft.answer(w.first, AckAccepted)
+		w.ft.answer(w.first, AckUncertain)
 		if d := accepted(t, w); d.AcceptedParts != 1 || d.State != "pending" || d.ManualSpent {
 			t.Fatalf("late success: %+v", d)
 		}
@@ -799,12 +799,12 @@ func TestHostDelayedAcknowledgement(t *testing.T) {
 		if err != nil || len(again) != 1 {
 			t.Fatalf("resend: %v %+v", err, again)
 		}
-		w.ft.answer(again[0], ackAccepted)
+		w.ft.answer(again[0], AckAccepted)
 		if d := accepted(t, w); d.AcceptedParts != 1 || d.State != "pending" {
 			t.Fatalf("resend answer: %+v", d)
 		}
-		w.ft.answer(w.first, ackAccepted)
-		w.ft.answer(w.first, ackAccepted)
+		w.ft.answer(w.first, AckAccepted)
+		w.ft.answer(w.first, AckAccepted)
 		if d := accepted(t, w); d.AcceptedParts != 1 || !d.DuplicateRisk {
 			t.Fatalf("late success: %+v", d)
 		}
@@ -816,12 +816,12 @@ func TestHostDelayedAcknowledgement(t *testing.T) {
 		if err != nil || len(again) != 1 {
 			t.Fatalf("resend: %v %+v", err, again)
 		}
-		w.ft.answer(w.first, ackAccepted)
+		w.ft.answer(w.first, AckAccepted)
 		if d := accepted(t, w); d.AcceptedParts != 1 || !d.DuplicateRisk {
 			t.Fatalf("late success: %+v", d)
 		}
-		w.ft.answer(again[0], ackAccepted)
-		w.ft.answer(again[0], ackAccepted)
+		w.ft.answer(again[0], AckAccepted)
+		w.ft.answer(again[0], AckAccepted)
 		if d := accepted(t, w); d.AcceptedParts != 1 || !d.DuplicateRisk {
 			t.Fatalf("resend answer: %+v", d)
 		}
@@ -829,8 +829,8 @@ func TestHostDelayedAcknowledgement(t *testing.T) {
 	})
 	t.Run("late failure", func(t *testing.T) {
 		w := start(t)
-		w.ft.answer(w.first, ackRejected)
-		w.ft.answer(w.first, ackAccepted)
+		w.ft.answer(w.first, AckRejected)
+		w.ft.answer(w.first, AckAccepted)
 		if d := accepted(t, w); d.AcceptedParts != 0 || d.State != "unknown" {
 			t.Fatalf("late failure: %+v", d)
 		}

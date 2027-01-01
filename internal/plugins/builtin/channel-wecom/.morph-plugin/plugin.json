@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-wecom",
+  "id": "com.mistermorph.channel-wecom",
+  "title": "WeCom",
+  "description": "WeCom Intelligent Robot socket for the private WeCom channel. It only moves messages: the Console owns the bot's settings, the owner pairing and every delivery (Settings > Channels > WeCom).",
+  "version": "0.1.0",
+  "channel": {
+    "id": "wecom",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["wecom:", "wecom_user:"],
+    "max_text_length": 20480,
+    "capabilities": ["dm"]
+  }
+}

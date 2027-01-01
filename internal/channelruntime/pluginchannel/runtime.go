@@ -153,6 +153,12 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	}
 	spec := opts.Plugin.Channel
 	channelID := spec.ID
+	if spec.HostManaged {
+		// Its host decides who is served (WeCom: the owner binding). Here a sender would be the
+		// owner on the plugin's word or a setting, and a second connection would displace the
+		// host's.
+		return fmt.Errorf("channel %q is run by its own host: turn it on in Settings > Channels of the Console", channelID)
+	}
 
 	logger, err := d.Logger()
 	if err != nil {

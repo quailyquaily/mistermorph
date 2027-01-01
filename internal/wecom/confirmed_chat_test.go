@@ -90,7 +90,7 @@ func TestConfirmedChatSocketPairConfirmAnswer(t *testing.T) {
 		return "Hello", nil
 	})
 	ws := &fakeSocket{in: make(chan []byte, 12), out: make(chan frame, 12), done: make(chan struct{})}
-	r.dial = func(context.Context) (socket, error) { return ws, nil }
+	r.transport = socketTransport(r, func(context.Context) (socket, error) { return ws, nil })
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	defer func() {
@@ -265,7 +265,7 @@ func TestConfirmedChatFailureIsClosed(t *testing.T) {
 			r.tick(ctx, "session", func(f frame) error {
 				code = chatCode(t, f)
 				if name == "wire" {
-					return errNotWritten
+					return ErrNotWritten
 				}
 				return nil
 			})

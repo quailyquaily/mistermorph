@@ -510,6 +510,9 @@ function WeComPanel(props: { s: SettingsStore }) {
   });
 
   const canPair = () => status().connection === "unpaired" && !status().bound && !statusFailed();
+  // The states in which nothing dials until the owner asks: the service refused the bot or gave
+  // its place away, or the built-in plugin that holds the socket is off or did not start.
+  const canReconnect = () => ["credentials_rejected", "displaced", "transport_unavailable"].includes(status().connection);
   const showError = () => statusFailed() || Boolean(errorText());
 
   return (
@@ -517,7 +520,7 @@ function WeComPanel(props: { s: SettingsStore }) {
       <SettingsCard
         title={t("uig_colors_status")}
         actions={
-          <If when={status().connection === "credentials_rejected" || status().connection === "displaced"}>
+          <If when={canReconnect()}>
             <Button
               variant="plain"
               size="xs"

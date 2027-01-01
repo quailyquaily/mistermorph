@@ -15,6 +15,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/guard"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/wecomchannel"
 	"github.com/quailyquaily/mistermorph/internal/configsettings"
 	"github.com/quailyquaily/mistermorph/internal/cron"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
@@ -61,11 +62,30 @@ func wecomConfigFromReader(reader *viper.Viper, enabled bool) (runtimepaths.Path
 	return paths, config
 }
 
-func prepareWeCom(reader *viper.Viper, enabled bool) *wecom.Runtime {
+// wecomTransport makes the socket side of the channel: the built-in channel-wecom plugin, with
+// the credentials of wecom.*. A plugin that is switched off, or one somebody installed under its
+// name, makes none: the channel then stays down and says so.
+func wecomTransport(reader *viper.Viper, config wecom.Config, logger *slog.Logger) func() (wecom.Transport, error) {
+	stateDir := pathutil.ResolveStateDir(reader.GetString("file_state_dir"))
+	if logger == nil {
+		logger = wecomLogger
+	}
+	return func() (wecom.Transport, error) {
+		plugin, err := wecomchannel.LoadPlugin(stateDir)
+		if err != nil {
+			logger.Warn("wecom_transport_unavailable", "plugin", wecomchannel.PluginName, "error", err.Error())
+			return nil, err
+		}
+		return wecomchannel.New(wecomchannel.Options{Plugin: plugin, Bot: config.Bot, Secret: config.Secret, Logger: logger})
+	}
+}
+
+func prepareWeCom(reader *viper.Viper, enabled bool, logger *slog.Logger) *wecom.Runtime {
 	paths, config := wecomConfigFromReader(reader, enabled)
 	if !enabled && !wecom.HasState(paths.StateDir) {
 		return nil
 	}
+	config.NewTransport = wecomTransport(reader, config, logger)
 	var runtime *wecom.Runtime
 	runtime = wecom.NewRuntime(paths.StateDir, config, func(ctx context.Context, req wecom.Request) (string, error) {
 		if runtime.ConfirmedChat() {

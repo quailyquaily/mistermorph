@@ -83,11 +83,11 @@ func TestPairingTwoSendersReplayAndReconnect(t *testing.T) {
 		sockets <- &fakeSocket{in: make(chan []byte, 16), out: make(chan frame, 16), done: make(chan struct{})}
 	}
 	dialed := make(chan *fakeSocket, 2)
-	r.dial = func(context.Context) (socket, error) {
+	r.transport = socketTransport(r, func(context.Context) (socket, error) {
 		ws := <-sockets
 		dialed <- ws
 		return ws, nil
-	}
+	})
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	defer func() {
@@ -324,7 +324,7 @@ func TestPairingAttemptCapExpiryAndInvalidation(t *testing.T) {
 		r := unboundRuntime(t, Config{})
 		r.receive(ctx, "session", pairMessage(t, "a", "alice", "/pair"))
 		writes := 0
-		write := func(frame) error { writes++; return errNotWritten }
+		write := func(frame) error { writes++; return ErrNotWritten }
 		r.tick(ctx, "session", write)
 		r.tick(ctx, "session", write)
 		if writes != 1 || r.pairing != nil {
@@ -346,12 +346,20 @@ func TestPairingAttemptCapExpiryAndInvalidation(t *testing.T) {
 		refused := 93000
 		ack := command("", "req-other", nil)
 		ack.Code = &refused
-		r.rejectPairing("session", ack)
+		reject := func() {
+			t.Helper()
+			result, err := ackFrom(ack)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.rejectPairing("session", result)
+		}
+		reject()
 		if r.pairing == nil {
 			t.Fatal("unrelated acknowledgment dropped the challenge")
 		}
 		ack.Headers.RequestID = "req-a"
-		r.rejectPairing("session", ack)
+		reject()
 		if _, err := r.ValidatePairing(ctx, code); err == nil {
 			t.Fatal("code of a refused reply accepted")
 		}

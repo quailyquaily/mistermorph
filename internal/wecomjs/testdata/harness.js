@@ -1,4 +1,4 @@
-// The test module of transport.js. internal/channelruntime/pluginchannel/wecom_transport_test.go
+// The test module of transport.js (internal/plugins/builtin/channel-wecom). internal/channelruntime/pluginchannel/wecom_transport_test.go
 // loads it as a channel entry beside transport.js and calls its functions: `frames` and
 // `outbound` run the shared cases through the codec, `scenario` drives a session over fake
 // sockets and a fake clock, and `run` with the `live*` functions serves a real socket.
@@ -85,6 +85,8 @@ function world(options = {}) {
     dials,
     timers,
     now: () => now,
+    // The most sockets that were open at once: a socket is open until its close is over.
+    mostOpen: 0,
   };
 
   const settle = async () => {
@@ -117,6 +119,12 @@ function world(options = {}) {
       pings: [],
       closed: false,
       closes: 0,
+      // False once the close is over: until then the socket is still a connection.
+      open: true,
+      // How close() ends: "ok" (at once), "hold" (when finishClose is called), "never", or
+      // "throw" (it fails).
+      closing: "ok",
+      finishClose: () => {},
       // "ok", "throw" (the write fails) or "hang" (the write never ends).
       write: "ok",
       send(text) {
@@ -140,6 +148,17 @@ function world(options = {}) {
         s.closes++;
         s.closed = true;
         while (waiters.length > 0) waiters.shift()({ done: true });
+        if (s.closing === "never") return new Promise(() => {});
+        if (s.closing === "hold") {
+          return new Promise((resolve) => {
+            s.finishClose = () => {
+              s.open = false;
+              resolve();
+            };
+          });
+        }
+        s.open = false;
+        if (s.closing === "throw") return Promise.reject(new Error("close: broken pipe " + SECRET));
         return Promise.resolve();
       },
       give(frame) {
@@ -170,6 +189,7 @@ function world(options = {}) {
       },
     };
     sockets.push(s);
+    w.mostOpen = Math.max(w.mostOpen, sockets.filter((x) => x.open).length);
     return s;
   }
   w.socket = socket;
@@ -592,6 +612,267 @@ const scenarios = {
     await w.settle();
   },
 
+  // A socket that was left is closed before the next is dialed, however long its close takes:
+  // the bot never has two connections. The wait to dial again is not the wait for the close.
+  async delayed_close(t) {
+    const displaced = { cmd: "aibot_event_callback", headers: { req_id: "event" }, body: { event: { eventtype: "disconnected_event" } } };
+
+    // A ping that is not acknowledged.
+    let w = world();
+    w.random = 0;
+    w.answerPings = false;
+    let s = await w.connect();
+    s.closing = "hold";
+    await w.advance(35000);
+    t.ok(s.closed && s.open, "ping: the close of the socket has begun and is not over");
+    t.eq(w.statuses, ["connecting", "connected", "reconnecting"], "ping: status");
+    await w.advance(20000);
+    t.eq(w.dials.length, 1, "ping: dials while the socket before is closing, long after the wait to dial again");
+    s.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "ping: dials once the close is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "ping: sockets open at once");
+
+    // A subscription that is not acknowledged, and a close that is over within the wait.
+    w = world();
+    w.random = 0;
+    w.start();
+    await w.settle();
+    s = w.sockets[0];
+    s.closing = "hold";
+    await w.advance(5000);
+    t.ok(s.closed && s.open, "subscription: the close has begun and is not over");
+    await w.advance(500);
+    s.finishClose();
+    await w.advance(249);
+    t.eq(w.dials.length, 1, "subscription: dials before the wait to dial again is over");
+    await w.advance(1);
+    t.eq(w.dials.length, 2, "subscription: a close that is over in time does not lengthen the wait");
+    w.sockets[1].closing = "hold";
+    await w.advance(5000 + 1500 + 20000);
+    t.eq(w.dials.length, 2, "subscription: dials while the second socket is closing");
+    w.sockets[1].finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 3, "subscription: dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "subscription: sockets open at once");
+
+    // The service closes the connection: the host's close of the socket is waited for as well.
+    w = world();
+    w.random = 0;
+    s = await w.connect();
+    s.closing = "hold";
+    s.end();
+    await w.advance(20000);
+    t.eq(w.dials.length, 1, "service close: dials while the socket is closing");
+    s.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "service close: dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "service close: sockets open at once");
+
+    // Displaced, and asked to connect again before the close is over.
+    w = world();
+    s = await w.connect();
+    s.closing = "hold";
+    s.push(displaced);
+    await w.settle();
+    t.eq(w.statuses, ["connecting", "connected", "displaced"], "displaced: the status does not wait for the close");
+    w.session.reconnect();
+    await w.advance(20000);
+    t.eq(w.statuses, ["connecting", "connected", "displaced", "connecting"], "displaced: status after reconnect()");
+    t.eq(w.dials.length, 1, "displaced: dials while the socket is closing");
+    s.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "displaced: dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "displaced: sockets open at once");
+
+    // A socket that opens after its dial was given up is closed first, too.
+    w = world();
+    w.random = 0;
+    let late;
+    w.dial = () => new Promise((resolve) => (late = resolve));
+    w.start();
+    await w.advance(5000);
+    w.dial = "open";
+    const stray = w.socket();
+    stray.closing = "hold";
+    late(stray);
+    await w.advance(20000);
+    t.ok(stray.closed && stray.sent.length === 0, "late socket: it is closed unused");
+    t.eq(w.dials.length, 1, "late socket: dials while it is closing");
+    stray.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "late socket: dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "late socket: sockets open at once");
+
+    // A close that fails is over: the host ends the connection whatever the handshake came to.
+    w = world();
+    w.random = 0;
+    s = await w.connect();
+    s.closing = "throw";
+    s.end();
+    await w.advance(750);
+    t.eq(w.dials.length, 2, "failed close: dials after the wait");
+    w.session.stop();
+    await w.settle();
+    t.ok(w.error === null && !JSON.stringify(w.statuses).includes(SECRET), "failed close: its error goes nowhere");
+
+    // A close that is never over: nothing is dialed, and run gives up so that the host can take
+    // the sockets away.
+    w = world();
+    w.random = 0;
+    w.answerPings = false;
+    s = await w.connect();
+    s.closing = "never";
+    await w.advance(35000);
+    await w.advance(750 + 29999);
+    t.ok(!w.ended, "stuck close: run waits for the whole budget");
+    await w.advance(1);
+    t.ok(w.ended, "stuck close: run ends when the budget is over");
+    t.eq(w.error, "WeCom socket did not close", "stuck close: how run ended");
+    t.eq(w.statuses, ["connecting", "connected", "reconnecting", "disabled"], "stuck close: status");
+    await w.advance(3600000);
+    t.eq(w.dials.length, 1, "stuck close: dials");
+    t.eq(w.timers.size, 0, "stuck close: timers left");
+    // Run again, it still dials nothing while that socket is there.
+    w.start();
+    await w.advance(29999);
+    t.ok(!w.ended && w.dials.length === 1, "stuck close: a second run waits and dials nothing");
+    await w.advance(1);
+    t.eq([w.ended, w.error, w.dials.length], [true, "WeCom socket did not close", 1], "stuck close: the second run");
+
+    // stop() does not wait for a close.
+    w = world();
+    w.random = 0;
+    w.answerPings = false;
+    s = await w.connect();
+    s.closing = "never";
+    await w.advance(35000 + 750 + 1000);
+    t.ok(!w.ended, "stop: run is waiting for the close");
+    w.session.stop();
+    await w.settle();
+    t.ok(w.ended && w.error === null, "stop: run ends at once");
+    t.eq(w.timers.size, 0, "stop: timers left");
+    t.eq(w.dials.length, 1, "stop: dials");
+  },
+
+  // A dial that was given up has not ended: the host goes on dialing (for up to 20 s) and may
+  // still open a socket. Nothing is dialed until it is known to have failed, or until the socket
+  // it opened is closed, so a handshake slower than the 5 seconds never makes a second connection.
+  async slow_dial(t) {
+    // It fails, long after it was given up.
+    let w = world();
+    w.random = 0;
+    let fail;
+    w.dial = () => new Promise((_, reject) => (fail = reject));
+    w.start();
+    await w.advance(5000);
+    t.eq(w.statuses, ["connecting", "reconnecting"], "fails late: status after the dial is given up");
+    w.dial = "open";
+    await w.advance(15000);
+    t.eq(w.dials.length, 1, "fails late: dials while the first dial has not ended, long after the wait to dial again");
+    fail(new Error("dial tcp: i/o timeout " + SECRET));
+    await w.settle();
+    t.eq(w.dials.length, 2, "fails late: dials once the first is known to have failed");
+    t.eq(w.sockets.length, 1, "fails late: sockets");
+    w.session.stop();
+    await w.settle();
+    t.ok(w.error === null && !JSON.stringify(w.statuses).includes(SECRET), "fails late: its error goes nowhere");
+
+    // It opens after all, and the close of its socket takes time.
+    w = world();
+    w.random = 0;
+    let late;
+    w.dial = () => new Promise((resolve) => (late = resolve));
+    w.start();
+    await w.advance(5000);
+    w.dial = "open";
+    await w.advance(1400);
+    t.eq(w.dials.length, 1, "opens late: dials while the handshake goes on");
+    let stray = w.socket();
+    stray.closing = "hold";
+    late(stray);
+    await w.advance(20000);
+    t.ok(stray.closed && stray.open && stray.sent.length === 0, "opens late: the socket is closed unused, and its close is not over");
+    t.eq(w.dials.length, 1, "opens late: dials while it is closing");
+    stray.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "opens late: dials once its close is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "opens late: sockets open at once");
+
+    // It never ends: nothing is dialed, and run gives up so that the host can take it away.
+    w = world();
+    w.random = 0;
+    w.dial = () => new Promise(() => {});
+    w.start();
+    await w.advance(5000 + 750 + 29999);
+    t.ok(!w.ended, "never ends: run waits for the whole budget");
+    await w.advance(1);
+    t.eq([w.ended, w.error], [true, "WeCom dial did not end"], "never ends: how run ended");
+    t.eq(w.statuses, ["connecting", "reconnecting", "disabled"], "never ends: status");
+    await w.advance(3600000);
+    t.eq(w.dials.length, 1, "never ends: dials");
+    t.eq(w.timers.size, 0, "never ends: timers left");
+
+    // stop() does not wait for a dial that was given up.
+    w = world();
+    w.random = 0;
+    w.dial = () => new Promise((resolve) => (late = resolve));
+    w.start();
+    await w.advance(5000 + 750 + 1000);
+    t.ok(!w.ended, "stop: run is waiting for the dial");
+    w.session.stop();
+    await w.settle();
+    t.ok(w.ended && w.error === null, "stop: run ends at once");
+    t.eq(w.timers.size, 0, "stop: timers left");
+    // Run again, it waits for that dial still, and for the close of the socket it opens.
+    w.dial = "open";
+    w.start();
+    await w.advance(10000);
+    t.eq(w.dials.length, 1, "stop: a second run dials nothing while the dial has not ended");
+    stray = w.socket();
+    stray.closing = "hold";
+    late(stray);
+    await w.advance(10000);
+    t.eq(w.dials.length, 1, "stop: nor while its socket is closing");
+    stray.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "stop: the second run dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "stop: sockets open at once");
+
+    // A dial that stop() interrupted is waited for by the next run as well.
+    w = world();
+    w.dial = () => new Promise((resolve) => (late = resolve));
+    w.start();
+    await w.settle();
+    w.session.stop();
+    await w.settle();
+    t.ok(w.ended, "stopped while dialing: run ends");
+    w.dial = "open";
+    w.start();
+    await w.advance(10000);
+    t.eq(w.dials.length, 1, "stopped while dialing: a second run dials nothing meanwhile");
+    late(w.socket());
+    await w.settle();
+    t.eq(w.dials.length, 2, "stopped while dialing: it dials once the late socket is closed");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "stopped while dialing: sockets open at once");
+  },
+
   // stop() ends everything at once, wherever the session is.
   async stop_is_prompt(t) {
     // Connected.
@@ -634,6 +915,17 @@ const scenarios = {
     late(s);
     await w.settle();
     t.ok(s.closed && s.sent.length === 0, "dialing: the socket that opens after stop is closed unused");
+
+    // At once after run(): nothing is dialed.
+    w = world();
+    w.start();
+    w.session.stop();
+    await w.settle();
+    t.ok(w.ended && w.error === null, "at once: run ends");
+    t.eq(w.dials.length, 0, "at once: dials");
+    t.eq(w.statuses, ["connecting", "disabled"], "at once: status");
+    await w.advance(3600000);
+    t.eq([w.dials.length, w.timers.size], [0, 0], "at once: dials and timers afterwards");
 
     // Before the subscription is acknowledged.
     w = world();
@@ -799,6 +1091,99 @@ const scenarios = {
     t.ok(w2.sockets[0].closed, "that socket is closed");
     w.session.stop();
     w2.session.stop();
+    await w.settle();
+  },
+
+  // The host's own writes: the frame the host made, under the request it named, on the
+  // connection it named, written once. Whether it left is known at once; how it ended, later.
+  async host_writes(t, fixture) {
+    const w = world();
+    const s = await w.connect();
+    const reply = { generation: "t1", command: "aibot_respond_msg", requestId: "callback", streamId: "final", content: "你好" };
+
+    // Written, then accepted.
+    let sent = w.session.write(reply);
+    t.eq(await sent.written, { state: "written" }, "a reply the socket took");
+    t.eq(s.sent[1], fixture.passive, "the reply, against the SDK's");
+    let over = false;
+    sent.outcome.then(() => (over = true));
+    await w.settle();
+    t.ok(!over, "the outcome waits for the service");
+    s.ack("callback", 0, "aibot_respond_msg");
+    t.eq(await sent.outcome, { state: "accepted", requestId: "callback" }, "the outcome of an acknowledged reply");
+
+    // A proactive message goes to the recipient the host names, under the host's request.
+    sent = w.session.write({ generation: "t1", command: "aibot_send_msg", requestId: "host-1", recipient: "fixture-user", content: "part" });
+    t.eq(await sent.written, { state: "written" }, "a message the socket took");
+    t.eq(s.sent[2], { cmd: "aibot_send_msg", headers: { req_id: "host-1" }, body: { chatid: "fixture-user", msgtype: "markdown", markdown: { content: "part" } } }, "the message");
+    s.ack("host-1", 93000);
+    t.eq(await sent.outcome, { state: "failed", reason: "rejected", errcode: 93000, requestId: "host-1" }, "a message the service refuses");
+
+    // What never leaves: a request used before, another connection's generation, none, a
+    // command that is not the host's, and a frame that is not valid.
+    const before = s.sent.length;
+    const never = async (req, reason, what) => {
+      const refused = w.session.write(req);
+      t.eq(await refused.written, { state: "not_written", reason }, what + ": whether it left");
+      t.eq(await refused.outcome, { state: "not_written", reason, requestId: req.requestId }, what + ": how it ended");
+    };
+    await never(reply, "request_reused", "a request used before");
+    await never({ ...reply, requestId: "other", generation: "t0" }, "stale_connection", "another connection's generation");
+    await never({ ...reply, requestId: "other", generation: undefined }, "stale_connection", "no generation");
+    await never({ ...reply, requestId: "other", command: "aibot_subscribe" }, "invalid_frame", "a command that is not the host's");
+    await never({ ...reply, requestId: "other", command: undefined }, "invalid_frame", "no command");
+    await never({ ...reply, requestId: "other", content: "a".repeat(20481) }, "invalid_frame", "a reply over the limit");
+    await never({ ...reply, requestId: "other", streamId: "" }, "invalid_frame", "a reply without a stream");
+    await never({ generation: "t1", command: "aibot_send_msg", requestId: "other", recipient: "", content: "hi" }, "invalid_frame", "a message to nobody");
+    await never({ generation: "t1", command: "aibot_send_msg", requestId: "o ther", recipient: "fixture-user", content: "hi" }, "invalid_frame", "a request that is not an identifier");
+    t.eq(s.sent.length, before, "frames sent for writes that were refused");
+
+    // Written and never acknowledged: it left, and its outcome is uncertain after 5 seconds.
+    sent = w.session.write({ generation: "t1", command: "aibot_send_msg", requestId: "host-2", recipient: "fixture-user", content: "hi" });
+    t.eq(await sent.written, { state: "written" }, "a message nobody acknowledges");
+    await w.advance(5000);
+    t.eq(await sent.outcome, { state: "uncertain", reason: "ack_timeout", requestId: "host-2" }, "no acknowledgement in 5 seconds");
+    const quiet = s.sent.length;
+    await w.advance(2000);
+    t.eq(s.sent.length, quiet, "an uncertain write is not sent again");
+    s.ack("host-2", 0);
+    await w.settle();
+    t.eq(w.acks[w.acks.length - 1], { generation: "t1", requestId: "host-2", command: "", errcode: 0, settled: false }, "its late acknowledgement");
+
+    // A write that never ends: nobody can tell whether it left.
+    s.write = "hang";
+    sent = w.session.write({ generation: "t1", command: "aibot_send_msg", requestId: "host-3", recipient: "fixture-user", content: "hi" });
+    let known = false;
+    sent.written.then(() => (known = true));
+    await w.advance(4999);
+    t.ok(!known, "a hanging write is not called written or not written before the budget is over");
+    await w.advance(1);
+    t.eq(await sent.written, { state: "uncertain", reason: "ack_timeout" }, "a write that does not end in 5 seconds");
+    t.eq((await sent.outcome).state, "uncertain", "its outcome");
+
+    // A write the socket refuses certainly did not leave.
+    s.write = "throw";
+    sent = w.session.write({ generation: "t1", command: "aibot_send_msg", requestId: "host-4", recipient: "fixture-user", content: "hi" });
+    const refusedWrite = await sent.written;
+    t.eq(refusedWrite, { state: "not_written", reason: "write_failed" }, "a write the socket refuses");
+    t.ok(!JSON.stringify(refusedWrite).includes(SECRET), "the socket's error is not in the answer");
+    await w.settle();
+    t.ok(s.closed, "the socket is closed");
+
+    // Without a connection nothing is written, and a write pending when it ends is uncertain.
+    await never({ generation: "t1", command: "aibot_send_msg", requestId: "host-5", recipient: "fixture-user", content: "hi" }, "not_connected", "no connection");
+    await w.advance(750);
+    const second = w.sockets[1];
+    second.ack(second.sent[0].headers.req_id);
+    await w.settle();
+    await never({ generation: "t1", command: "aibot_send_msg", requestId: "host-6", recipient: "fixture-user", content: "hi" }, "stale_connection", "the generation of the connection before");
+    const next = w.session.generation();
+    t.ok(next !== "" && next !== "t1", "the new connection has a generation of its own");
+    sent = w.session.write({ generation: next, command: "aibot_send_msg", requestId: "host-7", recipient: "fixture-user", content: "hi" });
+    t.eq(await sent.written, { state: "written" }, "a message on the new connection");
+    second.end();
+    t.eq(await sent.outcome, { state: "uncertain", reason: "connection_lost", requestId: "host-7" }, "a write pending when the connection ends");
+    w.session.stop();
     await w.settle();
   },
 
@@ -1009,6 +1394,11 @@ function liveStop() {
   return {};
 }
 
+function liveReconnect() {
+  liveState.session.reconnect();
+  return {};
+}
+
 export default {
   run,
   frames,
@@ -1019,4 +1409,5 @@ export default {
   liveReply,
   liveSend,
   liveStop,
+  liveReconnect,
 };

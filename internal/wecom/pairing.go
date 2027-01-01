@@ -46,7 +46,7 @@ type challenge struct {
 	expires   time.Time
 	attempts  int
 	validated bool
-	notice    *outbound // The passive reply, until its single write attempt.
+	notice    *Outbound // The passive reply, until its single write attempt.
 }
 
 func randomToken() string {
@@ -194,7 +194,7 @@ func (r *Runtime) receivePair(ctx context.Context, generation string, c callback
 // writePairing sends the one fixed reply of a pending challenge: a passive
 // stream frame correlated to the /pair callback. It needs no proactive send
 // and is attempted once. Called with r.mu held.
-func (r *Runtime) writePairing(ctx context.Context, generation string, write func(outbound) error) {
+func (r *Runtime) writePairing(ctx context.Context, generation string, write func(Outbound) error) {
 	p := r.pairing
 	if !p.live(time.Now(), generation) || r.status != connected || r.blocked || !r.canPair() {
 		r.pairing = nil
@@ -219,11 +219,11 @@ func (r *Runtime) writePairing(ctx context.Context, generation string, write fun
 
 // rejectPairing drops a challenge whose reply WeCom refused: the sender never
 // saw the code.
-func (r *Runtime) rejectPairing(generation string, ack frame) {
+func (r *Runtime) rejectPairing(generation string, result Ack) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if p := r.pairing; p != nil && p.candidate.Generation == generation && p.request == ack.Headers.RequestID &&
-		ack.Code != nil && *ack.Code != 0 && !p.validated {
+	if p := r.pairing; p != nil && p.candidate.Generation == generation && p.request == result.Request &&
+		result.Result == AckRejected && !p.validated {
 		r.pairing = nil
 	}
 }

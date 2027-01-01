@@ -597,6 +597,8 @@ type LoadOptions struct {
 	// DataDir and StateDir are Plugin's.
 	DataDir  string
 	StateDir string
+	// builtin says the folder is a built-in plugin's, unpacked from the program itself.
+	builtin bool
 }
 
 // Load reads the plugin in root.
@@ -693,7 +695,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		}
 	}
 	if m.native && len(m.Channel) > 0 && strings.TrimSpace(string(m.Channel)) != "null" {
-		if ch, sources, err := parseManifestChannel(root, m.file, m.Channel, p.Title, p.Config); err != nil {
+		if ch, sources, err := parseManifestChannel(root, m.file, m.Channel, p.Title, p.Config, opts.builtin); err != nil {
 			p.ChannelProblem = err.Error()
 		} else {
 			p.Channel = ch

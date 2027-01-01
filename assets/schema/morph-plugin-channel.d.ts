@@ -685,7 +685,15 @@ export interface WebSocketConnection extends AsyncIterable<string | WebSocketBin
   send(data: unknown): Promise<void>;
   /** Sends a binary frame of the bytes given in base64 (standard or URL-safe, padded or not). */
   sendBinary(dataBase64: string): Promise<void>;
+  /**
+   * Closes the connection with a close handshake. The promise settles when the close is over and
+   * the connection is gone, also when the service never answered; nothing can be sent meanwhile.
+   * A module that may have one connection at a time awaits it before it opens the next.
+   */
   close(code?: number, reason?: string): Promise<void>;
-  /** The next frame, or `done` when the connection is closed. */
+  /**
+   * The next frame, or `done` when the connection is closed. Frames that came before the
+   * connection ended are given first, in order: `done` comes after the last of them.
+   */
   nextFrame(): Promise<WebSocketFrame>;
 }
