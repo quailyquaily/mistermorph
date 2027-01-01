@@ -42,3 +42,10 @@ Checking: new tests in read_file_test.go / shell_overflow_test.go for PNG and NU
 
 ## factory · 2027-01-01 09:13
 Built on factory/FT413-read-file-binary-guard-shell-cr-folding (69609fac7 read_file guard, 0eedd410b shell folding). read_file refuses binary/image content on both paths with path/size/kind in the error and no bytes returned; shell inline output folds CRs and aligns truncated cuts to line boundaries while the spill file stays raw and marker counts remain raw totals. Decisions: signature-like genuine UTF-8 text still reads; trailing CRs before LF overwrite nothing (CRLF preserved); marker "first/last N bytes" counts are raw counts even though folded text shown may be shorter. Installs: none beyond pinned toolchain (Go 1.27.5 from local cache into throwaway HOME). Tests: factory test command  passed on the committed tree (178 packages ok); manager re-verified gofmt, go vet and focused tools/builtin tests. Not checked: no live agent run through a real bash/powershell session; nothing run on Windows. Moved to review/.
+
+## factory · review · 2027-01-01 09:21
+head: 0eedd410b6987a8e9b10a9717ed774b7a9aa493c
+verdict: pass
+notes:
+- [P3] tools/builtin/read_file_test.go:471: the cross-8KiB UTF-8 case starts with plain ASCII so DetectContentType returns text directly and does not exercise looksLikeText on an incomplete trailing character; a BM-prefixed text file with a multibyte character straddling the sniff boundary would cover that path directly. Valid UTF-8 text must always remain readable.
+- [P3] tools/builtin/shell_overflow_test.go:702: truncated-output tests do not directly cover a no-newline progress line whose head ends exactly at a CR and whose tail also ends at a CR; per the plan head/tail fold independently, keep a trailing CR, and marker counts stay raw. Add that case when touching these tests next.
