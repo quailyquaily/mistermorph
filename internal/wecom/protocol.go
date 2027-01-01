@@ -188,13 +188,11 @@ func command(name, id string, body any) frame {
 }
 
 func finishedReply(request, stream, content string) (frame, error) {
-	if !identifier(request) || !identifier(stream) || content == "" || !utf8.ValidString(content) || len(content) > passiveLimit {
-		return frame{}, errFrame
+	reply, err := passiveReply(request, stream, content)
+	if err != nil {
+		return frame{}, err
 	}
-	return command(respond, request, map[string]any{
-		"msgtype": "stream",
-		"stream":  map[string]any{"id": stream, "finish": true, "content": content},
-	}), nil
+	return reply.frame(), nil
 }
 
 func ValidBotID(id string) bool { return identifier(id) }

@@ -203,8 +203,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 		return nil
 	}
 	c := connection{bot: r.config.Bot, secret: r.config.Secret, dial: r.dial, tick: r.tick, reconnect: r.reconnect}
-	c.acknowledge = func(ctx context.Context, generation string, ack frame) {
-		_ = r.store.settle(ctx, generation, ack, time.Now())
+	c.acknowledge = func(ctx context.Context, generation string, f frame) {
+		if result, err := ackFrom(f); err == nil {
+			r.acknowledge(ctx, generation, result)
+		}
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
@@ -227,7 +229,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		r.workers.Wait()
 	}()
 	return c.run(ctx, r.reportConnection, func(generation string, callback callback) {
-		r.receive(ctx, generation, callback)
+		r.accept(ctx, generation, inboundFrom(callback))
 	})
 }
 
@@ -308,7 +310,10 @@ func (r *Runtime) receive(ctx context.Context, generation string, incoming callb
 	}
 }
 
-func (r *Runtime) tick(ctx context.Context, generation string, write func(frame) error) {
+// deliver hands the sink what is due on this connection, one durable attempt
+// per write. A sink error wrapping errNotWritten says the write never left;
+// any other error leaves the attempt uncertain.
+func (r *Runtime) deliver(ctx context.Context, generation string, write func(outbound) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.blocked {

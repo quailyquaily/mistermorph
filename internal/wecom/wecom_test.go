@@ -296,14 +296,14 @@ func TestT06LatePassiveAcknowledgment(t *testing.T) {
 		}
 		return nil
 	}
-	if err := s.writePassive(ctx, taskInfo.ID, "generation", now, write); err != nil {
+	if err := s.writePassive(ctx, taskInfo.ID, "generation", now, frameSink(write)); err != nil {
 		t.Fatal(err)
 	}
 	late := now.Add(ackBudget)
 	if err := s.reconcileDeliveries(ctx, "generation", late); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.writePassive(ctx, taskInfo.ID, "generation", late, write); !errors.Is(err, errScope) {
+	if err := s.writePassive(ctx, taskInfo.ID, "generation", late, frameSink(write)); !errors.Is(err, errScope) {
 		t.Fatal("unknown frame was retried")
 	}
 	code := 0

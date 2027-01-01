@@ -46,3 +46,85 @@ wecom:
 - Conversation key: `wecom:<installation>:<binding>`
 - Contact/user ref: `wecom_user:<binding>`
 - Direct target for reminders and `contacts_send`: `wecom:<binding>`
+
+## Host contract for a transport
+
+The channel has two sides. The **host** (`internal/wecom`: `state.go`, `runtime.go`, `approval.go`, `jobs.go`, `outbox.go`, `live.go`) owns the binding, the authorization epoch, the receipt ledger, tasks, approvals, reminders and the outbox, all in `wecom.json`. A **transport** only moves messages. The Go socket (`session.go`, `protocol.go`) is the transport in use; `host.go` holds the operations any transport uses, and `Runtime.Run` adapts the socket's frames to them. Nothing in the pairing flow, the Console form or the socket changes with this split.
+
+A transport holds at most one subscribed connection. It names each connection with a fresh unguessable **generation**, reports `connected` only after the platform accepted the subscription, and reports any other status as soon as the connection is gone. It then uses three operations.
+
+### Inbound: `accept(generation, record)`
+
+The record carries platform identity and content only:
+
+| Field | Meaning |
+| --- | --- |
+| `Bot` | Robot the message was sent to |
+| `Organization` | Sender's organization, or absent |
+| `Sender` | Platform user ID |
+| `MessageID` | Platform message ID, unique per robot |
+| `RequestID` | Callback request a passive reply must answer |
+| `Created` | Platform send time in Unix seconds, or absent |
+| `Type` | `text`, `voice`, `image`, `mixed`, `file` or `video` |
+| `Text` | Content, for `text` only |
+| `Quoted` | The message quotes another one |
+
+The transport passes on private (1:1) messages only and decodes them strictly: a frame with a repeated key, or with a key that differs from a field name only by case folding (`MSGID`, `mſgid`), is dropped, not normalized. The host checks the record again (identifier syntax, the configured robot, a type it knows, text present exactly for `text`) and drops what fails.
+
+The record has no owner flag, role or owner list, and the host reads none. Admission is decided in one store transaction, from the durable state:
+
+1. The channel is enabled and the connection is the live one (`connected`, same generation).
+2. A binding exists and matches the record's robot, organization (or its absence) and sender exactly.
+3. If the record is dated, it was sent after the binding was activated, not in the future, and at most 5 minutes ago.
+4. The receipt for robot + message ID is new. It is reserved for 7 days in the same write as the work it admits, so a redelivery on the same connection, on a new one, after a restart or after re-pairing admits nothing.
+
+A record that fails 1–3 changes no state: no receipt, no task, no history turn, no contact, no reply. This is the only owner authority for WeCom. The generic plugin channel runtime treats a sender as the owner when the plugin sets `senderIsOwner` on a message or the channel's settings list the sender under `owner_user_ids` / `owners` (`internal/channelruntime/pluginchannel/runtime.go`); a WeCom transport must hand its messages to `accept` and must not route them through that path, so neither setting can stand in for the binding, and a stranger never gets a contact session.
+
+Confirmed chat mode uses the same entry and the same binding check, then asks for its per-message `/confirm` proof; the challenge and the unconfirmed text stay in memory.
+
+### Outbound: `deliver(generation, sink)`
+
+The transport calls `deliver` on its connection a few times a second (the socket does so every 200 ms). The host hands the sink at most one new write per delivery, in order:
+
+| Field | Meaning |
+| --- | --- |
+| `Command` | `aibot_respond_msg` (finished passive reply) or `aibot_send_msg` (proactive Markdown part) |
+| `Request` | Correlation ID: the inbound `RequestID` for a reply, a fresh ID for a part |
+| `Stream` | Stream to finish (reply only) |
+| `Recipient` | The bound owner's platform user ID (part only) |
+| `Content` | At most 20,480 bytes; parts also fit the configured proactive limit |
+
+Before each call to the sink the host rechecks the delivery's binding handle and epoch and records a durable attempt (generation, request, part). The sink writes once, within 5 seconds, and never reuses a `Request` on one connection. It returns nil when the write left, an error wrapping "not written" when it certainly did not (a proactive part is then retried after 2 s, 10 s and 60 s), and any other error when it cannot tell.
+
+A passive reply belongs to the connection and callback that asked: it is written only on that generation and within 5 seconds of the message (a status or approval notice within 5 seconds of being raised), otherwise it expires unsent. Proactive parts outlive a connection. A challenge of confirmed chat mode is written once and never retried.
+
+### Acknowledgement: `acknowledge(generation, result)`
+
+The transport reports the platform's answer to a write with its `Request`, the command if the answer names one, and one of:
+
+- **accepted** — the part counts; the next part becomes due, or the delivery is complete.
+- **rejected** — the attempt failed; nothing is resent automatically.
+- **uncertain** — the transport gave up waiting. The host takes the same step by itself when an attempt has had no answer for 5 seconds, or when its connection is gone.
+
+An answer is applied only on the live connection and only to an attempt made on it. An uncertain part is never resent automatically and blocks the parts after it. The owner may confirm **one** resend of that part in Console; it is a new attempt with a new `Request`, and it is spent even if it goes uncertain too. A definite answer that arrives late for an uncertain attempt still counts, once: it advances the delivery only if its part is the next one, a repeated answer changes nothing, and when two attempts of one part may both have arrived the delivery is marked `duplicate_risk`.
+
+### Checks the host keeps after admission
+
+The scope captured at admission is the pair (binding handle, epoch). It is compared with the current state again, under the store lock:
+
+- **Execution** — when a task is claimed, and before each model run and host action (`StartAction`), together with the live generation, the conversation key and the one-hour task lifetime.
+- **Approval** — when an approval is created, read, decided, expired and consumed. `/approve` in chat and **Approve** in Console both go through it; a grant is consumed once, by the task it was created for.
+- **Send** — when a result is committed, when each part is written, when an answer is settled, and inside a captured `contacts_send` / owner send (which also expires after one hour).
+- **Reminders** — when a job is assigned, when a run is reserved, before the run, when its result is committed and before each write, together with the job's target, revision and definition in the job store.
+
+Confirmed chat mode additionally refuses host actions, approvals, proactive sends, `contacts_send`, reminder targets and resends outright.
+
+### Disconnect, disable, revoke
+
+| Event | Binding and history | Unfinished work | Finished proactive deliveries |
+| --- | --- | --- | --- |
+| **Disconnect** (connection lost, displaced, credentials rejected) | Kept, same epoch | Running, pending and approval-waiting tasks are interrupted for good; passive replies and notices of that connection expire; an attempt in flight becomes uncertain | Kept; sent on the next connection |
+| **Disable** (channel switched off) | Kept, new epoch | Cleared | Cleared |
+| **Revoke** (Revoke pairing, changed credentials, changed access mode) | Binding, history and reminder targets removed, new epoch | Cleared | Cleared |
+
+The receipt ledger survives all three. Pairing again, even with the same sender, creates a new binding handle under the new epoch, so the conversation key, contact ref and direct target change, and no task, approval, delivery, captured send, resend offer or reminder of the old binding matches the new one.
