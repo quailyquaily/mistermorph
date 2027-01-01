@@ -23,7 +23,6 @@ import { InSidePane } from "../../../components/settings/SettingFields";
 import { SecretInput } from "../../../components/settings/SecretInput";
 import { WorkspaceDirPickerDialog } from "../../../components/shared/WorkspaceDirPickerDialog";
 import { DirtyDot, PaneHead, SettingField, SettingsCard, SettingToggleRow } from "../../../components/settings-page/parts";
-import { copyText } from "../../../lib/platform";
 import { NARROW_PHONE } from "../../../lib/layout";
 import { isMobile } from "../../../lib/shell";
 import { textScale } from "../../../lib/stores/index.js";
@@ -265,6 +264,7 @@ type WeComStatus = {
   delayed_delivery?: boolean;
   job_target?: string;
   bound?: boolean;
+  owner?: { bot: string; organization: string; user: string };
   approvals?: { id: string; tool: string; summary: string }[];
   tasks?: {
     id: string;
@@ -386,32 +386,15 @@ function WeComPanel(props: { s: SettingsStore }) {
   const s = props.s;
   const status = signal<WeComStatus>({ connection: "disabled" });
   const statusFailed = signal(false);
-  const code = signal("");
-  const copied = signal(false);
+  // The one-time code the bot sent to the user's own WeCom chat, as typed here. The Console never
+  // creates or shows a code: it only checks one, and binding is a separate, explicit step.
+  const pairCode = signal("");
   const busy = signal(false);
   const errorText = signal("");
   const job = signal("");
   const confirmResend = signal("");
 
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
-  cleanup(() => {
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = null;
-  });
-
-  function copyPairingCommand() {
-    const command = "/pair " + untracked(code);
-    if (!untracked(code)) return;
-    void Promise.resolve(copyText(command))
-      .then(() => {
-        copied.set(true);
-        if (copyTimer) clearTimeout(copyTimer);
-        copyTimer = setTimeout(() => copied.set(false), 2000);
-      })
-      .catch((err) => {
-        console.warn("failed to copy WeCom pairing code:", (err as Error)?.message || err);
-      });
-  }
+  const accessNote = () => t(status().confirmed_chat ? "settings_wecom_pair_access_chat" : "settings_wecom_pair_access");
 
   // Remount the form whenever a candidate, mode, or endpoint changes.
   const pairingKey = () => {
@@ -440,6 +423,10 @@ function WeComPanel(props: { s: SettingsStore }) {
             mono={Boolean(candidate.organization)}
           />
           <WeComDetailRow label={t("settings_wecom_user")} value={candidate.user} mono />
+          <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="settings-wecom-confirm-access">
+            {accessNote()}
+          </Text>
+          <Text class="text-xs text-(--text-xs) text-danger">{t("settings_wecom_pair_warning")}</Text>
           <View class="flex-row flex-wrap items-center gap-2 pt-1">
             <Button
               variant="primary"
@@ -448,6 +435,14 @@ function WeComPanel(props: { s: SettingsStore }) {
               label={t("settings_wecom_confirm")}
               disabled={!current()}
               onPress={confirm}
+            />
+            <Button
+              variant="plain"
+              size="sm"
+              testID="settings-wecom-pair-cancel"
+              label={t("settings_wecom_pair_cancel")}
+              disabled={busy()}
+              onPress={() => void control("pair_cancel")}
             />
           </View>
         </View>
@@ -466,41 +461,42 @@ function WeComPanel(props: { s: SettingsStore }) {
       if (!view || typeof view.connection !== "string") throw new Error("missing WeCom status");
       status.set(view);
       statusFailed.set(false);
-      if (view.connection !== "unpaired") {
-        code.set("");
-        copied.set(false);
-      }
+      if (view.connection !== "unpaired") pairCode.set("");
     } catch (err) {
       console.warn("failed to refresh WeCom status:", (err as Error)?.message || err);
       if (version !== refreshVersion) return;
       statusFailed.set(true);
       status.set({ connection: "disabled" });
-      code.set("");
-      copied.set(false);
+      pairCode.set("");
     }
   }
 
   async function control(action: string, fields: Record<string, unknown> = {}) {
     if (busy()) return;
-    if (statusFailed() && ["pair", "confirm", "approve"].includes(action)) return;
+    if (statusFailed() && ["pair_code", "confirm", "approve"].includes(action)) return;
     busy.set(true);
-    code.set("");
-    copied.set(false);
     errorText.set("");
     try {
-      const result: any = await endpointApiFetch(s.settingsEndpointRef(), "/settings/wecom", {
+      await endpointApiFetch(s.settingsEndpointRef(), "/settings/wecom", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, ...fields }),
       });
-      if (action === "pair") code.set(result.code || "");
+      if (action === "pair_code") pairCode.set("");
       await refresh();
     } catch (err) {
       console.warn("WeCom control failed:", action, (err as Error)?.message || err);
-      errorText.set((err as Error)?.message || t("settings_wecom_control_error"));
+      // The server gives no reason for a refused code, so that a guess learns nothing.
+      errorText.set(action === "pair_code" ? t("settings_wecom_pair_code_error") : (err as Error)?.message || t("settings_wecom_control_error"));
     } finally {
       busy.set(false);
     }
+  }
+
+  function checkPairCode() {
+    const code = untracked(pairCode).trim();
+    if (!code || !untracked(canPair)) return;
+    void control("pair_code", { code });
   }
 
   effect(() => {
@@ -548,38 +544,17 @@ function WeComPanel(props: { s: SettingsStore }) {
               {t("settings_wecom_confirmed_active")}
             </Text>
           </If>
-          <If when={canPair()}>
-            <View class="flex-row flex-wrap items-center gap-2 pt-1">
-              <Button
-                variant="primary"
-                size="sm"
-                testID="settings-wecom-pair"
-                label={t("settings_wecom_pair")}
-                loading={busy()}
-                disabled={busy()}
-                onPress={() => void control("pair")}
+          <If when={status().bound && status().owner}>
+            <View class="gap-2.5 border-t border-line-soft pt-3" testID="settings-wecom-owner">
+              <Text class="text-xs text-(--text-xs) font-medium text-subtle">{t("settings_wecom_owner")}</Text>
+              <WeComDetailRow label={t("settings_wecom_bot_id")} value={status().owner?.bot || ""} mono />
+              <WeComDetailRow
+                label={t("settings_wecom_organization")}
+                value={status().owner?.organization || t("settings_wecom_bot_scope")}
+                mono={Boolean(status().owner?.organization)}
               />
+              <WeComDetailRow label={t("settings_wecom_user")} value={status().owner?.user || ""} mono testID="settings-wecom-owner-user" />
             </View>
-          </If>
-          <If when={code() && status().connection === "unpaired"}>
-            <SettingField label={t("settings_wecom_pair")} note={t("settings_wecom_pair_instruction")}>
-              <View class="flex-row items-center gap-2">
-                <TextField
-                  class="min-w-0 flex-1"
-                  value={"/pair " + code()}
-                  readonly
-                  accessibilityLabel={t("settings_wecom_pair")}
-                  testID="settings-wecom-pair-code"
-                />
-                <Button
-                  variant="outlined"
-                  size="sm"
-                  label={copied() ? t("settings_env_managed_copied") : t("action_copy")}
-                  onPress={copyPairingCommand}
-                  testID="settings-wecom-pair-copy"
-                />
-              </View>
-            </SettingField>
           </If>
           <If when={status().bound}>
             <View class="flex-row flex-wrap items-center gap-2 border-t border-line-soft pt-3">
@@ -603,6 +578,45 @@ function WeComPanel(props: { s: SettingsStore }) {
           </If>
         </View>
       </SettingsCard>
+
+      <If when={canPair()}>
+        <SettingsCard title={t("settings_wecom_pair_title")} testID="settings-wecom-pair">
+          <View class="gap-2.5">
+            <View class="gap-1">
+              <Text class="text-xs text-(--text-xs) text-foreground">{t("settings_wecom_pair_step_send")}</Text>
+              <Text class="text-xs text-(--text-xs) text-foreground">{t("settings_wecom_pair_step_code")}</Text>
+              <Text class="text-xs text-(--text-xs) text-foreground">{t("settings_wecom_pair_step_enter")}</Text>
+            </View>
+            <View class="flex-row items-center gap-2">
+              <TextField
+                class="min-w-0 flex-1"
+                value={pairCode()}
+                onChange={(value) => pairCode.set(value)}
+                onSubmit={checkPairCode}
+                placeholder="XXXX-XXXX"
+                disabled={busy()}
+                accessibilityLabel={t("settings_wecom_pair_code")}
+                testID="settings-wecom-pair-code"
+              />
+              <Button
+                variant="primary"
+                size="sm"
+                label={t("settings_wecom_pair_check")}
+                loading={busy()}
+                disabled={busy() || !pairCode().trim()}
+                onPress={checkPairCode}
+                testID="settings-wecom-pair-check"
+              />
+            </View>
+            <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="settings-wecom-pair-access">
+              {accessNote()}
+            </Text>
+            <Text class="text-xs text-(--text-xs) text-danger" testID="settings-wecom-pair-warning">
+              {t("settings_wecom_pair_warning")}
+            </Text>
+          </View>
+        </SettingsCard>
+      </If>
 
       <Each of={pairingKey() ? [pairingKey()] : []} key={(identity) => identity}>
         {(identity) => <PairingForm identity={identity()} />}

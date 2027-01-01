@@ -466,6 +466,7 @@ func (s *server) handleWeCom(w http.ResponseWriter, r *http.Request) {
 		Target    string          `json:"target"`
 		Text      string          `json:"text"`
 		Operation string          `json:"operation"`
+		Code      string          `json:"code"`
 		Candidate wecom.Candidate `json:"candidate"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
@@ -477,8 +478,15 @@ func (s *server) handleWeCom(w http.ResponseWriter, r *http.Request) {
 	var err error
 	result := map[string]any{"ok": true}
 	switch input.Action {
-	case "pair":
-		result["code"], err = runtime.BeginPairing(r.Context())
+	case "pair_code":
+		// The code was sent to the WeCom chat that asked for it. Entering it
+		// here only names the candidate; "confirm" is what binds an owner.
+		var candidate wecom.Candidate
+		if candidate, err = runtime.ValidatePairing(r.Context(), input.Code); err == nil {
+			result["candidate"] = candidate
+		}
+	case "pair_cancel":
+		runtime.CancelPairing()
 	case "resend":
 		err = runtime.Resend(r.Context(), input.Task, input.Final, input.Part)
 	case "reconnect":

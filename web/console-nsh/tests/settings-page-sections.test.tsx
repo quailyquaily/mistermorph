@@ -279,27 +279,83 @@ async function openWeComPane(status: () => any, post?: ApiHandler) {
   return app;
 }
 
-test("Channels: WeCom pairing generates a copyable /pair code and confirms candidate", async () => {
-  const posted: unknown[] = [];
+test("Channels: WeCom pairing shows the /pair steps, checks the pasted code and binds only on confirmation", async () => {
+  const posted: any[] = [];
+  const candidate = { id: "c", bot: "robot", organization: "org", user: "one" };
   let state: any = { connection: "unpaired", delayed_delivery: true };
   const app = await openWeComPane(() => ({ body: state }), (request) => {
     posted.push(request.json);
-    if (request.json.action === "pair") return { body: { ok: true, code: "PAIRCODE12345678901234" } };
+    if (request.json.action === "pair_code") {
+      if (request.json.code !== "ABCD-EFGH") return { status: 409, body: { error: "WeCom control unavailable" } };
+      state = { ...state, connection: "awaiting_confirmation", candidate };
+      return { body: { ok: true, candidate } };
+    }
+    if (request.json.action === "pair_cancel") state = { connection: "unpaired", delayed_delivery: true };
+    if (request.json.action === "confirm") state = { connection: "ready", bound: true, owner: { bot: "robot", organization: "org", user: "one" } };
     return { body: { ok: true } };
   });
+  // The instructions are there without asking for them: nothing in the Console creates a code.
   await app.waitFor("id:settings-wecom-pair");
-  await app.press("id:settings-wecom-pair");
-  await app.waitFor("id:settings-wecom-pair-code");
-  expect(app.value("id:settings-wecom-pair-code")).toBe("/pair PAIRCODE12345678901234");
-  expect(app.shows("id:settings-wecom-pair-copy")).toBe(true);
-  const candidate = { id: "c", bot: "robot", organization: "org", user: "one" };
-  state = { ...state, connection: "awaiting_confirmation", candidate };
-  await app.waitFor("id:settings-wecom-confirm", { timeout: 5500 });
+  expect(posted).toEqual([]);
+  for (const text of [
+    "1. In WeCom, open a private chat with the bot and send /pair as a message on its own.",
+    "2. The bot replies in that chat with a one-time code, valid for five minutes.",
+    "3. Enter the code here, then confirm the account shown.",
+    "Pairing makes that WeCom account the owner: it can chat with the agent, run its tools in the configured workspace, approve actions, and receive reminders and proactive messages.",
+    "Only enter a code you received yourself, in your own WeCom chat. Never enter a code someone else gave you: that would make them the owner.",
+  ]) {
+    expect(app.texts()).toContain(text);
+  }
+  expect(app.texts()).not.toContain("Create pairing code");
+  expect(app.shows("id:settings-wecom-confirm")).toBe(false);
+  expect(app.enabled("id:settings-wecom-pair-check")).toBe(false);
+
+  // A refused code says why it may have failed, and names no one.
+  await app.type("id:settings-wecom-pair-code", "WRONG");
+  await app.press("id:settings-wecom-pair-check");
+  await app.waitFor("id:settings-wecom-error");
+  expect(app.texts()).toContain("That code was not accepted. It may be mistyped, expired or already used. After five wrong tries, send /pair again.");
+  expect(posted).toEqual([{ action: "pair_code", code: "WRONG" }]);
+  expect(app.shows("id:settings-wecom-confirm")).toBe(false);
+
+  // The right code only names the candidate. "This is not me" drops it.
+  await app.clear("id:settings-wecom-pair-code");
+  await app.type("id:settings-wecom-pair-code", "ABCD-EFGH");
+  await app.press("id:settings-wecom-pair-check");
+  await app.waitFor("id:settings-wecom-confirm");
+  expect(app.shows("id:settings-wecom-pair")).toBe(false);
+  expect(app.shows("id:settings-wecom-error")).toBe(false);
   expect(app.texts()).toContain("Confirm this owner");
+  expect(app.texts()).toContain("one");
+  expect(app.shows("id:settings-wecom-confirm-access")).toBe(true);
+  await app.press("id:settings-wecom-pair-cancel");
+  await app.waitFor("id:settings-wecom-pair");
+  expect(app.shows("id:settings-wecom-confirm")).toBe(false);
+  expect(app.value("id:settings-wecom-pair-code")).toBe("");
+
+  await app.type("id:settings-wecom-pair-code", "ABCD-EFGH");
+  await app.press("id:settings-wecom-pair-check");
+  await app.waitFor("id:settings-wecom-confirm");
   expect(app.enabled("id:settings-wecom-confirm")).toBe(true);
   await app.press("id:settings-wecom-confirm");
-  await app.waitUntil(() => posted.length === 2);
-  expect(posted[1]).toEqual({ action: "confirm", candidate });
+  await app.waitFor("id:settings-wecom-owner");
+  expect(posted.slice(1)).toEqual([
+    { action: "pair_code", code: "ABCD-EFGH" },
+    { action: "pair_cancel" },
+    { action: "pair_code", code: "ABCD-EFGH" },
+    { action: "confirm", candidate },
+  ]);
+  // Bound: who the owner is, and the way to revoke it. No pairing form.
+  expect(app.texts()).toContain("Paired owner");
+  expect(app.shows("id:settings-wecom-owner-user")).toBe(true);
+  expect(app.shows("id:settings-wecom-unpair")).toBe(true);
+  expect(app.shows("id:settings-wecom-pair")).toBe(false);
+});
+
+test("Channels: WeCom pairing in confirmed chat states the narrower access", async () => {
+  const app = await openWeComPane(() => ({ body: { connection: "unpaired", confirmed_chat: true } }));
+  await app.waitFor("id:settings-wecom-pair");
+  expect(app.texts()).toContain("Pairing makes that WeCom account the owner of a text-only chat with the agent: no tools, reminders or proactive messages.");
 });
 
 test("Channels: WeCom draws the action labels, including approvals, resend confirmation, reconnect, and error state", async () => {

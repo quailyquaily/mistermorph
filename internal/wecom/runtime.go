@@ -57,6 +57,14 @@ type Status struct {
 	DelayedDelivery bool           `json:"delayed_delivery"`
 	JobTarget       string         `json:"job_target,omitempty"`
 	Bound           bool           `json:"bound"`
+	Owner           *Owner         `json:"owner,omitempty"`
+}
+
+// Owner is the bound identity, shown read-only in the authenticated Console.
+type Owner struct {
+	Bot          string `json:"bot"`
+	User         string `json:"user"`
+	Organization string `json:"organization"`
 }
 
 type resendRequest struct {
@@ -204,6 +212,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}
 	c := connection{bot: r.config.Bot, secret: r.config.Secret, dial: r.dial, tick: r.tick, reconnect: r.reconnect}
 	c.acknowledge = func(ctx context.Context, generation string, ack frame) {
+		r.rejectPairing(generation, ack)
 		_ = r.store.settle(ctx, generation, ack, time.Now())
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
@@ -238,11 +247,13 @@ func (r *Runtime) reportConnection(status connectionStatus) {
 		return // A late connection report must not undo a stop.
 	}
 	r.status = status
+	// A pairing challenge never outlives the connection it was requested on.
+	r.pairing = nil
 	if status == connected {
 		r.connectedAt = time.Now()
 	} else {
 		r.connectedAt = time.Time{}
-		r.generation, r.pairing, r.chat = "", nil, nil
+		r.generation, r.chat = "", nil
 		for _, cancel := range r.active {
 			cancel()
 		}
@@ -286,10 +297,15 @@ func (r *Runtime) receive(ctx context.Context, generation string, incoming callb
 	}
 	r.generation = generation
 	now := time.Now()
-	if r.pairing != nil && now.Before(r.pairing.expires) {
-		r.pairing.observe(now, generation, incoming)
+	if !r.canPair() {
+		return
 	}
-	if !r.canPair() || r.answer == nil {
+	// Pairing comes before the model, history, job triggers and delivery, and
+	// is the only thing an unbound sender can reach.
+	if pairRequest(incoming) && r.receivePair(ctx, generation, incoming, now) {
+		return
+	}
+	if r.answer == nil {
 		return
 	}
 	if r.ConfirmedChat() {
@@ -316,6 +332,9 @@ func (r *Runtime) tick(ctx context.Context, generation string, write func(frame)
 	}
 	r.generation = generation
 	now := time.Now()
+	if r.pairing != nil {
+		r.writePairing(ctx, generation, write)
+	}
 	if r.chat != nil {
 		r.writeChallenge(ctx, generation, write)
 	}
@@ -464,13 +483,16 @@ func (r *Runtime) View(ctx context.Context) (Status, error) {
 	}
 	err := r.store.view(ctx, func(state *installationState) error {
 		result.Bound = state.Binding != nil
+		if b := state.Binding; b != nil {
+			result.Owner = &Owner{Bot: b.Bot, User: b.User, Organization: b.Organization}
+		}
 		if r.status == connected && state.Enabled {
 			result.Connection = "unpaired"
 			if state.Binding != nil && r.canPair() {
 				result.Connection = "ready"
 			}
 		}
-		if p := r.pairing; p != nil && p.candidate != nil && time.Now().Before(p.expires) {
+		if p := r.pairing; state.Binding == nil && p.live(time.Now(), r.generation) && p.validated {
 			c := p.candidate
 			result.Candidate = &Candidate{ID: c.ID, Bot: c.Bot, User: c.User, Organization: c.Organization}
 			result.Connection = "awaiting_confirmation"
@@ -509,45 +531,6 @@ func (r *Runtime) describeDelivery(state *installationState, id, status string, 
 		view.Resend = &ResendView{Final: d.Final, Part: d.AcceptedParts + 1, Destination: state.Binding.User}
 	}
 	return view
-}
-
-func (r *Runtime) BeginPairing(ctx context.Context) (string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.status != connected || r.generation == "" || !r.canPair() {
-		return "", errPairing
-	}
-	err := r.store.view(ctx, func(state *installationState) error {
-		if !state.Enabled || state.Binding != nil {
-			return errPairing
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	var code string
-	r.pairing, code = newChallenge(time.Now())
-	return code, nil
-}
-
-// Confirm binds consent to this exact candidate.
-func (r *Runtime) Confirm(ctx context.Context, expected Candidate) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.pairing == nil || r.status != connected {
-		return errPairing
-	}
-	now := time.Now()
-	owner, err := r.pairing.confirm(now, candidate{
-		ID: expected.ID, Bot: expected.Bot, User: expected.User,
-		Organization: expected.Organization, Generation: r.generation,
-	}, r.generation, r.canPair())
-	if err != nil {
-		return err
-	}
-	r.pairing = nil
-	return r.store.bind(ctx, owner, now)
 }
 
 func (r *Runtime) Control(ctx context.Context, action, id string) error {

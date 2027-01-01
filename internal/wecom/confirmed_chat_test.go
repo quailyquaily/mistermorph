@@ -100,19 +100,9 @@ func TestConfirmedChatSocketPairConfirmAnswer(t *testing.T) {
 		}
 	}()
 	ackFrame(t, ws, takeFrame(t, ctx, ws))
-	var code string
-	eventually(t, func() bool { code, _ = r.BeginPairing(ctx); return code != "" })
-	pair := undated("pair", "/pair "+code)
-	pushFrame(t, ws, pair)
-	var owner Candidate
-	eventually(t, func() bool {
-		v, _ := r.View(ctx)
-		if v.Candidate == nil {
-			return false
-		}
-		owner = *v.Candidate
-		return true
-	})
+	eventually(t, func() bool { v, _ := r.View(ctx); return v.Connection == "unpaired" })
+	pair := undated("pair", "/pair")
+	owner, code := pairOverSocket(t, ctx, r, ws, pair)
 	wrong := owner
 	wrong.Bot = "other"
 	if r.Confirm(ctx, wrong) == nil || r.Confirm(ctx, owner) != nil || r.Confirm(ctx, owner) == nil {
