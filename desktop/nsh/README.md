@@ -465,7 +465,7 @@ in `StartupWMClass`: Wayland compositors match the window to the entry, and its 
 the AppImage the backend is found in `$APPDIR/usr/bin` and starts with the AppImage loader
 variables removed.
 
-Windows ships `MrMorph.exe` and `morph.exe` in a zip (`.github/workflows/windows-signing.yml`
+Windows ships `MrMorph.exe`, `morph.exe` and `morph-plugin-compiler.exe` in a zip (`.github/workflows/windows-signing.yml`
 signs them); `build.rs` embeds `packaging/icons/windows/appicon.ico` in `MrMorph.exe`.
 
 The icons in `packaging/icons` and `packaging/appicon.png` are made by

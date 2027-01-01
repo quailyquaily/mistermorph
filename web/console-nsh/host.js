@@ -988,7 +988,107 @@ function watchUserActivity(player) {
   }
 }
 
+// Runs inside an opaque-origin iframe. Only the packaged runtime is linked here.
+// The plugin module travels as data over a private port, never in the document.
+function bootCanvasFrame() {
+  window.addEventListener("message", async function start(event) {
+    if (event.source !== parent || !event.ports.length) return;
+    window.removeEventListener("message", start);
+    const { modules, wasm, source } = event.data;
+    const port = event.ports[0];
+    const urls = new Map();
+    function link(file) {
+      if (urls.has(file)) return urls.get(file);
+      const code = modules[file].replace(/\.\/(?:browser\.[\da-f]+\/)?([\w.-]+\.js)\b/g,
+        (path, name) => Object.hasOwn(modules, name) ? link(name) : path);
+      const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      urls.set(file, url);
+      return url;
+    }
+    const { createPlayer } = await import(link("player"));
+    const child = await createPlayer(document.querySelector("main"), {
+      wasm: Promise.resolve(new Response(wasm, { headers: { "Content-Type": "application/wasm" } })),
+      baseURL: "https://canvas.invalid/",
+      host: {
+        call(name, data) {
+          if (name === "canvas.message" && typeof data === "string") port.postMessage(data);
+        },
+      },
+    });
+    await child.runSource(source, { capabilities: JSON.stringify({ host: ["canvas.message"] }) });
+    port.onmessage = ({ data }) => child.hostEvent("canvas.message", data);
+  });
+}
+
+function registerCanvas(player) {
+  const assets = document.querySelector('meta[name="canvas-runtime"]')?.content;
+  if (!assets || !player.registerComponent) return false;
+  let runtime;
+  async function loadRuntime() {
+    const modules = {};
+    let wasm;
+    await Promise.all(assets.split(",").map(async path => {
+      const response = await fetch(new URL(path, import.meta.url));
+      if (!response.ok) throw new Error("Canvas runtime unavailable");
+      if (path.endsWith(".wasm")) wasm = await response.arrayBuffer();
+      else modules[path.includes("/") ? path.split("/").pop() : "player"] = await response.text();
+    }));
+    return { modules, wasm };
+  }
+  player.registerComponent("morph/Canvas", ctx => {
+    const element = document.createElement("iframe");
+    element.setAttribute("sandbox", "allow-scripts");
+    element.referrerPolicy = "no-referrer";
+    element.style.border = "0";
+    let port;
+    return {
+      element,
+      setProp(name, source) {
+        if (name !== "source") return;
+        port?.close();
+        port = null;
+        element.onload = null;
+        if (!source) {
+          element.srcdoc = "";
+          return;
+        }
+        element.onload = async () => {
+          element.onload = null;
+          const channel = new MessageChannel();
+          port = channel.port1;
+          port.onmessage = ({ data }) => {
+            if (port === channel.port1 && typeof data === "string" && data.length <= 65536) ctx.emit("message", data);
+          };
+          try {
+            const files = await (runtime ??= loadRuntime().catch(error => {
+              runtime = null;
+              throw error;
+            }));
+            if (port !== channel.port1) return;
+            element.onload = () => channel.port1.close();
+            element.contentWindow.postMessage({ ...files, source }, "*", [channel.port2]);
+          } catch (error) {
+            channel.port1.close();
+            console.warn("Canvas runtime failed to start", error);
+          }
+        };
+        element.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"><body style="margin:0"><main style="width:100vw;height:100vh"></main><script>(${bootCanvasFrame.toString()})()</script>`;
+      },
+      command(name, data) {
+        if (name === "message") port?.postMessage(data);
+      },
+      destroy() {
+        element.onload = null;
+        port?.close();
+        port = null;
+      },
+    };
+  });
+  return true;
+}
+
 export function createHost(player) {
+  const canvas = registerCanvas(player);
   const notifications = new Map();
   const voice = createVoiceRecorder(player);
   const speaker = createAudioPlayer();
@@ -1023,7 +1123,7 @@ export function createHost(player) {
         languages: [...(navigator.languages || [navigator.language || "en"])],
         desktopVersion: "",
         secureContext: window.isSecureContext,
-        features: ["pickFile", "saveFile", "voiceRecord", "voicePreview", ...(window.AudioContext || window.webkitAudioContext ? ["voiceLevel", "voicePitch", "audioPlay"] : []), ...(typeof Notification === "undefined" ? [] : ["notifications"]), ...(browserVm() ? ["vmStats"] : [])],
+        features: [...(canvas ? ["nativeCanvas"] : []), "pickFile", "saveFile", "voiceRecord", "voicePreview", ...(window.AudioContext || window.webkitAudioContext ? ["voiceLevel", "voicePitch", "audioPlay"] : []), ...(typeof Notification === "undefined" ? [] : ["notifications"]), ...(browserVm() ? ["vmStats"] : [])],
       }),
     ],
     [

@@ -4,7 +4,20 @@
   "title": "Mister Morph plugin manifest",
   "description": "The native manifest of a Mister Morph plugin, .morph-plugin/plugin.json. Every field is optional. When this file exists, .claude-plugin/plugin.json is not read. Fields the runtime does not know are ignored. docs/plugins.md explains each part at length.",
   "type": "object",
+  "if": {
+    "required": ["canvas"],
+    "properties": {
+      "canvas": { "type": "object", "required": ["type"], "properties": { "type": { "const": "native" } } }
+    }
+  },
+  "then": { "required": ["schema_version"], "properties": { "schema_version": { "const": 2 } } },
   "properties": {
+    "schema_version": {
+      "type": "integer",
+      "enum": [1, 2],
+      "default": 1,
+      "description": "Plugin manifest format version. Native Canvas pages require version 2. Independent of the plugin release version."
+    },
     "$schema": {
       "type": "string",
       "description": "The address of this schema, for editors. The runtime ignores it."
@@ -516,14 +529,23 @@
     },
     "canvas": {
       "type": "object",
-      "description": "A page of the plugin in the Console, shown beside the chat or as a top-level navigation page in a sandbox. When the block does not read, the rest of the plugin still loads, without a page.",
+      "description": "A native or sandboxed HTML page in the Console. When the block does not read, the rest of the plugin still loads, without a page.",
       "required": [
         "entry"
       ],
+      "if": { "required": ["type"], "properties": { "type": { "const": "native" } } },
+      "then": { "properties": { "entry": { "pattern": "[.][tT][sS][xX]$" } } },
+      "else": { "properties": { "entry": { "description": "HTML pages require an .html or .htm file.", "pattern": "[.][hH][tT][mM][lL]?$" } } },
       "properties": {
         "entry": {
           "type": "string",
-          "description": "The page: an HTML file in the plugin's folder, at most 1 MB."
+          "description": "The page file inside the plugin folder, at most 1 MB. Use .html or .htm for HTML and .tsx for native."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["html", "native"],
+          "default": "html",
+          "description": "HTML opens in a sandboxed WebView. Native uses a standalone TSX module compiled on the server and requires a compatible client."
         },
         "surface": {
           "type": "string",

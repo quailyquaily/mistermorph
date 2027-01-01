@@ -63,6 +63,7 @@
     }
   },
   "dependencies": {
+    "morph-canvas": { "path": "ios/canvas", "targets": ["ios"] },
     "nsh-extra": {
       "version": "^0.10.1",
       "features": [

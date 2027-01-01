@@ -1,5 +1,5 @@
-// A plugin's canvas, beside a chat or in a dialog of its own (no `topicId`): the page the plugin's
-// manifest claims, in a sandboxed web view. The page is the plugin's own text, given to the web
+// Native plugins use a separate runtime per page and the same Canvas session as HTML plugins.
+// HTML runs in a sandboxed web view. The plugin's own text is given to the web
 // view as `html`: it has an origin of its own, no session, and a Content-Security-Policy (written
 // in by the agent) that lets it load and call nothing. It reaches the plugin only through the
 // actions the manifest declares, which lib/pluginCanvas.ts hears and a person confirms; one with
@@ -10,11 +10,11 @@
 // says when to read it again (the chat changed, or `workspaceKey` did), and the session keeps what
 // was read. No other plugin's page is told anything of it.
 import type { WebViewRef } from "nsh";
-import { cleanup, effect, platform, signal, untracked, View, WebView, Text } from "nsh";
+import { cleanup, effect, nativeComponent, platform, signal, untracked, View, WebView, Text } from "nsh";
 import { Button, confirm, currentOverlayLayer, hasOverlayAbove, Spinner, type ConfirmRow } from "../ui";
 import { t } from "../knowledge/parts";
 import { endpointApiFetch } from "../../lib/core/context.js";
-import { isDesktop, localStore } from "../../lib/platform";
+import { hasFeature, isDesktop, localStore } from "../../lib/platform";
 import {
   CANVAS_CAPABILITY_WORKSPACE,
   CANVAS_HOST,
@@ -37,6 +37,12 @@ import {
   type CanvasVoiceHost,
   type CanvasWebError,
 } from "../../lib/pluginCanvas";
+
+const nativeRuntime = "0.10.1";
+const NativeCanvas = nativeComponent<{ source: string }, { message: string }>("morph/Canvas", {
+  props: ["source"],
+  events: ["message"],
+});
 
 /** The most of one value the question shows; past it, the value is cut with "…". */
 const ARGS_SHOWN_MAX = 600;
@@ -104,7 +110,7 @@ export function PluginCanvasView(props: {
   class?: string;
   style?: { height?: number };
 }) {
-  const canvas = signal<Canvas | null>(null);
+  const canvas = signal<(Canvas & { native?: { source: string; session: CanvasSession } }) | null>(null);
   const loading = signal(false);
   const err = signal("");
   // Once the initial in-memory `load_html(..., baseUrl)` navigation starts, lock `allowNavigation`
@@ -123,6 +129,7 @@ export function PluginCanvasView(props: {
   // The Linux desktop app draws web views with WebKitGTK, which it loads when the first page is
   // shown: a machine without it has none, and the view says what to install.
   const missingWebKit = signal(false);
+  const unsupported = signal(false);
   let session: CanvasSession | null = null;
   // The chat and the workspace the session was last told of.
   let sessionTopic = "";
@@ -138,6 +145,7 @@ export function PluginCanvasView(props: {
   let loadSeq = 0;
   let crashRetries = 0;
   let crashResetTimer: ReturnType<typeof setTimeout> | null = null;
+  let nativeStartup: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
   const path = (suffix: string, plugin: string) => `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`;
@@ -158,6 +166,8 @@ export function PluginCanvasView(props: {
   }
 
   function end() {
+    if (nativeStartup !== null) clearTimeout(nativeStartup);
+    nativeStartup = null;
     clearCrashReset();
     navigationLocked.set(false);
     session?.close();
@@ -296,15 +306,28 @@ export function PluginCanvasView(props: {
     canvas.set(null);
     err.set("");
     missingWebKit.set(false);
+    unsupported.set(false);
     loading.set(true);
     try {
-      const [rawCanvas, webViewReady] = await Promise.all([
-        endpointApiFetch(endpointRef, path("", plugin)),
-        WebView.available().catch(() => false),
-      ]);
+      const runtime = hasFeature("nativeCanvas") ? nativeRuntime : "";
+      const rawCanvas = await endpointApiFetch(endpointRef, path("", plugin) + (runtime ? `&native=${runtime}` : ""));
       if (disposed || seq !== loadSeq) return;
       const next = normalizeCanvas(rawCanvas);
-      if (!next.html) throw new Error(t("chat_canvas_load_failed"));
+      const source = next.type === "native" && next.id === plugin && runtime && rawCanvas.runtime === runtime
+        && typeof rawCanvas.module === "string" && rawCanvas.module.length <= 4 * 1024 * 1024 ? rawCanvas.module : "";
+      if (!source && next.type !== "html") {
+        unsupported.set(true);
+        return;
+      }
+      if (!source && !next.html) throw new Error(t("chat_canvas_load_failed"));
+      if (!source && isDesktop() && platform.os === "linux") {
+        const available = await WebView.available().catch(() => false);
+        if (disposed || seq !== loadSeq) return;
+        if (!available) {
+          missingWebKit.set(true);
+          return;
+        }
+      }
       // Only a plugin that declares the capability has the chat's context read, before its page
       // opens so `init` brings it. A read that fails does not keep the page from opening: it is
       // told why, and never that the chat has no workspace.
@@ -318,21 +341,27 @@ export function PluginCanvasView(props: {
         beside.context = await readCanvasContext(() => fetchContext(endpointRef, plugin, beside.topic));
         if (disposed || seq !== loadSeq) return;
       }
-      if (!webViewReady && isDesktop() && platform.os === "linux") {
-        // No session: there is no page to talk to. Retry reads the canvas and asks again.
-        missingWebKit.set(true);
-        return;
+      const active = startSession(endpointRef, plugin, next, beside);
+      session = active;
+      if (source) {
+        // An invalid export or an exception before ready would leave an empty view.
+        nativeStartup = setTimeout(() => {
+          if (session !== active) return;
+          end();
+          canvas.set(null);
+          err.set(t("chat_canvas_load_failed"));
+        }, 10000);
+      } else {
+        const rawReceive = session.receive.bind(session);
+        session.receive = (raw: string) => {
+          navigationLocked.set(true);
+          rawReceive(raw);
+        };
+        session.onWebError(handleWebError);
       }
-      session = startSession(endpointRef, plugin, next, beside);
-      const rawReceive = session.receive.bind(session);
-      session.receive = (raw: string) => {
-        navigationLocked.set(true);
-        rawReceive(raw);
-      };
-      session.onWebError(handleWebError);
-      // Sync before mounting WebView so `session` already knows the latest topic before `ready`.
+      // Sync before mounting either page so `session` already knows the latest topic before `ready`.
       syncAfterLoad(next, besideRev);
-      canvas.set(next);
+      canvas.set({ ...next, native: source ? { source, session: active } : undefined });
     } catch (error) {
       if (!disposed && seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
     } finally {
@@ -356,6 +385,7 @@ export function PluginCanvasView(props: {
       loading.set(false);
       err.set("");
       missingWebKit.set(false);
+      unsupported.set(false);
     });
   });
   // The page stays as it is when the chat or its workspace changes: the session is told.
@@ -381,6 +411,11 @@ export function PluginCanvasView(props: {
           <View class="absolute inset-0 items-center justify-center gap-3 p-4">
             <If when={loading()}>
               <Spinner size={20} />
+            </If>
+            <If when={unsupported()}>
+              <Text class="text-center text-sm text-(--text-sm) text-muted-foreground" testID="plugin-canvas-unsupported">
+                {t("chat_canvas_unsupported")}
+              </Text>
             </If>
             <If when={missingWebKit()}>
               <Text role="alert" class="text-center text-sm text-(--text-sm) font-medium text-danger" testID="plugin-canvas-missing-webkit">
@@ -417,32 +452,51 @@ export function PluginCanvasView(props: {
         }
       >
         {(shown) => (
-          <WebView
-            ref={(node: WebViewRef) => session?.attach((message) => node.postMessage(message))}
-            html={shown().html}
-            baseUrl={canvasBase(props.endpointRef, props.plugin)}
-            // Allow `*.plugin-canvas.invalid` only for the initial in-memory `load_html` policy
-            // check; lock to `[]` as soon as loading begins so reloads and relative navigations
-            // are refused natively before any network/DNS request to `.invalid`.
-            allowNavigation={navigationLocked() ? [] : [`*.${CANVAS_HOST}`]}
-            // The room around the page is the container's: the page is not told of it again.
-            injectedJavaScriptBeforeContentLoaded={canvasViewportGuardScript}
-            incognito
-            onLoadStart={() => navigationLocked.set(true)}
-            onLoad={() => {
-              navigationLocked.set(true);
-              scheduleCrashReset();
-            }}
-            onMessage={(event) => {
-              navigationLocked.set(true);
-              scheduleCrashReset();
-              session?.receive(event.data);
-            }}
-            onError={(event) => handleWebError(event)}
-            accessibilityLabel={shown().name}
-            class={occluded() ? "hidden h-full w-full bg-card" : "h-full w-full bg-card"}
-            testID="plugin-canvas-web"
-          />
+          <If
+            when={shown().native}
+            else={
+              <WebView
+                ref={(node: WebViewRef) => session?.attach((message) => node.postMessage(message))}
+                html={shown().html}
+                baseUrl={canvasBase(props.endpointRef, props.plugin)}
+                // Allow `*.plugin-canvas.invalid` only for the initial in-memory `load_html` policy
+                // check; lock to `[]` as soon as loading begins so reloads and relative navigations
+                // are refused natively before any network/DNS request to `.invalid`.
+                allowNavigation={navigationLocked() ? [] : [`*.${CANVAS_HOST}`]}
+                // The room around the page is the container's: the page is not told of it again.
+                injectedJavaScriptBeforeContentLoaded={canvasViewportGuardScript}
+                incognito
+                onLoadStart={() => navigationLocked.set(true)}
+                onLoad={() => {
+                  navigationLocked.set(true);
+                  scheduleCrashReset();
+                }}
+                onMessage={(event) => {
+                  navigationLocked.set(true);
+                  scheduleCrashReset();
+                  session?.receive(event.data);
+                }}
+                onError={(event) => handleWebError(event)}
+                accessibilityLabel={shown().name}
+                class={occluded() ? "hidden h-full w-full bg-card" : "h-full w-full bg-card"}
+                testID="plugin-canvas-web"
+              />
+            }
+          >
+            {(native) => (
+              <NativeCanvas
+                ref={(node) => native().session.attach((raw) => {
+                  if (nativeStartup !== null) clearTimeout(nativeStartup);
+                  nativeStartup = null;
+                  node.command("message", raw);
+                })}
+                source={native().source}
+                onMessage={(raw) => native().session.receive(raw)}
+                class="h-full w-full"
+                testID="plugin-canvas-native"
+              />
+            )}
+          </If>
         )}
       </If>
     </View>

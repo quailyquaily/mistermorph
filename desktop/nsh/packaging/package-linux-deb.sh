@@ -87,6 +87,8 @@ fi
 
 require_file "${DESKTOP_BIN}"
 require_file "${BACKEND_BIN}"
+COMPILER_BIN="$(dirname "$(abspath "${DESKTOP_BIN}")")/morph-plugin-compiler"
+require_file "${COMPILER_BIN}"
 require_file "${ICON_THEME_SOURCE}/128x128/apps/icon.png"
 
 DESKTOP_BIN="$(abspath "${DESKTOP_BIN}")"
@@ -109,6 +111,7 @@ mkdir -p \
 
 install -m 0755 "${DESKTOP_BIN}" "${PACKAGE_ROOT}${INSTALL_DIR}/${APP_BINARY_NAME}"
 install -m 0755 "${BACKEND_BIN}" "${PACKAGE_ROOT}${INSTALL_DIR}/${BUNDLED_BACKEND_NAME}"
+install -m 0755 "${COMPILER_BIN}" "${PACKAGE_ROOT}${INSTALL_DIR}/morph-plugin-compiler"
 install_icon_theme "${PACKAGE_ROOT}/usr/share/icons/hicolor"
 install -m 0644 "${ICON_THEME_SOURCE}/128x128/apps/icon.png" "${PACKAGE_ROOT}/usr/share/pixmaps/${APPLICATION_ID}.png"
 install -m 0644 "${ROOT_DIR}/LICENSE" "${PACKAGE_ROOT}/usr/share/doc/${PACKAGE_NAME}/copyright"

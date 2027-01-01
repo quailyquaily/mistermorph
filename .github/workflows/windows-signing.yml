@@ -96,6 +96,13 @@ jobs:
           fi
           VERSION="${RELEASE_TAG#v}" ./desktop/nsh/build.sh "${shell_args[@]}"
 
+      - name: Build Windows arm64 plugin compiler
+        shell: bash
+        working-directory: desktop/nsh
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          cargo build --release --locked --target aarch64-pc-windows-msvc --manifest-path ../../cmd/morph-plugin-compiler/Cargo.toml
+
       - name: Build unsigned Windows binaries
         shell: bash
         run: |
@@ -109,6 +116,9 @@ jobs:
           cli_ldflags="-s -w -X main.version=${version} -X main.commit=${commit} -X main.date=${commit_date}"
 
           cp dist/desktop-shell/MrMorph.exe "${unsigned_dir}/MrMorph.exe"
+          cp dist/desktop-shell/morph-plugin-compiler.exe "${unsigned_dir}/morph-plugin-compiler.exe"
+
+          cp cmd/morph-plugin-compiler/target/aarch64-pc-windows-msvc/release/morph-plugin-compiler.exe "${unsigned_dir}/morph-plugin-compiler-arm64.exe"
 
           # The desktop's backend: the shell draws the console, so it serves only the API.
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
@@ -216,8 +226,8 @@ jobs:
           }
 
           $unsignedFiles = @(Get-ChildItem $unsignedDir -File -Filter "*.exe" | Sort-Object Name)
-          if ($unsignedFiles.Count -ne 4) {
-            throw "Expected 4 unsigned executables, found $($unsignedFiles.Count)"
+          if ($unsignedFiles.Count -ne 6) {
+            throw "Expected 6 unsigned executables, found $($unsignedFiles.Count)"
           }
 
           foreach ($file in $unsignedFiles) {
@@ -270,8 +280,8 @@ jobs:
           }
 
           $signedFiles = Get-ChildItem "dist/windows-signed" -Filter "*.exe"
-          if ($signedFiles.Count -ne 4) {
-            throw "Expected 4 signed executables, found $($signedFiles.Count)"
+          if ($signedFiles.Count -ne 6) {
+            throw "Expected 6 signed executables, found $($signedFiles.Count)"
           }
           foreach ($file in $signedFiles) {
             & $signtool verify /pa /all /v /tw $file.FullName
@@ -292,15 +302,28 @@ jobs:
           $desktopDir = "dist/package-desktop"
           New-Item -ItemType Directory -Force -Path $desktopDir | Out-Null
           Copy-Item "$signedDir/MrMorph.exe" "$desktopDir/MrMorph.exe"
+          Copy-Item "$signedDir/morph-plugin-compiler.exe" "$desktopDir/morph-plugin-compiler.exe"
           Copy-Item "$signedDir/morph.exe" "$desktopDir/morph.exe"
           Copy-Item "LICENSE" "$desktopDir/LICENSE"
           @"
           $($env:PRODUCT_NAME) Desktop for Windows.
 
-          Keep MrMorph.exe and morph.exe in the same directory.
+          Keep MrMorph.exe, morph.exe and morph-plugin-compiler.exe in the same directory.
           Launch the app with MrMorph.exe.
           "@ | Set-Content "$desktopDir/README-desktop.txt" -Encoding utf8NoBOM
           Compress-Archive -Path "$desktopDir/*" -DestinationPath "$releaseDir/$desktopAsset"
+
+          foreach ($arch in @("amd64", "arm64")) {
+            $source = if ($arch -eq "amd64") { "morph-plugin-compiler.exe" } else { "morph-plugin-compiler-arm64.exe" }
+            $asset = "morph-plugin-compiler_${version}_windows_${arch}.zip"
+            $staging = "dist/package-compiler-$arch"
+            New-Item -ItemType Directory -Force -Path $staging | Out-Null
+            Copy-Item "$signedDir/$source" "$staging/morph-plugin-compiler.exe"
+            Copy-Item "LICENSE" "$staging/LICENSE"
+            Compress-Archive -Path "$staging/*" -DestinationPath "$releaseDir/$asset"
+            $hash = (Get-FileHash -Algorithm SHA256 "$releaseDir/$asset").Hash.ToLower()
+            "$hash *$asset" | Set-Content "$releaseDir/$asset.sha256" -Encoding ascii
+          }
 
           $cliPackages = @(
             @{

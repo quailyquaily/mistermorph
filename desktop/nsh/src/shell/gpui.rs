@@ -132,6 +132,7 @@ fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<Path
     };
     cx.open_window(window_options, move |window, cx| {
         let app = cx.new(|cx| AppView::new(options, window, cx));
+        super::gpui_canvas::register(app.read(cx));
         app.read(cx).own_window(window, cx);
         crate::host::install(&app.read(cx).host(), &desktop);
         let log = desktop.log.clone();

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "schema_version": 2,
+  "name": "showcase-v2",
+  "id": "com.mistermorph.showcase-v2",
+  "title": "Showcase v2",
+  "version": "0.1.0",
+  "description": "A small shared checklist built with the Console’s native components.",
+  "files": ["README.md", "canvas/Page.tsx", "canvas/actions.js", "canvas/state.json"],
+  "canvas": {
+    "entry": "canvas/Page.tsx",
+    "type": "native",
+    "surface": "both",
+    "actions": [
+      {
+        "name": "add",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "properties": { "title": { "type": "string", "minLength": 1, "maxLength": 120 } },
+          "required": ["title"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "set_done",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "properties": { "id": { "type": "string" }, "done": { "type": "boolean" } },
+          "required": ["id", "done"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "clear_done",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "schema": { "type": "object", "additionalProperties": false }
+      }
+    ]
+  }
+}

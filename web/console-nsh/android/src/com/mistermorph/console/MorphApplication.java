@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import com.longbridge.nsh.MorphCanvas;
 import com.longbridge.nsh.NshHostReply;
 import com.longbridge.nsh.NshView;
 import com.longbridge.nsh.PasteNotices;
@@ -101,6 +102,7 @@ public final class MorphApplication extends Application implements Application.A
         if (existing != null || ours(activity) || activity.getWindow() == null) return existing;
         NshView view = findView(activity.getWindow().getDecorView());
         if (view == null) return null;
+        view.registerComponent("morph/Canvas", parent -> new MorphCanvas(activity, parent));
         ExecutorService executor = Executors.newSingleThreadExecutor();
         VoiceController voice = new VoiceController(new AndroidVoicePlatform(activity, view, executor));
         view.handle("morph.voice.support", (data, reply) -> reply.resolve(voice.support()));

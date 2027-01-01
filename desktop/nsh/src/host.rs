@@ -44,6 +44,7 @@ use crate::{
 /// remote console server instead of the local core; the app then opens on it without starting the
 /// local core, and `morph.desktop.useLocal` goes back (`Desktop::remote_server`).
 pub const FEATURES: &[&str] = &[
+    "nativeCanvas",
     "notifications",
     "pickDirectory",
     "checkUpdate",

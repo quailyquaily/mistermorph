@@ -159,6 +159,7 @@ export interface Canvas extends CanvasState {
   /** The page's title. */
   name: string;
   entry: string;
+  type: string;
   surface: CanvasSurface;
   html: string;
   capabilities: string[];
@@ -509,6 +510,7 @@ export function normalizeCanvas(data: any): Canvas {
     id: text(data?.id),
     name: text(data?.name) || text(data?.id),
     entry: text(data?.entry),
+    type: data?.type === undefined ? "html" : text(data.type),
     surface: normalizeCanvasSurface(data?.surface),
     html: typeof data?.html === "string" ? withoutViewportFitCover(data.html) : "",
     capabilities,

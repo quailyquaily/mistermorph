@@ -4,7 +4,7 @@
 //! is started then). macOS and Windows have their own, on GPUI (gpui.rs).
 //!
 //! The window is a native Wayland window under Wayland and an X11 one under X11, as GTK chooses.
-//! A plugin's canvas is a web view inside it (WebKitGTK 6.0, which nsh loads when the first page
+//! An HTML canvas is a web view inside it (WebKitGTK 6.0, which nsh loads when the first page
 //! is shown: the app starts without it).
 use std::{
     cell::{Cell, RefCell},
@@ -377,6 +377,7 @@ impl Shell {
         window.set_icon_name(Some(APP_ID));
 
         let view = AppView::new(app_options(size, assets));
+        super::gtk_canvas::register(&view);
         let host = view.host();
         crate::host::install(&host, &desktop);
 

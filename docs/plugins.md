@@ -128,7 +128,7 @@ Available on both the Console API and each runtime API:
 | `POST /settings/plugins/remove` | Uninstall a plugin. |
 | `POST /settings/plugins/enable` | Enable or disable an installed plugin. |
 | `POST /settings/plugins/config` | Update plugin settings: `{"name", "values"?, "secrets"?, "unset"?}`. |
-| `GET /settings/plugins/canvas` | Serve a plugin's sandboxed Canvas HTML document. |
+| `GET /settings/plugins/canvas` | Return Canvas type, entry, actions and state. HTML pages also include the document and content security policy. |
 | `GET /settings/plugins/canvas/state` | Read a plugin's current Canvas `state.json`. |
 | `GET /settings/plugins/canvas/context` | Read workspace context for a `"workspace"`-capable plugin (`?name=<plugin>&topic_id=<topic>`). |
 | `POST /settings/plugins/canvas/action` | Execute a declared Canvas action (command or chat task). |
@@ -217,6 +217,11 @@ A multi-agent plugin can ship `.morph-plugin/plugin.json` alongside `.claude-plu
   "canvas": { "entry": "canvas/index.html", "actions": [] }
 }
 ```
+
+The top-level `schema_version` selects the manifest format. Omission means version 1.
+Version 2 adds native Canvas entries. Existing HTML plugins can stay on version 1.
+The loader rejects unsupported manifest versions. The plugin's own release number
+stays in `version`.
 
 Every field is described in the manifest's JSON Schema, [`assets/schema/morph-plugin.schema.json`](../assets/schema/morph-plugin.schema.json). Name it in a manifest for completion and checking in an editor; the runtime ignores the line:
 
@@ -755,7 +760,7 @@ morph plugins validate ./my-plugin --json
 
 ### A page in the Console
 
-A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page under `canvas`, rendered beside a Console conversation, as a top-level workbench page in the Console navigation, or in a standalone preview dialog. Plugins with only `.claude-plugin/plugin.json` cannot claim a page, and plugin folders are never auto-scanned without a `canvas` declaration.
+A native manifest (`.morph-plugin/plugin.json`) can claim one native or HTML page under `canvas`, rendered beside a Console conversation, as a top-level workbench page in the Console navigation, or in a standalone preview dialog. Plugins with only `.claude-plugin/plugin.json` cannot claim a page, and plugin folders are never auto-scanned without a `canvas` declaration.
 
 ```json
 "canvas": {
@@ -774,9 +779,87 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page u
 }
 ```
 
+#### Native pages and WebView
+
+[`showcase-v2`](../plugins/showcase-v2) uses a native page. A minimal declaration looks like this.
+
+```json
+{
+  "schema_version": 2,
+  "name": "showcase-v2",
+  "canvas": {
+    "type": "native",
+    "entry": "canvas/Page.tsx",
+    "surface": "both"
+  }
+}
+```
+
+Ship the TSX entry in the plugin's `files` list when present. A native page is a
+standalone module that calls `mount`. It can import `nsh` and `nsh/base`. Relative
+imports, dynamic imports and plugin build scripts are unsupported. The page
+does not depend on the Console source tree or a per-plugin client registration.
+
+```tsx
+import { host, mount, signal, Text } from "nsh";
+
+const title = signal("");
+host.on("canvas.message", (raw) => {
+  if (typeof raw !== "string") return;
+  const message = JSON.parse(raw);
+  if (message.type === "init" || message.type === "state") {
+    title.set(message.state?.title ?? "Hello");
+  }
+});
+mount(() => <Text>{title()}</Text>);
+host.post("canvas.message", JSON.stringify({ type: "ready" }));
+```
+
+The desktop build includes the compiler beside the backend. For a
+standalone server, download the compiler for the same release as `morph`.
+Each archive has a matching `.sha256` file.
+
+| Server | Compiler archive |
+| --- | --- |
+| Linux | `morph-plugin-compiler_<version>_linux_<arch>.tar.gz` (amd64 or arm64) |
+| macOS | `morph-plugin-compiler_<version>_darwin_arm64.tar.gz` |
+| Windows | `morph-plugin-compiler_<version>_windows_<arch>.zip` (amd64 or arm64) |
+
+Use the version without the leading `v`. Windows archives appear after the
+manual Windows signing workflow runs. Verify the archive checksum, extract it
+and place the executable next to `morph`, or set `MISTER_MORPH_PLUGIN_COMPILER`
+to its absolute path. To build it locally, run `cargo build --release --locked`
+in `cmd/morph-plugin-compiler`.
+
+When the compiler is present, installation compiles the single entry from
+stdin. The server keeps one cached JS module per plugin. Opening the page
+checks the source digest, runtime version and compiler file metadata. Editing
+a linked plugin and reopening it recompiles the page. A server without the
+compiler can still install the plugin and use its other features.
+
+A supporting client requests `GET /settings/plugins/canvas?name=showcase-v2&native=0.10.1`.
+For a matching target, the response includes `runtime` and `module` (JS source).
+No plugin bytecode is loaded. Each page gets a separate child view and engine.
+The host grants only `canvas.message`. Both directions use the same JSON strings
+as HTML Canvas, with the same action checks and confirmations. The client
+expects the page to send `ready` within ten seconds.
+
+The same entry runs on Linux (GTK), macOS and Windows (GPUI), Android
+(NshView), iOS (Surface) and the web. The browser runs the compiled module
+in a separate player inside an iframe with only `allow-scripts`. The Console
+passes its packaged runtime and the module through a private MessageChannel.
+The frame gets no Console host object. This isolates the page from the parent
+DOM and storage but does not impose a separate CPU or memory quota.
+
+Build the web site with `web/console-nsh/scripts/build-web.sh` to include the
+runtime asset list. Web and mobile clients use the compiler on the connected
+server. Clients without a matching runtime report the page as unsupported.
+Native pages have no HTML fallback.
+
 #### Manifest `canvas` fields
 
-- **`entry`**: Relative path inside the plugin root to an HTML file of at most **1 MB (`1024 KB`)**.
+- **`entry`** is the required path to one page inside the plugin folder, at most 1 MB.
+- **`type`** selects `html` (default, sandboxed WebView, `.html` or `.htm`) or `native` (requires `schema_version: 2` and a `.tsx` entry).
 - **Title**: The tab, navigation item, and dialog are titled with the manifest's root `title` (else the plugin's name).
 - **`surface`**: `"topic"` (default), `"nav"`, or `"both"`. Controls where the Console offers the page:
   - `"topic"`: Per-conversation Canvas sidebar tab and composer `+` › **Plugins** picker only.
@@ -794,7 +877,7 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page u
 - **`instructions`**: Prompt guidance (at most **8 KB**) telling the agent how to handle task-backed actions (actions with neither a `command` nor an `entry`).
 - **Root `capabilities`**: Host bridges such as `"voice"` and `"workspace"` belong at the manifest root under `"capabilities"`.
 
-If a `canvas` block is invalid (path outside plugin root, missing or non-HTML file, unknown capability, malformed action), the rest of the plugin still loads without a page and **Settings › Plugins** displays the reason.
+If a `canvas` block is invalid (path outside plugin root, missing file or wrong extension, unknown capability, malformed action), the rest of the plugin still loads without a page and **Settings › Plugins** displays the reason.
 
 #### State synchronization (`state.json`)
 

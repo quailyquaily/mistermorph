@@ -348,7 +348,7 @@ func TestAndroidAppIsReleasedWithTheReleaseKeystore(t *testing.T) {
 		"secrets.ANDROID_KEYSTORE_BASE64",
 		`--keystore "${keystore}" --key-alias "${ANDROID_KEY_ALIAS}"`,
 		"MrMorph-android.apk",
-		"needs: [desktop-apps, android-app]",
+		"needs: [desktop-apps, linux-arm64-compiler, android-app]",
 	} {
 		if !strings.Contains(release, token) {
 			t.Errorf("release workflow missing %q", token)

@@ -28,7 +28,7 @@ import (
 //	  "actions": [{"name": "mark_read", "command": "bash \"${MORPH_PLUGIN_ROOT}/read.sh\"", "schema": {...}}]
 //	}
 //
-// The Console shows it in a sandboxed frame, under a policy that lets it load nothing and call
+// The Console renders native pages in child views and HTML in a sandboxed frame, under a policy that lets it load nothing and call
 // nothing (CanvasContentSecurityPolicy), with no session (docs/plugins.md). The page shows what the plugin keeps in
 // state.json of its data folder (MORPH_PLUGIN_DATA), which the plugin's hooks, its actions'
 // commands and its actions' tasks write; until there is one, the state.json beside the page is
@@ -41,7 +41,7 @@ const (
 	// CanvasStateFile is the JSON file a plugin's canvas shows.
 	CanvasStateFile = "state.json"
 	// One page (at most 1 MB) and one state file (at most 1 MB).
-	maxCanvasHTMLBytes = 1024 * 1024
+	maxCanvasEntryBytes = 1024 * 1024
 	// MaxCanvasStateBytes is the maximum byte size of a plugin's Canvas state.json (1 MB).
 	MaxCanvasStateBytes = jsvm.MaxCanvasStateBytes
 	maxCanvasStateBytes = MaxCanvasStateBytes
@@ -78,6 +78,8 @@ type CanvasAction struct {
 type Canvas struct {
 	// Entry is the page's path under the plugin's folder, with forward slashes.
 	Entry string `json:"entry"`
+	// Type selects sandboxed HTML or an independently compiled native page.
+	Type string `json:"type"`
 	// Title names the page in the Console; the plugin's name when the manifest gives none.
 	Title string `json:"title"`
 	// Surface says where the Console offers the page: "topic", "nav", or "both".
@@ -134,13 +136,17 @@ func (p *Plugin) readCanvas(m manifest, listedFiles []string, hasFiles bool) {
 		p.CanvasProblem = err.Error()
 		return
 	}
+	if claim.Type == CanvasTypeNative && string(m.SchemaVersion) != "2" {
+		p.CanvasProblem = "canvas.type native requires schema_version 2"
+		return
+	}
 	file, ok := insideRoot(p.Root, claim.Entry)
 	if !ok {
 		p.CanvasProblem = "canvas.entry must be a clean relative path inside the plugin's folder"
 		return
 	}
 	p.sources = append(p.sources, file)
-	if _, err := readCanvasFile(p.Root, file, maxCanvasHTMLBytes); err != nil {
+	if _, err := readCanvasFile(p.Root, file, maxCanvasEntryBytes); err != nil {
 		p.CanvasProblem = "canvas.entry " + claim.Entry + " " + err.Error()
 		return
 	}
@@ -157,7 +163,7 @@ func (p *Plugin) readCanvas(m manifest, listedFiles []string, hasFiles bool) {
 			return
 		}
 	}
-	p.Canvas = &Canvas{Entry: claim.Entry, Title: p.DisplayTitle(), Surface: claim.Surface, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, StartExpanded: claim.StartExpanded, Media: claim.Media}
+	p.Canvas = &Canvas{Entry: claim.Entry, Type: claim.Type, Title: p.DisplayTitle(), Surface: claim.Surface, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, StartExpanded: claim.StartExpanded, Media: claim.Media}
 }
 
 var errCanvasFileMissing = errors.New("is not there")
@@ -210,11 +216,14 @@ type CanvasView struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Entry   string `json:"entry"`
+	Type    string `json:"type"`
 	Surface string `json:"surface,omitempty"`
 	Source  string `json:"source"`
 	// HTML is the page with the canvas policy written in as its first element.
-	HTML         string         `json:"html"`
-	CSP          string         `json:"csp"`
+	HTML         string         `json:"html,omitempty"`
+	Module       string         `json:"module,omitempty"`
+	Runtime      string         `json:"runtime,omitempty"`
+	CSP          string         `json:"csp,omitempty"`
 	Revision     string         `json:"revision"`
 	Capabilities []string       `json:"capabilities,omitempty"`
 	Actions      []CanvasAction `json:"actions"`
@@ -277,28 +286,42 @@ func (s *Store) canvasPlugin(name string) (*Plugin, error) {
 
 // Canvas reads an installed plugin's canvas: its page and its state.
 func (s *Store) Canvas(name string) (CanvasView, error) {
+	return s.canvasView(context.Background(), name, "")
+}
+
+func (s *Store) canvasView(ctx context.Context, name, target string) (CanvasView, error) {
 	p, err := s.canvasPlugin(name)
 	if err != nil {
 		return CanvasView{}, err
 	}
-	page, err := readCanvasFile(p.Root, filepath.Join(p.Root, filepath.FromSlash(p.Canvas.Entry)), maxCanvasHTMLBytes)
+	page, err := readCanvasFile(p.Root, filepath.Join(p.Root, filepath.FromSlash(p.Canvas.Entry)), maxCanvasEntryBytes)
 	if err != nil {
 		return CanvasView{}, &canvasError{status: http.StatusUnprocessableEntity, message: "this plugin's canvas does not read: " + p.Canvas.Entry + " " + err.Error()}
 	}
-	media := s.canvasMediaOrigins(p)
-	return CanvasView{
+	view := CanvasView{
 		ID:           p.Name,
 		Name:         p.Canvas.Title,
 		Entry:        p.Canvas.Entry,
+		Type:         p.Canvas.Type,
 		Surface:      p.Canvas.Surface,
 		Source:       CanvasSource,
-		HTML:         canvasDocument(string(page), media...),
-		CSP:          CanvasContentSecurityPolicy(media...),
 		Revision:     canvasRevision(page),
 		Capabilities: append([]string{}, p.Capabilities...),
 		Actions:      append([]CanvasAction{}, p.Canvas.Actions...),
 		CanvasState:  p.canvasState(),
-	}, nil
+	}
+	if p.Canvas.Type == CanvasTypeHTML {
+		media := s.canvasMediaOrigins(p)
+		view.HTML = canvasDocument(string(page), media...)
+		view.CSP = CanvasContentSecurityPolicy(media...)
+	} else if target == nativeCanvasRuntime {
+		view.Module, err = s.nativeModule(ctx, p.Name, page, false)
+		if err != nil {
+			return CanvasView{}, &canvasError{status: http.StatusUnprocessableEntity, message: err.Error()}
+		}
+		view.Runtime = nativeCanvasRuntime
+	}
+	return view, nil
 }
 
 // canvasMediaOrigins is where p's page may load media from now: the origins its manifest names,

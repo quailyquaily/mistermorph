@@ -17,10 +17,15 @@ use crate::{
     startup_error::StartupError,
 };
 
+mod canvas;
 #[cfg(not(target_os = "linux"))]
 mod gpui;
+#[cfg(not(target_os = "linux"))]
+mod gpui_canvas;
 #[cfg(target_os = "linux")]
 mod gtk;
+#[cfg(target_os = "linux")]
+mod gtk_canvas;
 
 #[cfg(not(target_os = "linux"))]
 pub use gpui::run;

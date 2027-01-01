@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "schema_version": 2,
   "name": "notes",
   "id": "com.example.notes",
   "title": "Notes",
@@ -78,6 +79,7 @@
 
   "canvas": {
     "entry": "canvas/index.html",
+    "type": "html",
     "surface": "both",
     "start_expanded": false,
     "media": ["https://cdn.example.com", { "config": "server_url" }],

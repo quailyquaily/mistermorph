@@ -1,0 +1,20 @@
+[package]
+name = "morph-canvas"
+version = "0.1.0"
+edition = "2024"
+publish = false
+keywords = ["nshm"]
+description = "Isolated Canvas views for the Morph iOS Console"
+
+[workspace]
+
+[dependencies]
+nsh-core = "=0.10.1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+nsh-engine = { version = "=0.10.1", default-features = false }
+nsh-platform-ios = { version = "=0.10.1", default-features = false, features = ["js"] }
+objc2 = "0.6.5"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIView"] }
+serde_json = "1"

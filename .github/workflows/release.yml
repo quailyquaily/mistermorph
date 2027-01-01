@@ -319,6 +319,9 @@ jobs:
             cp "dist/${{ matrix.deb_asset }}" "dist/${{ matrix.deb_asset }}.sha256" dist/release-upload/
           fi
 
+      - name: Package standalone plugin compiler
+        run: ./scripts/package-plugin-compiler.sh
+
       - name: Upload desktop release files to R2
         shell: bash
         run: |
@@ -331,6 +334,29 @@ jobs:
         shell: bash
         run: |
           gh release upload "${GITHUB_REF_NAME}" dist/release-upload/* --clobber
+
+  linux-arm64-compiler:
+    name: Build Plugin Compiler (linux-arm64)
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: goreleaser
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build standalone plugin compiler
+        working-directory: desktop/nsh
+        run: cargo build --release --locked --manifest-path ../../cmd/morph-plugin-compiler/Cargo.toml
+      - name: Package standalone plugin compiler
+        run: |
+          mkdir -p dist
+          cp cmd/morph-plugin-compiler/target/release/morph-plugin-compiler dist/
+          ./scripts/package-plugin-compiler.sh
+      - name: Upload compiler to R2
+        run: ./scripts/release-r2-upload.sh dist/release-upload "s3://${R2_BUCKET}/${RELEASE_CHANNEL}/releases/${GITHUB_REF_NAME}/"
+      - name: Upload compiler to GitHub
+        if: env.GITHUB_RELEASES_TO_KEEP != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${GITHUB_REF_NAME}" dist/release-upload/* --clobber
 
   android-app:
     name: Build Android App
@@ -438,8 +464,8 @@ jobs:
   release-metadata:
     name: Publish Release Metadata
     # After the Android app's assets too, but a failed Android build does not hold the release back.
-    if: startsWith(github.ref, 'refs/tags/') && !cancelled() && needs.desktop-apps.result == 'success'
-    needs: [desktop-apps, android-app]
+    if: startsWith(github.ref, 'refs/tags/') && !cancelled() && needs.desktop-apps.result == 'success' && needs.linux-arm64-compiler.result == 'success'
+    needs: [desktop-apps, linux-arm64-compiler, android-app]
     runs-on: ubuntu-latest
 
     steps:

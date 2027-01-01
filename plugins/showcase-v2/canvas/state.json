@@ -1,0 +1,8 @@
+{
+  "items": [
+    { "id": "open", "title": "Open Showcase v2", "done": true },
+    { "id": "add", "title": "Add a task of your own", "done": false },
+    { "id": "filter", "title": "Switch to the Done tab", "done": false },
+    { "id": "chat", "title": "Open this list beside a chat", "done": false }
+  ]
+}

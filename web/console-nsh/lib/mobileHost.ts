@@ -843,6 +843,7 @@ async function bootData() {
     // Its `perfStats()` has the frame rate and the whole process's memory, not the JS heap, its
     // objects, the nodes or the limits, and only while the performance monitor measures.
     features: [
+      "nativeCanvas",
       "pickFile",
       ...(nativeSave ? ["saveFile"] : []),
       ...(nativeVoice ? ["voiceRecord"] : []),

@@ -815,7 +815,9 @@ func (h *HTTPHandler) CanvasAction(w http.ResponseWriter, r *http.Request) {
 
 // Canvas serves GET /settings/plugins/canvas?name=<plugin>: the page and its state.
 func (h *HTTPHandler) Canvas(w http.ResponseWriter, r *http.Request) {
-	h.canvas(w, r, func(name string) (any, error) { return h.store.Canvas(name) })
+	h.canvas(w, r, func(name string) (any, error) {
+		return h.store.canvasView(r.Context(), name, r.URL.Query().Get("native"))
+	})
 }
 
 // CanvasContext serves GET /settings/plugins/canvas/context?name=<plugin>[&topic_id=<chat>], for a

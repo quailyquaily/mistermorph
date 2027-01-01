@@ -161,8 +161,8 @@ All six secrets belong to your Apple Developer Team rather than a single Bundle 
 Notarization only runs on Apple's side, so the first tag after setting the secrets is the real test. If a secret is wrong, the CLI job stops before it publishes anything, so a failed run costs only a new tag. The desktop job runs after the CLI is published, so if only that job fails, the release is out without the DMG.
 
 1. Push the tag and watch the run: `gh run watch`.
-2. In the **goreleaser** job, find the hook output for each darwin binary. A good run shows `notarization <id>: Accepted` twice, once for amd64 and once for arm64.
-3. The **Build Desktop App (macos-arm64)** job should show `Accepted` for the DMG, followed by the stapler messages.
+2. In the **goreleaser** job, check that the arm64 CLI hook reports `notarization <id>: Accepted`.
+3. The **Build Desktop App (macos-arm64)** job should show `Accepted` for the DMG, followed by the stapler messages. The standalone arm64 plugin compiler has its own notarization in the same job.
 
 If a step fails, match its message here:
 

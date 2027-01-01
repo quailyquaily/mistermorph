@@ -241,7 +241,8 @@ func baseSources(root string) []string {
 }
 
 type manifest struct {
-	Name string `json:"name"`
+	SchemaVersion json.RawMessage `json:"schema_version"`
+	Name          string          `json:"name"`
 	// ID and Title are read from a native manifest only.
 	ID          string `json:"id"`
 	Title       string `json:"title"`
@@ -310,6 +311,12 @@ func readManifest(root string) (manifest, error) {
 		}
 		m.file, m.native = rel, rel == NativeManifest
 		if m.native {
+			if len(m.SchemaVersion) == 0 {
+				m.SchemaVersion = json.RawMessage("1")
+			}
+			if string(m.SchemaVersion) != "1" && string(m.SchemaVersion) != "2" {
+				return m, fmt.Errorf("%s: unsupported schema_version %s (expected 1 or 2)", rel, m.SchemaVersion)
+			}
 			m.moved = movedManifestFields(data)
 			m.Skills, m.Agents = nil, nil
 			if len(m.MCPServers) == 0 || string(m.MCPServers) == "null" {

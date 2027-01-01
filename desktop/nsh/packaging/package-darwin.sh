@@ -75,6 +75,7 @@ iconutil -c icns "${ICONSET_DIR}" -o "${ICNS_PATH}"
 
 cp "${ICNS_PATH}" "${APP_DIR}/Contents/Resources/mistermorph.icns"
 cp "${DESKTOP_BIN}" "${APP_DIR}/Contents/MacOS/${APP_EXECUTABLE_NAME}"
+cp "$(dirname "${BACKEND_BIN}")/morph-plugin-compiler" "${APP_DIR}/Contents/MacOS/morph-plugin-compiler"
 cp "${BACKEND_BIN}" "${APP_DIR}/Contents/MacOS/${BUNDLED_BACKEND_NAME}"
 chmod +x "${APP_DIR}/Contents/MacOS/${APP_EXECUTABLE_NAME}" "${APP_DIR}/Contents/MacOS/${BUNDLED_BACKEND_NAME}"
 
@@ -126,6 +127,10 @@ if [[ -n "${CODESIGN_IDENTITY}" ]]; then
   codesign --force --options runtime \
     --sign "${CODESIGN_IDENTITY}" \
     --timestamp \
+    "${APP_DIR}/Contents/MacOS/morph-plugin-compiler"
+  codesign --force --options runtime \
+    --sign "${CODESIGN_IDENTITY}" \
+    --timestamp \
     "${APP_DIR}/Contents/MacOS/${BUNDLED_BACKEND_NAME}"
   codesign --force --options runtime \
     --sign "${CODESIGN_IDENTITY}" \
@@ -137,6 +142,7 @@ if [[ -n "${CODESIGN_IDENTITY}" ]]; then
     "${APP_DIR}"
 else
   echo "no CODESIGN_IDENTITY set; applying ad-hoc signature for test distribution"
+  codesign --force --sign - "${APP_DIR}/Contents/MacOS/morph-plugin-compiler"
   codesign --force --sign - "${APP_DIR}/Contents/MacOS/${BUNDLED_BACKEND_NAME}"
   codesign --force --sign - "${APP_DIR}/Contents/MacOS/${APP_EXECUTABLE_NAME}"
   codesign --force --sign - "${APP_DIR}"

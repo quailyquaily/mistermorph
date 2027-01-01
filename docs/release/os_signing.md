@@ -14,7 +14,7 @@ The tag release workflow builds these desktop assets:
 
 macOS signs and notarizes the `.app` and `.dmg`.
 
-The CLI archives (`morph_<version>_darwin_<arch>.tar.gz`) carry a signed and notarized `morph` as well. See [macOS CLI](#macos-cli).
+The macOS CLI archive (`morph_<version>_darwin_arm64.tar.gz`) carries a signed and notarized `morph` as well. See [macOS CLI](#macos-cli).
 
 Windows should sign the executables inside the zip:
 
@@ -170,6 +170,9 @@ GoReleaser builds the CLI archives on a macOS runner. After each darwin binary i
 2. Zips it and submits it with `scripts/macos-notarize.sh`.
 
 The archives and `checksums.txt` are made after the hook, so they contain the signed binary. A bare binary cannot hold a stapled ticket; Gatekeeper fetches the notarization online the first time the binary runs. Tag releases set `REQUIRE_MACOS_SIGNING=true`, so a release without a signing identity fails. Snapshot builds leave the binaries with the Go linker's ad hoc signature.
+
+The macOS desktop job also runs the signing hook on the standalone
+`morph-plugin-compiler` before archiving it and generating its SHA256 file.
 
 The tests run in a separate Linux job before GoReleaser.
 

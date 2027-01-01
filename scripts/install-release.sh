@@ -30,26 +30,6 @@ resolve_latest_version_tag() {
   printf '%s\n' "${tag}"
 }
 
-if [[ -z "${VERSION}" || "${VERSION}" == "latest" ]]; then
-  echo "No version provided, resolving latest ${CHANNEL} release tag..."
-  VERSION="$(resolve_latest_version_tag)" || {
-    echo "Failed to resolve latest release tag."
-    echo "Usage: $0 [version-tag] [install-dir]"
-    echo "Example: $0"
-    echo "Example: $0 v0.1.0"
-    echo "Example: INSTALL_DIR=\$HOME/.local/bin $0"
-    echo "Example: CHANNEL=pro $0"
-    exit 1
-  }
-  echo "Resolved latest tag: ${VERSION}"
-fi
-
-VERSION_TAG="${VERSION}"
-if [[ "${VERSION_TAG}" != v* ]]; then
-  VERSION_TAG="v${VERSION_TAG}"
-fi
-ASSET_VERSION="${VERSION_TAG#v}"
-
 OS="$(uname -s)"
 case "${OS}" in
   Linux) OS="linux" ;;
@@ -78,6 +58,35 @@ case "${ARCH}" in
     exit 1
     ;;
 esac
+
+if [[ "${OS}" == darwin && "${ARCH}" == amd64 ]]; then
+  if [[ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" == 1 ]]; then
+    ARCH=arm64
+  elif [[ -z "${VERSION}" || "${VERSION}" == latest ]]; then
+    echo "Current macOS releases require Apple silicon. For Intel Macs, specify an older tag with a darwin_amd64 archive." >&2
+    exit 1
+  fi
+fi
+
+if [[ -z "${VERSION}" || "${VERSION}" == "latest" ]]; then
+  echo "No version provided, resolving latest ${CHANNEL} release tag..."
+  VERSION="$(resolve_latest_version_tag)" || {
+    echo "Failed to resolve latest release tag."
+    echo "Usage: $0 [version-tag] [install-dir]"
+    echo "Example: $0"
+    echo "Example: $0 v0.1.0"
+    echo "Example: INSTALL_DIR=\$HOME/.local/bin $0"
+    echo "Example: CHANNEL=pro $0"
+    exit 1
+  }
+  echo "Resolved latest tag: ${VERSION}"
+fi
+
+VERSION_TAG="${VERSION}"
+if [[ "${VERSION_TAG}" != v* ]]; then
+  VERSION_TAG="v${VERSION_TAG}"
+fi
+ASSET_VERSION="${VERSION_TAG#v}"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT

@@ -72,6 +72,8 @@ done
 
 require_file "${DESKTOP_BIN}"
 require_file "${BACKEND_BIN}"
+COMPILER_BIN="$(dirname "$(abspath "${DESKTOP_BIN}")")/morph-plugin-compiler"
+require_file "${COMPILER_BIN}"
 require_file "${ICON_THEME_SOURCE}/256x256/apps/icon.png"
 
 DESKTOP_BIN="$(abspath "${DESKTOP_BIN}")"
@@ -139,6 +141,7 @@ PATH="${TOOLS_DIR}:${PATH}" \
     --exclude-library '*'
 
 cp "${BACKEND_BIN}" "${APPDIR}/usr/bin/${BUNDLED_BACKEND_NAME}"
+install -m 0755 "${COMPILER_BIN}" "${APPDIR}/usr/bin/morph-plugin-compiler"
 chmod +x "${APPDIR}/usr/bin/${BUNDLED_BACKEND_NAME}"
 
 PATH="${TOOLS_DIR}:${PATH}" \

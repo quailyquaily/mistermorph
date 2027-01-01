@@ -126,6 +126,7 @@ func TestManifestSchemaMatchesTheLoader(t *testing.T) {
 		{"channel capability", schemaEnum(t, schema, "$defs", "channel", "properties", "capabilities", "items"), sortedKeysOf(boolsAsAny(validChannelCapabilities))},
 		{"channel login", sortedKeysOf(schemaAt(t, schema, "$defs", "channel", "properties", "login", "properties")), jsonFields(reflect.TypeOf(ChannelLoginSpec{}))},
 		{"channel login mode", schemaEnum(t, schema, "$defs", "channel", "properties", "login", "properties", "mode"), []string{ChannelLoginModeQR, ChannelLoginModeCode}},
+		{"canvas type", schemaEnum(t, schema, "$defs", "canvas", "properties", "type"), []string{CanvasTypeHTML, CanvasTypeNative}},
 		{"canvas surface", schemaEnum(t, schema, "$defs", "canvas", "properties", "surface"), []string{CanvasSurfaceTopic, CanvasSurfaceNav, CanvasSurfaceBoth}},
 		{"job", sortedKeysOf(schemaAt(t, schema, "$defs", "job", "properties")), []string{"name", "title", "description", "cron", "tz", "content", "file", "enabled"}},
 	} {
@@ -209,6 +210,9 @@ func TestManifestSchemaTakesTheRepositorysPlugins(t *testing.T) {
 		"a job without a prompt":             `{"jobs":[{"name":"sweep","cron":"0 * * * *"}]}`,
 		"a channel without an entry":         `{"channel":{"id":"chat"}}`,
 		"a page without an entry":            `{"canvas":{"start_expanded":true}}`,
+		"native without v2":                  `{"canvas":{"entry":"Page.tsx","type":"native"}}`,
+		"native HTML entry":                  `{"schema_version":2,"canvas":{"entry":"index.html","type":"native"}}`,
+		"unknown schema version":             `{"schema_version":3}`,
 		"a media origin as an object":        `{"canvas":{"entry":"index.html","media":[{"origin":"https://cdn.example.com"}]}}`,
 		"a hook without a command":           `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}}`,
 		"a js hook without an entry":         `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"js"}]}]}}}`,

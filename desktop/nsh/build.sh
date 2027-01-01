@@ -62,6 +62,12 @@ if [[ "${BUILD_BACKEND}" == "1" ]]; then
   ./scripts/build-backend.sh --no-embed-frontend ${BACKEND_TAGS[@]+"${BACKEND_TAGS[@]}"} --output "${OUTPUT_DIR}/morph${exe}"
 fi
 
+echo "==> Building the plugin compiler"
+compiler_args=(build --locked --manifest-path ../../cmd/morph-plugin-compiler/Cargo.toml)
+if [[ "${PROFILE}" == release ]]; then compiler_args+=(--release); fi
+(cd desktop/nsh && cargo "${compiler_args[@]}")
+cp "cmd/morph-plugin-compiler/target/${PROFILE}/morph-plugin-compiler${exe}" "${OUTPUT_DIR}/"
+
 echo "==> Building the desktop shell (${PROFILE})"
 cargo_args=(build ${FEATURES[@]+"${FEATURES[@]}"})
 if [[ "${PROFILE}" == "release" ]]; then

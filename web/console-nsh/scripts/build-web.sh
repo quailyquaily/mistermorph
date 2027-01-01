@@ -14,7 +14,16 @@ site="$work/Mister Morph"
 # relative URL of the page resolves against, so /console/e/default/chat still finds its files.
 node --input-type=module - "$site/index.html" "$app/lib/core/themes.js" <<'JS'
 import fs from "node:fs";
+import path from "node:path";
 const file = process.argv[2];
+const site = path.dirname(file);
+const files = fs.readdirSync(site);
+const browser = files.find(name => /^browser\.[a-f0-9]+$/.test(name));
+const runtime = files.filter(name => /^nsh\.[a-f0-9]+\.(js|wasm)$/.test(name));
+if (!browser || runtime.length !== 2) throw new Error("missing Canvas runtime");
+for (const name of fs.readdirSync(path.join(site, browser))) {
+  if (name.endsWith(".js")) runtime.push(browser + "/" + name);
+}
 let html = fs.readFileSync(file, "utf8");
 html = html.replace(
   "<head>",
@@ -35,6 +44,7 @@ html = html.replace(
 );
 // (lib/platform.ts APP_TITLE is the same title, for when no agent's name is in the tab.)
 html = html.replace("<title>Mister Morph</title>", "<title>Mistermorph Console</title>");
+html = html.replace("</head>", `<meta name="canvas-runtime" content="${runtime.join(",")}"></head>`);
 fs.writeFileSync(file, html);
 JS
 # The page changed, so its precompressed copies would be stale.

@@ -1,5 +1,5 @@
 // Standalone top-level Plugin Canvas workbench page (`/e/:endpoint_ref/plugins/:plugin`).
-// Renders the plugin's sandboxed HTML page outside any adjacent chat (`inChat={false}`), while
+// Renders the plugin's canvas outside any adjacent chat (`inChat={false}`), while
 // wiring live `/topics/activity` watching and `open_session` navigation to `/e/:endpoint_ref/chat/:topic_id`.
 import { computed, View } from "nsh";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";

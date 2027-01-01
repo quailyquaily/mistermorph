@@ -1,0 +1,9 @@
+[package]
+name = "morph-plugin-compiler"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nsh-bundler = { version = "=0.10.1", default-features = false }
+oxc = { version = "=0.153.0", default-features = false }

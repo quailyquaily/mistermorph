@@ -13,6 +13,8 @@ import (
 
 // What a manifest's `canvas` may hold.
 const (
+	CanvasTypeHTML             = "html"
+	CanvasTypeNative           = "native"
 	maxCanvasInstructionsBytes = 8 * 1024
 	maxCanvasActions           = 32
 	maxCanvasCommandBytes      = 4 * 1024
@@ -125,6 +127,7 @@ func parseCanvasMedia(raw any) ([]CanvasMedia, error) {
 // canvasClaim is a manifest's `canvas` as written, before the page it names was looked at.
 type canvasClaim struct {
 	Entry        string
+	Type         string
 	Surface      string
 	Instructions string
 	Media        []CanvasMedia
@@ -140,11 +143,18 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 	if !ok {
 		return canvasClaim{}, fmt.Errorf("canvas must be a mapping with `entry` and `actions`")
 	}
-	entry, err := cleanCanvasEntry(fields["entry"])
+	kind := CanvasTypeHTML
+	if value, present := fields["type"]; present {
+		if value != CanvasTypeHTML && value != CanvasTypeNative {
+			return canvasClaim{}, fmt.Errorf("canvas.type must be %q or %q", CanvasTypeHTML, CanvasTypeNative)
+		}
+		kind = value.(string)
+	}
+	entry, err := cleanCanvasEntry(fields["entry"], kind)
 	if err != nil {
 		return canvasClaim{}, err
 	}
-	claim := canvasClaim{Entry: entry, Surface: CanvasSurfaceTopic}
+	claim := canvasClaim{Entry: entry, Type: kind, Surface: CanvasSurfaceTopic}
 	if rawSurface, present := fields["surface"]; present {
 		surface, ok := rawSurface.(string)
 		if !ok || (surface != CanvasSurfaceTopic && surface != CanvasSurfaceNav && surface != CanvasSurfaceBoth) {
@@ -218,7 +228,7 @@ func parseCapabilityList(raw any, field string) ([]string, error) {
 	return out, nil
 }
 
-func cleanCanvasEntry(raw any) (string, error) {
+func cleanCanvasEntry(raw any, kind string) (string, error) {
 	entry, _ := raw.(string)
 	// "./canvas/index.html" is the same path as "canvas/index.html".
 	entry = strings.TrimPrefix(strings.TrimSpace(entry), "./")
@@ -228,9 +238,12 @@ func cleanCanvasEntry(raw any) (string, error) {
 	if strings.ContainsAny(entry, "\\\x00") || strings.HasPrefix(entry, "/") || path.Clean(entry) != entry || entry == ".." || strings.HasPrefix(entry, "../") {
 		return "", fmt.Errorf("canvas.entry must be a clean relative path inside the plugin's folder")
 	}
-	switch strings.ToLower(path.Ext(entry)) {
-	case ".html", ".htm":
-	default:
+	ext := strings.ToLower(path.Ext(entry))
+	if kind == CanvasTypeNative {
+		if ext != ".tsx" {
+			return "", fmt.Errorf("canvas.entry must be a .tsx file for a native page")
+		}
+	} else if ext != ".html" && ext != ".htm" {
 		return "", fmt.Errorf("canvas.entry must be an .html file")
 	}
 	return entry, nil

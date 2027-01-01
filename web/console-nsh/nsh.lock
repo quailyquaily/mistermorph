@@ -2,6 +2,12 @@
   "version": 2,
   "packages": [
     {
+      "name": "morph-canvas",
+      "version": "0.1.0",
+      "path": "ios/canvas",
+      "module": "morph-canvas"
+    },
+    {
       "name": "nsh-extra",
       "version": "0.10.1",
       "source": "crates.io",

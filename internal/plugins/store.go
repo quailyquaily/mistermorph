@@ -476,6 +476,13 @@ func (s *Store) adoptWith(record Record, checkout string, opts adoptOptions) (Re
 		if err == nil {
 			err = s.idTaken(records, existingIdx, loaded)
 		}
+		if err == nil && loaded.Canvas != nil && loaded.Canvas.Type == CanvasTypeNative {
+			var source []byte
+			source, err = readCanvasFile(loaded.Root, filepath.Join(loaded.Root, filepath.FromSlash(loaded.Canvas.Entry)), maxCanvasEntryBytes)
+			if err == nil {
+				_, err = s.nativeModule(context.Background(), loaded.Name, source, true)
+			}
+		}
 		if err != nil {
 			if !record.Linked {
 				_ = os.RemoveAll(target)
@@ -640,6 +647,7 @@ func (s *Store) Remove(name string) error {
 			}
 		}
 		_ = os.RemoveAll(s.DataDir(r.Name))
+		_ = os.Remove(filepath.Join(s.dir, ".canvas-cache", r.Name+".js"))
 		s.deleteStoredPluginConfig(context.Background(), r.Name)
 		return append(records[:i], records[i+1:]...), nil
 	})
