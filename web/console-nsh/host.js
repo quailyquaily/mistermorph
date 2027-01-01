@@ -999,7 +999,7 @@ function bootCanvasFrame() {
     const urls = new Map();
     function link(file) {
       if (urls.has(file)) return urls.get(file);
-      const code = modules[file].replace(/\.\/(?:browser\.[\da-f]+\/)?([\w.-]+\.js)\b/g,
+      const code = modules[file].replace(/\.\/(?:browser(?:\.[\da-f]+)?\/)?([\w.-]+\.js)\b/g,
         (path, name) => Object.hasOwn(modules, name) ? link(name) : path);
       const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
       urls.set(file, url);
@@ -1021,13 +1021,21 @@ function bootCanvasFrame() {
 }
 
 function registerCanvas(player) {
-  const assets = document.querySelector('meta[name="canvas-runtime"]')?.content;
-  if (!assets || !player.registerComponent) return false;
+  if (!player.registerComponent) return false;
+  // The dev server serves the same player and its dependencies without hashes
+  // and does not run build-web.sh to add the packaged asset list.
+  const manifest = document.querySelector('meta[name="canvas-runtime"]')?.content;
+  const dev = new URL(import.meta.url).pathname.endsWith("/nsh-host.js");
+  if (!manifest && !dev) return false;
+  const assets = manifest ? manifest.split(",") : [
+    "nsh.js", "nsh.wasm", "browser/runtime.js", "browser/page.js",
+    "browser/web-bridge.js", "browser/bootstrap.js", "browser/realm.js", "browser/loader.js",
+  ];
   let runtime;
   async function loadRuntime() {
     const modules = {};
     let wasm;
-    await Promise.all(assets.split(",").map(async path => {
+    await Promise.all(assets.map(async path => {
       const response = await fetch(new URL(path, import.meta.url));
       if (!response.ok) throw new Error("Canvas runtime unavailable");
       if (path.endsWith(".wasm")) wasm = await response.arrayBuffer();
