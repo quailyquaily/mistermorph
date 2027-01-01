@@ -67,3 +67,14 @@ Tests: factory test command passes (gofmt clean, go vet ./..., go test ./... —
 Not checked: keep/timeout process tests are Linux-only (macOS/Windows not run; detach logic is platform-neutral by construction); elevated shell path with keep_running has no dedicated test. Limitation: a kept command's pipes are owned by the morph process; output is drained/discarded while morph lives, and a kept command writing after morph exits will fail its next write (schema already tells models to redirect server output). New /tmp entries from test runs were recorded in the build dir's outside list.
 
 Written outside dir: test-run /tmp entries recorded in outside (178-package go test run); no other outside writes besides installs/shared caches.
+
+## factory · review · 2027-01-01 09:36
+head: 318c6f02d04a609065cde529dffdc642976572d8
+verdict: pass
+notes:
+- [P2] tools/builtin/shell_runner.go:233: `keep_running:true` uses `context.WithoutCancel(ctx)`, so a parent context already cancelled before the call still starts the command (then kills it); a probe reproduced this and the subtask recorded the new process PID. The pre-start cancellation check should be preserved so an already-cancelled call does not execute the command.
+- [P2] tools/builtin/shell_runner.go:331: `sleep 0.3 & echo failed; exit 7` with `keep_running:true` and a 60ms timeout stably returns `left_running:true`, `exit_code:-1` and success. The foreground shell has exited but a background child holds the output pipe, so `cmd.Wait()` is still in the 100ms `WaitDelay`; foreground exit should be distinguished from pipe close so the real exit code is kept.
+- [P3] tools/builtin/shell_runner.go:127: after detach, `shellDetachGate.dst` still references the output capture and event callback, and `cmdCtx` keeps parent-context values; a long-running kept command holds these objects until it exits.
+- [P3] tools/builtin/shell_keep_timeout_linux_test.go:1: process-survival and pipe tests cover Linux only; macOS, Windows and the elevated path with `keep_running` were not measured.
+
+Coder (Codex) review on `origin/master...HEAD`: requested behaviour matches the plan — schema-driven camelCase folding (canonical-absent + unambiguous only, canonical wins, ambiguous untouched, `timeoutMs` conversion), configured `DefaultTimeout` rendered for both bash and powershell, kept process and process group survive the timeout with prompt return and continued draining, non-kept timeout kill unchanged, console/subtask left-running handling correct; no `never` paths, config or default timeout values changed. Manager verified a clean worktree at the reviewed head and a clean `origin/master` merge. Tests: factory test command passes (gofmt clean, `go vet ./...`, `go test ./...` — 178 packages ok, 19 with no test files); coder also ran `-race` on the new shell tests and targeted probes for folding/alias ambiguity/ms conversion/input immutability. Installs: none. Outside dir: none.
