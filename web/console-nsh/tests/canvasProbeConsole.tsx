@@ -5,7 +5,10 @@
 // (`morph.fixture.canvas.posted`).
 import { host } from "nsh";
 import { type CanvasSession, watchCanvasSessions } from "../lib/pluginCanvas";
+import { themeState } from "../lib/stores/index.js";
 import "../App";
+
+host.on("morph.fixture.theme", (data) => themeState.setTheme(String((data as { theme: string }).theme)));
 
 const sessions: CanvasSession[] = [];
 

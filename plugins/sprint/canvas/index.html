@@ -12,11 +12,16 @@
     --bad: #b3261e; --bad-bg: #fbe9e7; --ok: #2f7d4f; --ok-bg: #e4f3ea; --user: #7a4bb5; --user-bg: #efe6fa;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-scheme="light"]) {
       --bg: #1b1b1d; --panel: #232326; --card: #2c2c30; --ink: #ececec; --soft: #a3a1a8; --line: #3a3a40;
       --accent: #7aa2f7; --accent-ink: #101014; --accent-bg: #23304d; --warn: #f0b36a; --warn-bg: #3a2c18;
       --bad: #f28b82; --bad-bg: #3b1f1d; --ok: #8fd3a8; --ok-bg: #1d3327; --user: #c5a3f0; --user-bg: #33264a;
     }
+  }
+  :root[data-scheme="dark"] {
+    --bg: #1b1b1d; --panel: #232326; --card: #2c2c30; --ink: #ececec; --soft: #a3a1a8; --line: #3a3a40;
+    --accent: #7aa2f7; --accent-ink: #101014; --accent-bg: #23304d; --warn: #f0b36a; --warn-bg: #3a2c18;
+    --bad: #f28b82; --bad-bg: #3b1f1d; --ok: #8fd3a8; --ok-bg: #1d3327; --user: #c5a3f0; --user-bg: #33264a;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }

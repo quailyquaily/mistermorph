@@ -32,6 +32,7 @@ import {
   openCanvasSession,
   readCanvasContext,
   type Canvas,
+  type CanvasAppearance,
   type CanvasPlayer,
   type CanvasAction,
   type CanvasContext,
@@ -114,7 +115,7 @@ export function PluginCanvasView(props: {
   class?: string;
   style?: { height?: number };
 }) {
-  const canvas = signal<(Canvas & { native?: { source: string; session: CanvasSession } }) | null>(null);
+  const canvas = signal<(Canvas & { session: CanvasSession; native?: { source: string; session: CanvasSession } }) | null>(null);
   const loading = signal(false);
   const err = signal("");
   // Once the initial in-memory `load_html(..., baseUrl)` navigation starts, lock `allowNavigation`
@@ -155,20 +156,24 @@ export function PluginCanvasView(props: {
 
   const path = (suffix: string, plugin: string) => `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`;
 
-  // Each child has its own runtime and no bundled Console theme. Keep the
-  // session and draft intact when the user changes the palette or font size.
-  effect(() => {
-    const native = canvas()?.native;
-    if (!native) return;
+  function currentAppearance(): CanvasAppearance {
     const theme = themeOf(themeState.theme);
     const level = fontSizeState.level;
-    native.session.setAppearance({
+    return {
       id: theme.id,
       scheme: theme.scheme === "dark" ? "dark" : "light",
       fontLevel: level,
       fontScale: fontLevelScale(level),
       cssVars: nshTheme(theme, level, true)!.cssVars,
-    });
+    };
+  }
+
+  // Both native runtimes and sandboxed HTML WebViews run isolated from the Console DOM. Push the
+  // active palette, light/dark scheme and font scale on `init` and live changes without reloading.
+  effect(() => {
+    const active = canvas()?.session;
+    const next = currentAppearance();
+    if (active) active.setAppearance(next);
   });
 
   function clearCrashReset() {
@@ -364,6 +369,7 @@ export function PluginCanvasView(props: {
         if (disposed || seq !== loadSeq) return;
       }
       const active = startSession(endpointRef, plugin, next, beside);
+      active.setAppearance(untracked(currentAppearance));
       session = active;
       if (source) {
         // An invalid export or an exception before ready would leave an empty view.
@@ -383,7 +389,7 @@ export function PluginCanvasView(props: {
       }
       // Sync before mounting either page so `session` already knows the latest topic before `ready`.
       syncAfterLoad(next, besideRev);
-      canvas.set({ ...next, native: source ? { source, session: active } : undefined });
+      canvas.set({ ...next, session: active, native: source ? { source, session: active } : undefined });
     } catch (error) {
       if (!disposed && seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
     } finally {

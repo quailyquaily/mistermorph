@@ -121,3 +121,83 @@ test("a document that cannot be watched is still swept, and nothing is thrown in
   assert.equal(metas[0].attributes.content, "");
   vm.runInNewContext(canvasViewportGuardScript, {});
 });
+
+test("appearance messages mirror Console theme, light/dark scheme and --morph-* tokens onto :root", () => {
+  const attrs = {};
+  const props = {};
+  const style = {
+    colorScheme: "",
+    setProperty(k, v) {
+      props[k] = v;
+    },
+    removeProperty(k) {
+      delete props[k];
+    },
+  };
+  const root = {
+    setAttribute(k, v) {
+      attrs[k] = v;
+    },
+    style,
+  };
+  let onMessage = null;
+  const document = { nodeType: 9, documentElement: root, querySelectorAll: () => [] };
+  vm.runInNewContext(canvasViewportGuardScript, {
+    document,
+    addEventListener(type, fn) {
+      if (type === "message") onMessage = fn;
+    },
+  });
+  assert.equal(typeof onMessage, "function");
+
+  onMessage({
+    data: JSON.stringify({
+      type: "init",
+      appearance: {
+        id: "aojashin",
+        scheme: "light",
+        fontLevel: 2,
+        fontScale: 1,
+        cssVars: {
+          theme: { "text-sm": "14px", "only-light": "1px", "bad;key": "1px" },
+          light: { background: "#f3f7fb", primary: "#39587b", evil: "url(https://evil.invalid)" },
+          dark: { background: "#0f141c", primary: "#cfa35a" },
+        },
+      },
+    }),
+  });
+  assert.deepEqual(attrs, { "data-scheme": "light", "data-theme": "aojashin", "data-font-level": "2" });
+  assert.equal(style.colorScheme, "light");
+  assert.deepEqual(props, {
+    "--morph-text-sm": "14px",
+    "--morph-only-light": "1px",
+    "--morph-background": "#f3f7fb",
+    "--morph-primary": "#39587b",
+    "--morph-font-scale": "1",
+  });
+
+  onMessage({
+    data: JSON.stringify({
+      type: "appearance",
+      appearance: {
+        id: "midnight",
+        scheme: "dark",
+        fontLevel: 4,
+        fontScale: 1.25,
+        cssVars: {
+          theme: { "text-sm": "16px" },
+          light: { background: "#f3f7fb" },
+          dark: { background: "#0f141c", primary: "#cfa35a" },
+        },
+      },
+    }),
+  });
+  assert.deepEqual(attrs, { "data-scheme": "dark", "data-theme": "midnight", "data-font-level": "4" });
+  assert.equal(style.colorScheme, "dark");
+  assert.deepEqual(props, {
+    "--morph-text-sm": "16px",
+    "--morph-background": "#0f141c",
+    "--morph-primary": "#cfa35a",
+    "--morph-font-scale": "1.25",
+  });
+});

@@ -13,9 +13,10 @@
 //     {"type":"open_session","session":"…"}   open this session in the Console
 //     {"action":"<name>","args":{…},"req_id"?:…} ask for one of the declared actions
 //   Console → page, as JSON in a `message` event on `window`:
-//     {"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true,"can_open_session":true}
+//     {"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true,"can_open_session":true,"appearance"?:{…}}
 //                                             ("chat" is false for a page open on its own, where
 //                                             an action that runs as a task is refused)
+//     {"type":"appearance","appearance":{id,scheme,fontLevel,fontScale,cssVars}}
 //     {"type":"state","state":…}
 //     {"type":"sessions","sessions":{key:"running"|"waiting"|"done"|"error"|"idle"}}
 //     {"type":"action","action":"<name>","ok":true,"task_id":…,"session":…,"req_id"?:…}
@@ -739,6 +740,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   let ready = false;
   let embeddedMedia = "";
   let appearance: CanvasAppearance | undefined;
+  let appearanceJSON = "";
   // The page said `ready` while the context of the chat it is beside was still being read: its
   // `init` waits for that read, so it never opens with the context of the chat before.
   let initWaiting = false;
@@ -943,7 +945,10 @@ export function openCanvasSession(options: CanvasSessionOptions) {
 
   const session = {
     setAppearance(next: CanvasAppearance) {
-      if (closed || canvas.type !== "native") return;
+      if (closed) return;
+      const encoded = JSON.stringify(next);
+      if (encoded === appearanceJSON) return;
+      appearanceJSON = encoded;
       appearance = next;
       if (ready) send({ type: "appearance", appearance });
     },

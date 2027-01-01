@@ -252,19 +252,24 @@ test("native media uses only exact approved origins or embedded media and stops 
   expect(players.length).toBe(4);
 });
 
-test("Native Canvas sends the latest appearance on ready and changes it without restarting the page", () => {
-  const { live, posted } = session({ canvas: normalizeCanvas({ ...CANVAS, type: "native" }) });
-  const light = { id: "aojashin", scheme: "light" as const, fontLevel: 2, fontScale: 1, cssVars: {} };
-  const dark = { ...light, id: "midnight", scheme: "dark" as const, fontLevel: 5, fontScale: 1.5 };
-  live.setAppearance(light);
-  expect(posted.length).toBe(0);
-  live.receive('{"type":"ready"}');
-  expect(posted[0].appearance).toEqual(light);
-  live.setAppearance(dark);
-  expect(posted[1]).toEqual({ type: "appearance", appearance: dark });
-  live.close();
-  live.setAppearance(light);
-  expect(posted.length).toBe(2);
+test("Native and HTML WebView Canvas sessions send appearance on ready, deduplicate identical updates, and stream changes without restarting", () => {
+  for (const type of ["native", "html"] as const) {
+    const { live, posted } = session({ canvas: normalizeCanvas({ ...CANVAS, type }) });
+    const light = { id: "aojashin", scheme: "light" as const, fontLevel: 2, fontScale: 1, cssVars: {} };
+    const dark = { ...light, id: "midnight", scheme: "dark" as const, fontLevel: 5, fontScale: 1.5 };
+    live.setAppearance(light);
+    expect(posted.length).toBe(0);
+    live.receive('{"type":"ready"}');
+    expect(posted[0].appearance).toEqual(light);
+    // Identical appearance does not emit a redundant message.
+    live.setAppearance({ ...light });
+    expect(posted.length).toBe(1);
+    live.setAppearance(dark);
+    expect(posted[1]).toEqual({ type: "appearance", appearance: dark });
+    live.close();
+    live.setAppearance(light);
+    expect(posted.length).toBe(2);
+  }
 });
 
 // A plugin that declares the "workspace" capability, and the contexts an agent reads for it.
@@ -3360,4 +3365,31 @@ test("a JS entry action posts to the agent from the Settings preview and from th
   await app.waitUntil(() => Boolean(answer("workbench-task")));
   expect(answer("workbench-task")).toEqual({ type: "action", action: "ask_agent", ok: false, code: "no_topic", req_id: "workbench-task" });
   expect(actionCalls.length).toBe(2);
+});
+
+test("HTML WebView Canvas receives the active Console theme and light/dark scheme on init and live theme changes without reloading", async () => {
+  const { app, calls } = await openConsole({
+    location: "/e/default/plugins/workbench",
+    canvasProbe: true,
+    api: {
+      "GET /settings/plugins": plugins(plugin("workbench", "Workbench", { canvas: { entry: "canvas/index.html", title: "Workbench", surface: "both" } })),
+      "GET /settings/plugins/canvas": { body: { ...CANVAS, id: "workbench", name: "Workbench", surface: "both" } },
+      "GET /settings/plugins/canvas/state": { body: { state: CANVAS.state, state_revision: CANVAS.state_revision } },
+    },
+  });
+  await app.waitFor("id:plugin-canvas-web");
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "init"));
+  const initMsg = canvasPosts(app).find((m) => m.type === "init")!;
+  expect(initMsg.appearance?.scheme).toBe("light");
+  expect(typeof initMsg.appearance?.id).toBe("string");
+  expect(typeof initMsg.appearance?.cssVars?.light?.background).toBe("string");
+
+  const loadsBefore = calls.filter((c) => c.path === "/settings/plugins/canvas").length;
+  await app.host.send("morph.fixture.theme", { theme: "midnight" });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "appearance" && m.appearance?.id === "midnight"));
+  const changed = canvasPosts(app).find((m) => m.type === "appearance" && m.appearance?.id === "midnight")!;
+  expect(changed.appearance.scheme).toBe("dark");
+  expect(typeof changed.appearance.cssVars?.dark?.background).toBe("string");
+  expect(calls.filter((c) => c.path === "/settings/plugins/canvas").length).toBe(loadsBefore);
 });

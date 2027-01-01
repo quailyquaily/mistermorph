@@ -48,6 +48,74 @@ export const canvasViewportGuardScript = `(function () {
     var metas = root.querySelectorAll("meta");
     for (var i = 0; i < metas.length; i++) fix(metas[i]);
   }
+  var appliedVars = [];
+  function safeKey(k) { return typeof k === "string" && /^[a-z0-9-]+$/i.test(k); }
+  function safeVal(v) {
+    if (typeof v === "number") return isFinite(v) ? String(v) : "";
+    if (typeof v !== "string") return "";
+    if (/[;{}\\r\\n]|url\\s*\\(/i.test(v)) return "";
+    return v.trim();
+  }
+  function applyAppearance(next) {
+    if (!next || typeof next !== "object") return;
+    var scheme = next.scheme === "dark" ? "dark" : next.scheme === "light" ? "light" : "";
+    if (!scheme) return;
+    var root = typeof document !== "undefined" && document ? document.documentElement : null;
+    if (!root) return;
+    if (typeof root.setAttribute === "function") {
+      root.setAttribute("data-scheme", scheme);
+      if (typeof next.id === "string" && /^[a-z0-9_.-]{1,64}$/i.test(next.id)) {
+        root.setAttribute("data-theme", next.id);
+      }
+      if (typeof next.fontLevel === "number" && isFinite(next.fontLevel)) {
+        root.setAttribute("data-font-level", String(next.fontLevel));
+      }
+    }
+    var style = root.style;
+    if (!style) return;
+    style.colorScheme = scheme;
+    if (typeof style.setProperty !== "function" || typeof style.removeProperty !== "function") return;
+    var merged = Object.create(null);
+    var vars = next.cssVars;
+    if (vars && typeof vars === "object") {
+      var groups = [vars.theme, vars[scheme]];
+      for (var g = 0; g < groups.length; g++) {
+        var group = groups[g];
+        if (!group || typeof group !== "object") continue;
+        var keys = Object.keys(group);
+        for (var i = 0; i < keys.length; i++) {
+          var k = keys[i];
+          if (!safeKey(k)) continue;
+          var val = safeVal(group[k]);
+          if (val) merged[k] = val;
+        }
+      }
+    }
+    if (typeof next.fontScale === "number" && isFinite(next.fontScale)) {
+      merged["font-scale"] = String(next.fontScale);
+    }
+    for (var r = 0; r < appliedVars.length; r++) {
+      if (!(appliedVars[r] in merged)) style.removeProperty("--morph-" + appliedVars[r]);
+    }
+    var nextKeys = Object.keys(merged);
+    for (var n = 0; n < nextKeys.length; n++) {
+      style.setProperty("--morph-" + nextKeys[n], merged[nextKeys[n]]);
+    }
+    appliedVars = nextKeys;
+  }
+  try {
+    if (typeof addEventListener === "function") {
+      addEventListener("message", function (event) {
+        try {
+          var raw = event && event.data;
+          var msg = typeof raw === "string" ? JSON.parse(raw) : raw;
+          if (msg && (msg.type === "init" || msg.type === "appearance") && msg.appearance) {
+            applyAppearance(msg.appearance);
+          }
+        } catch (e) {}
+      });
+    }
+  } catch (e) {}
   try {
     sweep(document);
     if (typeof MutationObserver !== "function") return;
