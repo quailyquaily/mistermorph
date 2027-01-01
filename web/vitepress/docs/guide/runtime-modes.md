@@ -117,7 +117,7 @@ The sign-in (also in Console, **Settings › Channels › WeChat**) saves the bo
 
 ## WeCom Assistant (Console-managed)
 
-Paired private Enterprise WeChat (WeCom) assistant connecting outbound over TLS WebSocket to WeCom's Intelligent Robot endpoint. Managed inside Console (`console.managed_runtimes: ["wecom"]` or paired from Settings › Channels › WeCom). See [`docs/channels/wecom.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/wecom.md).
+Paired private Enterprise WeChat (WeCom) assistant connecting outbound over TLS WebSocket to WeCom's Intelligent Robot endpoint. Managed inside Console (`console.managed_runtimes: ["wecom"]` or paired from Settings › Channels › WeCom). The socket is held by the built-in `channel-wecom` JavaScript channel plugin; pairing, authorization and delivery stay in the Go host, and the settings are still `wecom.*`. See [`docs/channels/wecom.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/wecom.md).
 
 ## WhatsApp Agent (`morph whatsapp`)
 

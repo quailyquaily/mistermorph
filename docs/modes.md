@@ -65,7 +65,7 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 ## WeCom
 
 - Runtime: managed inside Console (`console.managed_runtimes: ["wecom"]` or paired from Console Channels UI)
-- Purpose: Enterprise WeChat (WeCom) Intelligent Robot outbound TLS WebSocket assistant (1:1 owner chat).
+- Purpose: Enterprise WeChat (WeCom) Intelligent Robot outbound TLS WebSocket assistant (1:1 owner chat). The socket is held by the built-in `channel-wecom` JavaScript channel plugin; pairing, authorization and delivery stay in the Go host.
 - Docs: [channels/wecom.md](./channels/wecom.md)
 
 ## WhatsApp

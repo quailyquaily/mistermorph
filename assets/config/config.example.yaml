@@ -1078,7 +1078,8 @@ mixin:
   serve_listen: ""
 
 # WeCom Intelligent Robot (private paired Console channel).
-# Add "wecom" to console.managed_runtimes to connect.
+# Add "wecom" to console.managed_runtimes to connect. The socket is held by the built-in
+# channel-wecom plugin, which has no settings of its own: these keys are the channel's settings.
 wecom:
   # Dedicated Intelligent Robot Bot ID (or MISTER_MORPH_WECOM_BOT_ID).
   bot_id: ""

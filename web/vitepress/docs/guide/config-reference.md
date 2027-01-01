@@ -348,6 +348,8 @@ WeChat is the built-in `channel-wechat` plugin; its bot is plugin config (`bot_t
 - `wecom.bot_secret`
 - `wecom.confirmed_chat`
 
+The built-in `channel-wecom` plugin that holds the socket has no settings of its own.
+
 ## WhatsApp
 
 WhatsApp is the built-in `channel-whatsapp` plugin; its API key is plugin config (`api_token`). These keys from the Go runtime it replaced are still read (`whatsapp.api_token` only when the plugin has no key of its own):
