@@ -2,15 +2,18 @@ package builtin
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
@@ -18,6 +21,10 @@ import (
 )
 
 const maxPagedReadLines = 2000
+
+// readFileSniffBytes is how much of the start of a file read_file looks at to tell text from
+// binary content before it returns anything.
+const readFileSniffBytes = 8 * 1024
 
 type ReadFileTool struct {
 	MaxBytes  int64
@@ -121,22 +128,96 @@ func (t *ReadFileTool) Execute(ctx context.Context, params map[string]any) (stri
 	return t.readUnpaged(path)
 }
 
+// openTextFile opens path for reading as text. It reads the start of the file first and refuses
+// binary content (see sniffBinaryKind) with an error that says what the file is and what to use
+// in its place, so that no binary bytes reach the caller. The reader it returns yields the whole
+// file from its first byte.
+func openTextFile(path string) (*os.File, io.Reader, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	prefix := make([]byte, readFileSniffBytes)
+	n, err := io.ReadFull(f, prefix)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	prefix = prefix[:n]
+	if kind, binary := sniffBinaryKind(prefix); binary {
+		size := ""
+		if info, statErr := f.Stat(); statErr == nil && info.Mode().IsRegular() {
+			size = fmt.Sprintf(", %d bytes", info.Size())
+		}
+		_ = f.Close()
+		return nil, nil, fmt.Errorf(
+			"read_file refused %q: it is not a text file (detected %s%s), and none of its content was returned. For an image, use the image or attachment tools; for other binary data, inspect it with bash (for example file, xxd, or strings)",
+			path, kind, size,
+		)
+	}
+	return f, io.MultiReader(bytes.NewReader(prefix), f), nil
+}
+
+// sniffBinaryKind reports whether prefix, the first bytes of a file, is binary content, and names
+// what it found: a media type such as "image/png" when the content carries a known signature, or
+// "binary". Content is binary when it holds a NUL byte, or when it is of a type that is not text
+// and does not read as text either. The second test keeps text that happens to begin like a
+// signature ("BM", "ID3", "%!PS-Adobe-") readable. The file name plays no part.
+func sniffBinaryKind(prefix []byte) (string, bool) {
+	if len(prefix) == 0 {
+		return "", false
+	}
+	kind := http.DetectContentType(prefix)
+	if i := strings.IndexByte(kind, ';'); i >= 0 {
+		kind = kind[:i]
+	}
+	if kind == "application/octet-stream" {
+		kind = "binary"
+	}
+	isText := strings.HasPrefix(kind, "text/")
+	if bytes.IndexByte(prefix, 0) >= 0 {
+		if isText {
+			kind = "binary"
+		}
+		return kind, true
+	}
+	if isText || looksLikeText(prefix) {
+		return "", false
+	}
+	return kind, true
+}
+
+// looksLikeText reports whether b is UTF-8 text (its last rune may be cut short) without control
+// characters other than the white space ones and ESC.
+func looksLikeText(b []byte) bool {
+	b = trimUTF8Tail(b)
+	if !utf8.Valid(b) {
+		return false
+	}
+	for _, c := range b {
+		if c < 0x20 && c != '\t' && c != '\n' && c != '\v' && c != '\f' && c != '\r' && c != 0x1b {
+			return false
+		}
+	}
+	return true
+}
+
 func (t *ReadFileTool) readUnpaged(path string) (string, error) {
+	f, src, err := openTextFile(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
 	if t.MaxBytes <= 0 {
-		data, err := os.ReadFile(path)
+		data, err := io.ReadAll(src)
 		if err != nil {
 			return "", err
 		}
 		return string(data), nil
 	}
 
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-
-	data, err := io.ReadAll(io.LimitReader(f, t.MaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(src, t.MaxBytes+1))
 	if err != nil {
 		return "", err
 	}
@@ -147,7 +228,7 @@ func (t *ReadFileTool) readUnpaged(path string) (string, error) {
 	totalBytes := int64(len(data))
 	if info, statErr := f.Stat(); statErr == nil && info.Mode().IsRegular() && info.Size() >= totalBytes {
 		totalBytes = info.Size()
-	} else if rest, copyErr := io.Copy(io.Discard, f); copyErr == nil {
+	} else if rest, copyErr := io.Copy(io.Discard, src); copyErr == nil {
 		totalBytes += rest
 	}
 
@@ -164,7 +245,8 @@ type pagedReadLine struct {
 }
 
 func (t *ReadFileTool) readPaged(path string, startLine, effectiveEnd int) (string, error) {
-	f, err := os.Open(path)
+	// The start of the file is checked whatever page is asked for.
+	f, src, err := openTextFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -175,7 +257,7 @@ func (t *ReadFileTool) readPaged(path string, startLine, effectiveEnd int) (stri
 		maxLineKeep = t.MaxBytes
 	}
 
-	reader := bufio.NewReaderSize(f, 32*1024)
+	reader := bufio.NewReaderSize(src, 32*1024)
 	var selected []pagedReadLine
 	var collectedBytes int64
 	totalLines := 0

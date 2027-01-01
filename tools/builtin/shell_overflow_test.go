@@ -88,10 +88,12 @@ func TestShellStreamCapture_HeadTailSplitSpillAndReuse(t *testing.T) {
 		t.Fatal("expected truncated = true")
 	}
 
-	wantHead := full[:60]
-	wantTail := full[len(full)-140:]
-	elidedBytes := len(full) - len(wantHead) - len(wantTail) // 650
-	elidedLines := strings.Count(full[60:len(full)-140], "\n")
+	// The 60-byte head is cut back to the end of its third line, and the 140-byte tail starts
+	// after the 4 bytes that end a line it holds only part of.
+	wantHead := full[:51]
+	wantTail := full[len(full)-136:]
+	elidedBytes := len(full) - len(wantHead) - len(wantTail) // 663
+	elidedLines := strings.Count(full[51:len(full)-136], "\n")
 
 	if !strings.HasPrefix(out1, wantHead) {
 		t.Fatalf("output missing expected 30%% head %q:\n%q", wantHead, out1)
@@ -502,4 +504,280 @@ func TestBashTool_TruncatedObservationAndSubtaskRoundTrip(t *testing.T) {
 			t.Fatalf("subtask stderr = %q", parsed.Stderr)
 		}
 	})
+}
+
+func TestFoldCarriageReturns(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "empty", in: "", want: ""},
+		{name: "no_carriage_return", in: "one\ntwo\n", want: "one\ntwo\n"},
+		{name: "overwrite", in: "a\rb\n", want: "b\n"},
+		{name: "progress_bar", in: "10%\r20%\r100%", want: "100%"},
+		{name: "progress_then_lines", in: "start\n10%\r20%\r100%\ndone\n", want: "start\n100%\ndone\n"},
+		{name: "crlf_kept", in: "one\r\ntwo\r\n", want: "one\r\ntwo\r\n"},
+		{name: "crlf_after_progress", in: "10%\r100%\r\nnext\r\n", want: "100%\r\nnext\r\n"},
+		{name: "trailing_carriage_return", in: "10%\r20%\r", want: "20%\r"},
+		{name: "repeated_carriage_returns", in: "a\r\rb\n", want: "b\n"},
+		{name: "leading_carriage_return", in: "\rready\n", want: "ready\n"},
+		{name: "only_line_breaks", in: "\r\n\r\n", want: "\r\n\r\n"},
+		{name: "shorter_overwrite_replaces_whole_segment", in: "abcdef\rxy\n", want: "xy\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := string(foldCarriageReturns([]byte(tc.in))); got != tc.want {
+				t.Fatalf("foldCarriageReturns(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestShellStreamCapture_FoldsCarriageReturnsWithinBudget(t *testing.T) {
+	cacheDir := t.TempDir()
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "overwrite", in: "a\rb\n", want: "b\n"},
+		{name: "progress", in: "fetching\n10%\r20%\r100%\ndone\n", want: "fetching\n100%\ndone\n"},
+		{name: "crlf_untouched", in: "one\r\ntwo\r\n", want: "one\r\ntwo\r\n"},
+		{name: "plain_untouched", in: "  one \n\n\ttwo", want: "  one \n\n\ttwo"},
+		// Head budget is 30: the carriage returns are on both sides of the head/tail seam.
+		{name: "across_head_and_tail", in: strings.Repeat("0123456789\r", 5) + "end\n", want: "end\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cap := newShellStreamCapture(shellCaptureConfig{
+				ToolName:     "bash",
+				StreamName:   "stdout",
+				Budget:       100,
+				FileCacheDir: cacheDir,
+			})
+			defer cap.Close()
+			for i := 0; i < len(tc.in); i += 3 {
+				_, _ = cap.Write([]byte(tc.in[i:min(i+3, len(tc.in))]))
+			}
+			got, truncated := cap.Finalize()
+			if truncated {
+				t.Fatal("truncated = true for output within budget")
+			}
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, shellOverflowSubdir)); !os.IsNotExist(err) {
+		t.Fatalf("expected no overflow dir when <= budget, stat err = %v", err)
+	}
+}
+
+var shellElisionMarkerRE = regexp.MustCompile(
+	`\n\n\.\.\. \[(\d+) bytes \((\d+) lines\) elided from middle; only first (\d+) and last (\d+) bytes shown\.(?: Full output \((\d+) lines, (\d+) bytes\) saved to (\S+)\.)?[^\n]*\] \.\.\.\n\n`,
+)
+
+// splitShellElision takes a truncated inline result apart: the kept head, the kept tail, and the
+// numbers of its marker (elided bytes, elided lines, head bytes, tail bytes).
+func splitShellElision(t *testing.T, out string) (head, tail string, nums [4]int, m []string) {
+	t.Helper()
+	loc := shellElisionMarkerRE.FindStringSubmatchIndex(out)
+	if loc == nil {
+		t.Fatalf("no elision marker in %q", out)
+	}
+	m = shellElisionMarkerRE.FindStringSubmatch(out)
+	for i := range nums {
+		if _, err := fmt.Sscanf(m[i+1], "%d", &nums[i]); err != nil {
+			t.Fatalf("marker number %q: %v", m[i+1], err)
+		}
+	}
+	return out[:loc[0]], out[loc[1]:], nums, m
+}
+
+func TestShellStreamCapture_TruncatedCutsAtLineBoundaries(t *testing.T) {
+	var sb strings.Builder
+	for i := 1; i <= 120; i++ {
+		// Lines of different lengths, so that the budgets do not end on a line break by chance.
+		fmt.Fprintf(&sb, "row %03d %s\n", i, strings.Repeat("x", i%13))
+	}
+	full := sb.String()
+
+	for budget := 200; budget <= 230; budget++ {
+		t.Run(fmt.Sprintf("budget_%d", budget), func(t *testing.T) {
+			cap := newShellStreamCapture(shellCaptureConfig{ToolName: "bash", StreamName: "stdout", Budget: budget})
+			for i := 0; i < len(full); i += 11 {
+				_, _ = cap.Write([]byte(full[i:min(i+11, len(full))]))
+			}
+			out, truncated := cap.Finalize()
+			if !truncated {
+				t.Fatal("expected truncated = true")
+			}
+			head, tail, nums, _ := splitShellElision(t, out)
+			elidedBytes, elidedLines, headLen, tailLen := nums[0], nums[1], nums[2], nums[3]
+
+			if head == "" || tail == "" {
+				t.Fatalf("a side is empty: head %q, tail %q", head, tail)
+			}
+			if !strings.HasPrefix(full, head) || !strings.HasSuffix(head, "\n") {
+				t.Fatalf("head is not whole lines from the start of the output: %q", head)
+			}
+			if !strings.HasSuffix(full, tail) {
+				t.Fatalf("tail is not the end of the output: %q", tail)
+			}
+			if before := full[:len(full)-len(tail)]; !strings.HasSuffix(before, "\n") {
+				t.Fatalf("tail does not start at the start of a line: %q", tail)
+			}
+			headBudget := int(float64(budget) * 0.30)
+			if len(head) > headBudget || len(tail) > budget-headBudget {
+				t.Fatalf("kept more than the budget: head %d of %d, tail %d of %d", len(head), headBudget, len(tail), budget-headBudget)
+			}
+			if headLen != len(head) || tailLen != len(tail) {
+				t.Fatalf("marker says first %d and last %d bytes, kept %d and %d", headLen, tailLen, len(head), len(tail))
+			}
+			if headLen+elidedBytes+tailLen != len(full) {
+				t.Fatalf("bytes do not add up: %d + %d + %d != %d", headLen, elidedBytes, tailLen, len(full))
+			}
+			middle := full[len(head) : len(full)-len(tail)]
+			if elidedLines != strings.Count(middle, "\n") {
+				t.Fatalf("marker says %d lines elided, the middle holds %d", elidedLines, strings.Count(middle, "\n"))
+			}
+			if got := strings.Count(head, "\n") + elidedLines + strings.Count(tail, "\n"); got != 120 {
+				t.Fatalf("lines do not add up: %d, want 120", got)
+			}
+		})
+	}
+}
+
+func TestShellStreamCapture_TruncatedKeepsSidesWithoutLineBreaks(t *testing.T) {
+	cases := []struct {
+		name     string
+		in       string
+		wantHead string
+		wantTail string
+	}{
+		{
+			// Neither side holds a line break: both stay as they were cut.
+			name:     "no_line_breaks",
+			in:       strings.Repeat("abcdefghij", 30),
+			wantHead: strings.Repeat("abcdefghij", 3),
+			wantTail: strings.Repeat("abcdefghij", 7),
+		},
+		{
+			// The only line break of the tail is its last byte: moving past it would empty the tail.
+			name:     "tail_ends_with_its_only_line_break",
+			in:       strings.Repeat("abcdefghij", 30) + "\n",
+			wantHead: strings.Repeat("abcdefghij", 3),
+			wantTail: strings.Repeat("abcdefghij", 7)[1:] + "\n",
+		},
+		{
+			name:     "head_line_break_only",
+			in:       "first\n" + strings.Repeat("abcdefghij", 30),
+			wantHead: "first\n",
+			wantTail: strings.Repeat("abcdefghij", 7),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cap := newShellStreamCapture(shellCaptureConfig{ToolName: "bash", StreamName: "stdout", Budget: 100})
+			_, _ = cap.Write([]byte(tc.in))
+			out, truncated := cap.Finalize()
+			if !truncated {
+				t.Fatal("expected truncated = true")
+			}
+			head, tail, nums, _ := splitShellElision(t, out)
+			if head != tc.wantHead {
+				t.Fatalf("head = %q, want %q", head, tc.wantHead)
+			}
+			if tail != tc.wantTail {
+				t.Fatalf("tail = %q, want %q", tail, tc.wantTail)
+			}
+			if nums[2] != len(head) || nums[3] != len(tail) || nums[0]+nums[2]+nums[3] != len(tc.in) {
+				t.Fatalf("marker numbers %v do not match head %d, tail %d, total %d", nums, len(head), len(tail), len(tc.in))
+			}
+		})
+	}
+}
+
+func TestShellStreamCapture_TruncatedFoldsInlineAndSpillsRaw(t *testing.T) {
+	cacheDir := t.TempDir()
+
+	var sb strings.Builder
+	sb.WriteString("download started\n")
+	for i := 1; i <= 100; i++ {
+		fmt.Fprintf(&sb, "%3d%%\r", i)
+	}
+	sb.WriteString("download done\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&sb, "unpack %02d\n", i)
+		fmt.Fprintf(&sb, "step %02d: 0%%\rstep %02d: 50%%\rstep %02d: ok\r\n", i, i, i)
+	}
+	full := sb.String()
+	totalLines := strings.Count(full, "\n")
+
+	cap := newShellStreamCapture(shellCaptureConfig{
+		ToolName:     "bash",
+		StreamName:   "stdout",
+		Budget:       400, // head 120, tail 280
+		FileCacheDir: cacheDir,
+	})
+	for i := 0; i < len(full); i += 17 {
+		_, _ = cap.Write([]byte(full[i:min(i+17, len(full))]))
+	}
+	out, truncated := cap.Finalize()
+	if !truncated {
+		t.Fatal("expected truncated = true")
+	}
+	head, tail, nums, m := splitShellElision(t, out)
+	elidedBytes, elidedLines, headLen, tailLen := nums[0], nums[1], nums[2], nums[3]
+
+	// The head is cut back to the one line break it holds: the progress line after it is dropped,
+	// not shown half-way.
+	if head != "download started\n" {
+		t.Fatalf("head = %q", head)
+	}
+	if headLen != len(head) {
+		t.Fatalf("marker says first %d bytes, head is %d", headLen, len(head))
+	}
+
+	// The tail covers tailLen raw bytes from a line start; what is shown is those lines folded.
+	if tailLen <= 0 || tailLen > 280 {
+		t.Fatalf("tail covers %d raw bytes, want 1..280", tailLen)
+	}
+	rawTail := full[len(full)-tailLen:]
+	if !strings.HasSuffix(full[:len(full)-tailLen], "\n") {
+		t.Fatalf("raw tail does not start at the start of a line: %q", rawTail)
+	}
+	if want := string(foldCarriageReturns([]byte(rawTail))); tail != want {
+		t.Fatalf("tail = %q, want the raw tail folded %q", tail, want)
+	}
+	if !strings.HasSuffix(tail, "unpack 40\nstep 40: ok\r\n") {
+		t.Fatalf("tail does not end with the folded last lines: %q", tail)
+	}
+	if strings.Contains(tail, "50%") || strings.Contains(head, "%") {
+		t.Fatalf("overwritten progress text is shown: head %q, tail %q", head, tail)
+	}
+
+	// The marker counts raw output.
+	if headLen+elidedBytes+tailLen != len(full) {
+		t.Fatalf("bytes do not add up: %d + %d + %d != %d", headLen, elidedBytes, tailLen, len(full))
+	}
+	if got := strings.Count(head, "\n") + elidedLines + strings.Count(rawTail, "\n"); got != totalLines {
+		t.Fatalf("lines do not add up: %d, want %d", got, totalLines)
+	}
+	if m[5] != fmt.Sprint(totalLines) || m[6] != fmt.Sprint(len(full)) {
+		t.Fatalf("marker totals = %s lines, %s bytes; want %d lines, %d bytes", m[5], m[6], totalLines, len(full))
+	}
+
+	// The archive is the raw output, carriage returns and all.
+	if !strings.HasPrefix(m[7], "file_cache_dir/"+shellOverflowSubdir+"/") {
+		t.Fatalf("spill alias = %q", m[7])
+	}
+	disk, err := os.ReadFile(filepath.Join(cacheDir, strings.TrimPrefix(m[7], "file_cache_dir/")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(disk) != full {
+		t.Fatalf("spill file is not the raw output: %d bytes, want %d", len(disk), len(full))
+	}
 }
