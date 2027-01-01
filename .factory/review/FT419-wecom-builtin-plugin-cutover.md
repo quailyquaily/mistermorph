@@ -1,6 +1,6 @@
 ---
 branch: factory/FT419-wecom-builtin-plugin-cutover
-round: 2
+round: 3
 ---
 # WeCom 4/4 — Switch Console to built-in channel-wecom and retire the Go transport
 
@@ -96,3 +96,29 @@ notes:
 - [P3] web/console-nsh/tests/chat-detail-panel.test.tsx:866 and web/console-nsh/tests/chat-escape-stop.test.tsx:351 fail identically on HEAD and on unmodified base (round 1 and round 2 verification); pre-existing, not caused by this branch. Console sources unchanged in round 2, so nsh was not rerun this round.
 
 Review ran the factory test (`gofmt` clean, `go vet`, `go test ./...`: 179 packages pass, 0 fail), `internal/wecomjs/parity.sh` (pass), and the new round-2 scenario/real-socket tests (pass on HEAD; verified failing against round-1 code 246a63318 via overlay). Round-1 P1 close-wait, P2 displaced-event ordering and P3 docs wording are fixed on their main paths; the two P1s above are the remaining cases of the same invariant, reproduced with local real WebSockets (slow handshake; delayed close on runtime restart) plus a stuck-close bridge probe reaching transport_unavailable and recovering on reconnect (~36s). Cross-version revoke check passed: binding revoked at HEAD is not restored when origin/master code reads the same state. Branch merges cleanly with origin/master (merge-tree clean); never paths unchanged; worktree clean, no commits by the reviewer. No installs beyond throwaway-HOME caches under the run tmp dir. No live WeCom bot contacted; all 16 real-bot checklist items remain pending.
+
+## factory · plan · 2027-01-02 00:21
+
+Save as the round-2 plan except for the replan below (fix round 3; this replaces part of the round-2 design, the rest holds).
+
+Root cause: the one-active-connection invariant was only tracked for sockets released after serving. Two other lifetimes escaped it: (a) a dial still in flight when JS gave up after ACK_BUDGET_MS (5s) while the Go host dial runs up to 20s, and (b) a Go-host socket whose close was in flight after cancelCallScope removed it from h.conns, so Host.Close() missed it. Tracking must cover a socket from dial-start until close-completion (or dial known-failed), in both layers.
+
+Updated design: JS transport — a dial given up after timeout or at stop() stays counted until it fails or its late-opened socket is closed unused; the next dial waits for that (released() covers pending dials and closing sockets), bounded fail-closed at CLOSE_BUDGET_MS (30s) with run() rejecting and dialling nothing; stop() ends every wait at once and dial() refuses once stopped (P2). Go host — a session stays in h.conns until its connection is gone on every path; cancelCallScope closes first and forgets after; in-flight dials are counted and closeSockets() loops until no session and no dial is left, waiting for closes in flight elsewhere; round-2 read-failed-immediate-release and queued-frames-before-done behaviour unchanged. Docs P3: 30s clock starts at the next dial attempt (after displaced/credentials_rejected, at Reconnect). Checking: factory test (gofmt/vet/go test ./...), parity.sh, new slow-handshake / delayed-close-on-cancel / stop-at-once tests failing on pre-fix code; no Console changes this round.
+
+Decisions: a dial that never settles fails closed after 30s rather than waiting forever (with the real host a dial ends within 20s, so black-holed redial cadence becomes about 20s instead of about 6s); separate error text for the dial case; 30s clock start documented rather than moved.
+
+
+## factory · 2027-01-02 00:21
+Fix round 3 built on `factory/FT419-wecom-builtin-plugin-cutover` (commits 479669686, a97e5b36d), pushed.
+
+What changed: fixed both review P1s by reworking socket lifetime tracking in both layers so a socket counts from dial-start until close-completion (or known dial failure). JS transport: a dial given up after 5s or at stop() stays counted until it fails or the socket it opened late is closed unused; released() waits for pending dials and closing sockets within the same 30s budget, past which run() rejects (`WeCom dial did not end`) and dials nothing; dial() refuses once stopped (P2 stop-right-after-run). Go host: a session stays in h.conns until its connection is gone on every path (cancelCallScope closes first, forgets after), in-flight dials are counted with the connection put in the table first, and a new closeSockets() loops until no session/dial remains and waits for closes in flight elsewhere, so Host.Close() cannot return while a socket it owns is still closing; round-2 behaviour (read-failed released at once, queued frames delivered before done) untouched. Docs P3: docs/channels/wecom.md and both READMEs say the 30s starts at the next dial attempt, which after displaced/credentials_rejected is at Reconnect.
+
+Decisions beyond the plan: a dial that never settles fails closed after the 30s budget rather than being waited on forever — with the real host a dial ends within 20s, so on a black-holed network redial cadence becomes about 20s instead of about 6s; separate error text for the dial case (nothing matches on the message); 30s clock start documented rather than moved. No Console sources touched.
+
+Installs: none beyond what the repository pins (Go 1.27.5 toolchain/modules fetched into a throwaway HOME under the run tmp dir).
+
+Verification: coder ran the factory test (gofmt clean, go vet, go test ./... exit 0, 180 packages), internal/wecomjs/parity.sh ok, -race -count=3 on socket/session tests. New tests fail against pre-fix code and pass now: slow_dial harness scenario, stop_is_prompt at-once case, TestWeComTransportWaitsForASlowHandshakeBeforeItDials (real socket, 6.4s handshake), TestJSHostCloseWaitsForASocketACancelledCallIsClosing and TestJSHostCloseWaitsForADialInFlight. Manager re-ran the full factory test (gofmt clean, go vet, go test ./... exit 0, throwaway HOME under the run tmp dir, GOTOOLCHAIN=go1.27.5); never paths untouched; commits only for this item on top of the round-2 head, origin/master already ancestor.
+
+Not checked: no live WeCom bot contacted — all 16 real-bot checklist items remain pending; window where a dial succeeds at the very moment the host is closed has no deterministic test (in-flight dial test passes on old code too, guards hang/leftover); reviewer's 16-restart repro not re-run as such (cancelled-call test covers the path); 7s slow-handshake real-socket test not run under -race or repeated; Console suite not rerun (no Console changes); rollback to previous binary still not run end to end.
+
+Outside the worktree/TMPDIR: coder appended one line to its memory note under ~/.claude/projects (ft419-wecom-builtin-cutover.md); harness wrote background task output under /tmp/claude-995/.../tasks/. Manager /tmp diff around coder+verify was empty apart from that (recorded paths in dir/outside). Written outside dir: see previous line.
