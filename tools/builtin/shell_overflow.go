@@ -343,13 +343,22 @@ func (c *shellStreamCapture) Finalize() (string, bool) {
 			raw = append(raw, c.head...)
 			raw = append(raw, tail...)
 		}
-		return string(bytes.ToValidUTF8(raw, []byte("\n[non-utf8 output]\n"))), false
+		return shellInlineText(raw), false
 	}
 
 	aliasPath := c.finalizeSpill()
 
+	// The kept head ends at the end of a line and the kept tail starts at the start of one, where
+	// they hold a line break to cut at. The counts in the marker are of the raw output: the bytes
+	// the head and the tail cover, before carriage returns are folded, and what lies between.
 	head := trimUTF8Tail(c.head)
+	if i := bytes.LastIndexByte(head, '\n'); i >= 0 {
+		head = head[:i+1]
+	}
 	tail := trimUTF8Head(c.tailBytes())
+	if i := bytes.IndexByte(tail, '\n'); i >= 0 && i+1 < len(tail) {
+		tail = tail[i+1:]
+	}
 	headLen := len(head)
 	tailLen := len(tail)
 	elidedBytes := c.totalBytes - int64(headLen) - int64(tailLen)
@@ -379,9 +388,43 @@ func (c *shellStreamCapture) Finalize() (string, bool) {
 		)
 	}
 
-	headStr := string(bytes.ToValidUTF8(head, []byte("\n[non-utf8 output]\n")))
-	tailStr := string(bytes.ToValidUTF8(tail, []byte("\n[non-utf8 output]\n")))
-	return headStr + marker + tailStr, true
+	return shellInlineText(head) + marker + shellInlineText(tail), true
+}
+
+// shellInlineText turns captured output into the text returned to the model: carriage returns
+// folded, bytes that are not UTF-8 replaced by a note.
+func shellInlineText(raw []byte) string {
+	return string(bytes.ToValidUTF8(foldCarriageReturns(raw), []byte("\n[non-utf8 output]\n")))
+}
+
+// foldCarriageReturns keeps, of each line, what a terminal would leave on it after a program
+// redraws the line with carriage returns: the text after the last one ("10%\r20%\r100%" becomes
+// "100%"). Carriage returns that end a line, as in CRLF output or a redraw with nothing after it,
+// overwrite nothing and stay as they are. It returns b itself when there is nothing to fold.
+func foldCarriageReturns(b []byte) []byte {
+	if bytes.IndexByte(b, '\r') < 0 {
+		return b
+	}
+	out := make([]byte, 0, len(b))
+	for len(b) > 0 {
+		line := b
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			line = b[:i+1]
+		}
+		b = b[len(line):]
+
+		// The text of the line ends before its line break and the carriage returns in front of it.
+		end := len(line)
+		if end > 0 && line[end-1] == '\n' {
+			end--
+		}
+		for end > 0 && line[end-1] == '\r' {
+			end--
+		}
+		start := bytes.LastIndexByte(line[:end], '\r') + 1
+		out = append(out, line[start:]...)
+	}
+	return out
 }
 
 func sanitizeOverflowLabel(raw, fallback string) string {
