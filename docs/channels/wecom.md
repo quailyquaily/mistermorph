@@ -182,7 +182,7 @@ The channel fails closed, and says so in the pane, instead of guessing:
 - `wecom.json` that cannot be read, is of another format, or has a field this release does not know: the channel does not start, the pane shows an error instead of a status, nobody can be paired over it, and the file is left untouched.
 - Credentials that differ from the ones the binding was made with: the binding is revoked, as before.
 - The built-in plugin switched off, shadowed or failing to start: `transport_unavailable`, no socket.
-- A socket whose close does not finish: nothing is dialed while it closes, so the bot never has two connections; after 30 seconds the transport is stopped and the status is `transport_unavailable` until **Reconnect**.
+- A socket whose close does not finish, or a connection attempt that was given up after 5 seconds and has neither failed nor been closed: nothing is dialed meanwhile, so the bot never has two connections. The transport waits 30 seconds for it, counted from the moment it would dial again: after the pause before a new attempt, or, when the status is `displaced` or `credentials_rejected`, from the moment **Reconnect** is pressed. After that the transport is stopped and the status is `transport_unavailable` until **Reconnect**.
 
 ## Rolling back
 

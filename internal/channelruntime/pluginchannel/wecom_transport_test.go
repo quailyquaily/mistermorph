@@ -413,7 +413,7 @@ func TestWeComTransportSession(t *testing.T) {
 	want := []string{
 		"subscribe_and_private_text", "rejected_callbacks", "keepalive", "keepalive_refused", "stale_connection",
 		"backoff_jitter_and_reset", "dial_timeout", "credentials_rejected", "displaced", "reconnect_is_kept",
-		"close_and_reconnect", "delayed_close", "stop_is_prompt", "run_refusals", "listener_failures", "passive_reply", "write_failures",
+		"close_and_reconnect", "delayed_close", "slow_dial", "stop_is_prompt", "run_refusals", "listener_failures", "passive_reply", "write_failures",
 		"host_writes", "proactive_parts", "proactive_refusals", "secret_stays_in_the_subscription",
 	}
 	if !reflect.DeepEqual(names, want) {
@@ -871,6 +871,97 @@ func TestWeComTransportWaitsForTheCloseBeforeItDials(t *testing.T) {
 	}
 	if at := script.connections(); at[1].UnixNano() < released.Load() {
 		t.Errorf("the second connection came %s before the first close was answered", time.Unix(0, released.Load()).Sub(at[1]))
+	}
+}
+
+// A handshake that takes longer than the module waits for a dial: the host goes on dialing, and
+// the socket opens after the module gave the dial up and after its wait to dial again is over.
+// The module dials nothing until that socket has come and its close is over, so the service
+// never sees two connections of the bot, nor a second handshake while the first goes on.
+func TestWeComTransportWaitsForASlowHandshakeBeforeItDials(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the module's 5 seconds for a dial")
+	}
+	const (
+		handshake  = 6400 * time.Millisecond // Longer than the 5 s for a dial and the 1 s before the next.
+		unanswered = 600 * time.Millisecond
+	)
+	var mu sync.Mutex
+	var arrivals []time.Time
+	var firstGone time.Time
+	var holding, overlapped atomic.Bool
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	subscribe := func(conn *websocket.Conn) bool {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			return false
+		}
+		var frame map[string]any
+		if json.Unmarshal(raw, &frame) != nil || frame["cmd"] != "aibot_subscribe" {
+			return false
+		}
+		ack, _ := json.Marshal(map[string]any{"headers": frame["headers"], "errcode": 0, "errmsg": "ok"})
+		return conn.WriteMessage(websocket.TextMessage, ack) == nil
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		arrivals = append(arrivals, time.Now())
+		n := len(arrivals)
+		mu.Unlock()
+		if n == 1 {
+			holding.Store(true)
+			defer func() {
+				mu.Lock()
+				firstGone = time.Now()
+				mu.Unlock()
+				holding.Store(false)
+			}()
+			time.Sleep(handshake)
+		} else if holding.Load() {
+			overlapped.Store(true)
+		}
+		conn, err := upgrader.Upgrade(w, r)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if n == 1 {
+			// The late socket's close frame has no answer for a while.
+			time.Sleep(unanswered)
+		} else if !subscribe(conn) {
+			return
+		}
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	_, waitFor := startWeComLive(t, "ws"+strings.TrimPrefix(srv.URL, "http"))
+	waitFor("the dial given up", func(v wecomLiveStatuses) bool {
+		return len(v.Statuses) > 0 && v.Statuses[len(v.Statuses)-1] == "reconnecting"
+	})
+	got := waitFor("connected", func(v wecomLiveStatuses) bool {
+		return len(v.Statuses) > 0 && v.Statuses[len(v.Statuses)-1] == "connected"
+	})
+	if want := []string{"connecting", "reconnecting", "connected"}; !reflect.DeepEqual(got.Statuses, want) {
+		t.Errorf("statuses = %v, want %v", got.Statuses, want)
+	}
+	if overlapped.Load() {
+		t.Error("the module dialed while the dial before had not ended or its socket was still closing: two connections at once")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(arrivals) != 2 {
+		t.Fatalf("the service was dialed %d times, want 2", len(arrivals))
+	}
+	if firstGone.IsZero() || arrivals[1].Before(firstGone) {
+		t.Errorf("the second dial came at %s, before the first connection was gone (%s)", arrivals[1].Format("15:04:05.000"), firstGone.Format("15:04:05.000"))
+	}
+	if d := arrivals[1].Sub(arrivals[0]); d < handshake+unanswered {
+		t.Errorf("the second dial came %s after the first, before its handshake and close could be over (%s)", d, handshake+unanswered)
 	}
 }
 

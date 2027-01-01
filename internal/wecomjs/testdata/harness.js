@@ -765,6 +765,114 @@ const scenarios = {
     t.eq(w.dials.length, 1, "stop: dials");
   },
 
+  // A dial that was given up has not ended: the host goes on dialing (for up to 20 s) and may
+  // still open a socket. Nothing is dialed until it is known to have failed, or until the socket
+  // it opened is closed, so a handshake slower than the 5 seconds never makes a second connection.
+  async slow_dial(t) {
+    // It fails, long after it was given up.
+    let w = world();
+    w.random = 0;
+    let fail;
+    w.dial = () => new Promise((_, reject) => (fail = reject));
+    w.start();
+    await w.advance(5000);
+    t.eq(w.statuses, ["connecting", "reconnecting"], "fails late: status after the dial is given up");
+    w.dial = "open";
+    await w.advance(15000);
+    t.eq(w.dials.length, 1, "fails late: dials while the first dial has not ended, long after the wait to dial again");
+    fail(new Error("dial tcp: i/o timeout " + SECRET));
+    await w.settle();
+    t.eq(w.dials.length, 2, "fails late: dials once the first is known to have failed");
+    t.eq(w.sockets.length, 1, "fails late: sockets");
+    w.session.stop();
+    await w.settle();
+    t.ok(w.error === null && !JSON.stringify(w.statuses).includes(SECRET), "fails late: its error goes nowhere");
+
+    // It opens after all, and the close of its socket takes time.
+    w = world();
+    w.random = 0;
+    let late;
+    w.dial = () => new Promise((resolve) => (late = resolve));
+    w.start();
+    await w.advance(5000);
+    w.dial = "open";
+    await w.advance(1400);
+    t.eq(w.dials.length, 1, "opens late: dials while the handshake goes on");
+    let stray = w.socket();
+    stray.closing = "hold";
+    late(stray);
+    await w.advance(20000);
+    t.ok(stray.closed && stray.open && stray.sent.length === 0, "opens late: the socket is closed unused, and its close is not over");
+    t.eq(w.dials.length, 1, "opens late: dials while it is closing");
+    stray.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "opens late: dials once its close is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "opens late: sockets open at once");
+
+    // It never ends: nothing is dialed, and run gives up so that the host can take it away.
+    w = world();
+    w.random = 0;
+    w.dial = () => new Promise(() => {});
+    w.start();
+    await w.advance(5000 + 750 + 29999);
+    t.ok(!w.ended, "never ends: run waits for the whole budget");
+    await w.advance(1);
+    t.eq([w.ended, w.error], [true, "WeCom dial did not end"], "never ends: how run ended");
+    t.eq(w.statuses, ["connecting", "reconnecting", "disabled"], "never ends: status");
+    await w.advance(3600000);
+    t.eq(w.dials.length, 1, "never ends: dials");
+    t.eq(w.timers.size, 0, "never ends: timers left");
+
+    // stop() does not wait for a dial that was given up.
+    w = world();
+    w.random = 0;
+    w.dial = () => new Promise((resolve) => (late = resolve));
+    w.start();
+    await w.advance(5000 + 750 + 1000);
+    t.ok(!w.ended, "stop: run is waiting for the dial");
+    w.session.stop();
+    await w.settle();
+    t.ok(w.ended && w.error === null, "stop: run ends at once");
+    t.eq(w.timers.size, 0, "stop: timers left");
+    // Run again, it waits for that dial still, and for the close of the socket it opens.
+    w.dial = "open";
+    w.start();
+    await w.advance(10000);
+    t.eq(w.dials.length, 1, "stop: a second run dials nothing while the dial has not ended");
+    stray = w.socket();
+    stray.closing = "hold";
+    late(stray);
+    await w.advance(10000);
+    t.eq(w.dials.length, 1, "stop: nor while its socket is closing");
+    stray.finishClose();
+    await w.settle();
+    t.eq(w.dials.length, 2, "stop: the second run dials once it is over");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "stop: sockets open at once");
+
+    // A dial that stop() interrupted is waited for by the next run as well.
+    w = world();
+    w.dial = () => new Promise((resolve) => (late = resolve));
+    w.start();
+    await w.settle();
+    w.session.stop();
+    await w.settle();
+    t.ok(w.ended, "stopped while dialing: run ends");
+    w.dial = "open";
+    w.start();
+    await w.advance(10000);
+    t.eq(w.dials.length, 1, "stopped while dialing: a second run dials nothing meanwhile");
+    late(w.socket());
+    await w.settle();
+    t.eq(w.dials.length, 2, "stopped while dialing: it dials once the late socket is closed");
+    w.session.stop();
+    await w.settle();
+    t.eq(w.mostOpen, 1, "stopped while dialing: sockets open at once");
+  },
+
   // stop() ends everything at once, wherever the session is.
   async stop_is_prompt(t) {
     // Connected.
@@ -807,6 +915,17 @@ const scenarios = {
     late(s);
     await w.settle();
     t.ok(s.closed && s.sent.length === 0, "dialing: the socket that opens after stop is closed unused");
+
+    // At once after run(): nothing is dialed.
+    w = world();
+    w.start();
+    w.session.stop();
+    await w.settle();
+    t.ok(w.ended && w.error === null, "at once: run ends");
+    t.eq(w.dials.length, 0, "at once: dials");
+    t.eq(w.statuses, ["connecting", "disabled"], "at once: status");
+    await w.advance(3600000);
+    t.eq([w.dials.length, w.timers.size], [0, 0], "at once: dials and timers afterwards");
 
     // Before the subscription is acknowledged.
     w = world();

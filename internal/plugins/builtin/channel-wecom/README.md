@@ -47,12 +47,18 @@ for this.
   over. Refused credentials (`credentials_rejected`) and a displaced connection (`displaced`, the
   `disconnected_event`) dial nothing until `reconnect()`. Stopping closes the socket and ends
   every wait at once.
-- **One connection.** A socket that was left (an unanswered ping or subscription, a displaced or
-  ended connection, a dial that came late) is closed, and nothing is dialed until its close is
-  over, however long the wait to dial again was: the close handshake of a real socket can take
-  longer than that wait. A close that is not over in 30 s is not waited out by dialing: `run`
-  ends with an error, the bridge closes the module's host, which takes every socket away, and
-  the channel reads `transport_unavailable` until **Reconnect**.
+- **One connection.** A socket counts from the moment its dial begins until its close is over or
+  its dial is known to have failed. A socket that was left (an unanswered ping or subscription,
+  a displaced or ended connection) is closed, and nothing is dialed until its close is over,
+  however long the wait to dial again was: the close handshake of a real socket can take longer
+  than that wait. A dial that was given up after 5 s, or at `stop()`, has not ended either: the
+  host goes on dialing for up to 20 s. Nothing is dialed until it has failed, or until the
+  socket it opened late is closed, unused. That wait has 30 s, counted from the moment `run` is
+  next about to dial: after the wait to dial again, or, when the connection was displaced or
+  the credentials refused, from `reconnect()`. When it is not over by then `run` ends with an
+  error and dials nothing; the bridge closes the module's host, which takes every socket away
+  and waits for each to be closed, and the channel reads `transport_unavailable` until
+  **Reconnect**. Nothing is dialed after `stop()`.
 - **Inbound.** A private message becomes
   `{ requestId, messageId, botId, organization, senderId, chatType: "single", type, text, quoted, createdAt }`.
   `organization` is `null` when the service gave none and is never `""`. `text` is `null` for

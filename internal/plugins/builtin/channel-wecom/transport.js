@@ -604,8 +604,12 @@ export function createSession(options) {
   let wakeStop = null; // ends whatever run is waiting for
   let reconnectAsked = false;
   let wakeReconnect = null;
+  // The bot has one connection at a time, so every socket is counted from the moment its dial
+  // begins until its close is over or its dial is known to have failed. One of them is `live`;
+  // the others are here, and nothing is dialed while there is one (released):
   const closing = new Set(); // the sockets that were left and whose close is not over
-  let wakeClosed = null;
+  let dialing = 0; // the dials that were given up and have not ended: each may still open a socket
+  let wakeFree = null;
   const stats = { connections: 0, refusedFrames: 0, refusedCallbacks: 0 };
 
   function report(next) {
@@ -651,6 +655,10 @@ export function createSession(options) {
     });
   }
 
+  const freed = () => {
+    if (closing.size === 0 && dialing === 0 && wakeFree) wakeFree();
+  };
+
   // Closes a socket that is left. Until its close is over it may still be a connection of the
   // bot's at the service, so it is kept in `closing` and nothing is dialed meanwhile (released).
   // A close that fails is over too: the host ends the connection whatever became of the
@@ -659,7 +667,7 @@ export function createSession(options) {
     closing.add(socket);
     const over = () => {
       closing.delete(socket);
-      if (closing.size === 0 && wakeClosed) wakeClosed();
+      freed();
     };
     let closed;
     try {
@@ -670,52 +678,60 @@ export function createSession(options) {
     closed.then(over, over);
   }
 
-  // Waits until every socket that was left is closed: the bot has one connection at a time, and
-  // the one before is gone before the next is dialed. Resolves "closed", "stopped" when stop
-  // came first, or "stuck" when a close is not over within its budget.
+  // Waits until no socket is left over from before: every socket that was left is closed, and
+  // every dial that was given up has failed or had the socket it opened closed. Resolves "free",
+  // "stopped" when stop came first, or "stuck" when that is not so within the budget.
   function released() {
     return new Promise((resolve) => {
       if (stopped) return resolve("stopped");
-      if (closing.size === 0) return resolve("closed");
+      if (closing.size === 0 && dialing === 0) return resolve("free");
       const done = (how) => {
         timers.clearTimeout(timer);
         wakeStop = null;
-        wakeClosed = null;
+        wakeFree = null;
         resolve(how);
       };
       const timer = timers.setTimeout(() => done("stuck"), CLOSE_BUDGET_MS);
       wakeStop = () => done("stopped");
-      wakeClosed = () => done("closed");
+      wakeFree = () => done("free");
     });
   }
 
-  // Opens a socket within the acknowledgement budget. A socket that opens later, or after stop,
-  // is closed and never used.
+  // Opens a socket within the acknowledgement budget, and resolves it or null. Nothing is dialed
+  // after stop. A dial that is given up, in time or at stop, has not ended: the host may still
+  // open its socket. It is counted in `dialing` until it fails, or until it opens, and then its
+  // socket is closed unused and kept in `closing` as every socket that is left.
   function dial() {
     return new Promise((resolve) => {
-      let settled = false;
-      const finish = (socket) => {
-        if (settled) {
-          if (socket) release(socket);
-          return;
-        }
-        settled = true;
+      if (stopped) return resolve(null);
+      let givenUp = false;
+      const giveUp = () => {
+        givenUp = true;
+        dialing++;
         timers.clearTimeout(timer);
         wakeStop = null;
-        resolve(socket);
+        resolve(null);
       };
-      const timer = timers.setTimeout(() => finish(null), ACK_BUDGET_MS);
-      wakeStop = () => finish(null);
+      const ended = (socket) => {
+        if (givenUp) {
+          if (socket) release(socket);
+          dialing--;
+          freed();
+          return;
+        }
+        timers.clearTimeout(timer);
+        wakeStop = null;
+        resolve(socket || null);
+      };
+      const timer = timers.setTimeout(giveUp, ACK_BUDGET_MS);
+      wakeStop = giveUp;
       let opening;
       try {
         opening = Promise.resolve(openSocket());
       } catch (_) {
-        return finish(null);
+        return ended(null);
       }
-      opening.then(
-        (socket) => finish(socket || null),
-        () => finish(null),
-      );
+      opening.then(ended, () => ended(null));
     });
   }
 
@@ -892,9 +908,11 @@ export function createSession(options) {
    * credentials or when it is running already. After the service refuses the credentials or
    * gives the bot's place to another connection, it waits for reconnect() and dials nothing.
    *
-   * Nothing is dialed while a socket that was left is still closing. Should its close not be
-   * over in CLOSE_BUDGET_MS, run() rejects and dials nothing: the socket may still be the bot's
-   * connection, and only the host, which can take the module's sockets away, can start again.
+   * Nothing is dialed while a socket that was left is still closing, or while a dial that was
+   * given up may still open one. The wait for that begins when run() is next about to dial: after
+   * the wait to dial again, or at reconnect(). Should it not be over in CLOSE_BUDGET_MS, run()
+   * rejects and dials nothing: there may still be a connection of the bot's, and only the host,
+   * which can take the module's sockets away, can start again.
    */
   async function run() {
     if (!identifier(botId) || typeof secret !== "string" || secret === "") throw new Error("missing WeCom credentials");
@@ -907,9 +925,9 @@ export function createSession(options) {
       let delay = RECONNECT_MIN_MS;
       report(STATUS.connecting);
       while (!stopped) {
-        const freed = await released();
-        if (freed === "stopped") break;
-        if (freed === "stuck") throw new Error("WeCom socket did not close");
+        const before = await released();
+        if (before === "stuck") throw new Error(closing.size > 0 ? "WeCom socket did not close" : "WeCom dial did not end");
+        // Stop may have come since, also with nothing to wait for: dial() opens nothing then.
         const socket = await dial();
         if (socket !== null) {
           if (stopped) {
