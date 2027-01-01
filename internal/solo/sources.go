@@ -56,6 +56,7 @@ func (c *SourceCollector) WithSoloThreads(soloThread func(topicID string) bool) 
 var workspaceTools = map[string]string{
 	"read_file":  daemonruntime.SoloUseReadFile,
 	"write_file": daemonruntime.SoloUseWriteFile,
+	"edit_file":  daemonruntime.SoloUseWriteFile,
 	"bash":       daemonruntime.SoloUseShell,
 	"powershell": daemonruntime.SoloUseShell,
 	"coder":      daemonruntime.SoloUseCoder,
@@ -75,9 +76,9 @@ var journalTools = map[string]string{
 
 // pathTools name the file they touch in a path argument; they count as workspace use only when
 // that path resolves inside the workspace.
-var pathTools = map[string]bool{"read_file": true, "write_file": true}
+var pathTools = map[string]bool{"read_file": true, "write_file": true, "edit_file": true}
 
-// PathInWorkspace reports whether the file a read_file/write_file call named is inside
+// PathInWorkspace reports whether the file a read_file/write_file/edit_file call named is inside
 // workspace dir. The path is resolved by the tools' own resolvers with the workspace as the only
 // root, so what they would refuse there (file_cache_dir/ and file_state_dir/ aliases, paths that
 // leave the workspace) never counts. Then the file's real place counts: a symlink in the workspace
@@ -92,7 +93,7 @@ func PathInWorkspace(tool string, rawPath string, dir string) bool {
 	}
 	roots := pathroots.New(base, "", "")
 	var path string
-	if tool == "write_file" {
+	if tool == "write_file" || tool == "edit_file" {
 		_, path, err = builtin.ResolveWritePath(roots, rawPath)
 	} else {
 		path, err = builtin.ResolveReadPath(roots, rawPath)

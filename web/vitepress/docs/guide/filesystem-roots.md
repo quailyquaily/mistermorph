@@ -69,6 +69,11 @@ Use them when you want to avoid ambiguity, especially in prompts, scripts, or to
 - Writes are restricted to `workspace_dir`, `file_cache_dir`, or `file_state_dir`.
 - Aliases can force a specific root.
 
+### `edit_file`
+
+- Resolves paths and restricts writes exactly as `write_file` does.
+- The file must already exist, and the files `read_file` denies are refused.
+
 ### `bash` and `powershell`
 
 - Command text can use `workspace_dir`, `file_cache_dir`, and `file_state_dir` aliases.

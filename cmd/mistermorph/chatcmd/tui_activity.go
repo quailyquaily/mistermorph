@@ -63,7 +63,7 @@ func configureChatSessionCallbacks(sess *chatSession, logger *slog.Logger) {
 			// The script's calls print, indented, as they finish, before the codemode result.
 			_, _ = fmt.Fprintln(sess.currentWriter(), chatSecondaryStyle.Render("▸ codemode"))
 		}
-		if call.Name != "write_file" {
+		if call.Name != "write_file" && call.Name != "edit_file" {
 			return
 		}
 		path, ok := call.Params["file_path"].(string)
@@ -134,7 +134,7 @@ func configureChatSessionCallbacks(sess *chatSession, logger *slog.Logger) {
 			_, _ = fmt.Fprintln(writer)
 			sess.setActivityWithProgress("waiting for model", false, progress)
 		}
-		if call.Name != "write_file" {
+		if call.Name != "write_file" && call.Name != "edit_file" {
 			return
 		}
 
@@ -274,7 +274,7 @@ func indentChatLines(lines []string, width int) []string {
 
 func formatChatToolOutput(call agent.ToolCall, observation string, width int) []string {
 	name := strings.ToLower(strings.TrimSpace(call.Name))
-	if name == "plan_create" || name == "write_file" {
+	if name == "plan_create" || name == "write_file" || name == "edit_file" {
 		return nil
 	}
 	if name == "bash" || name == "powershell" {

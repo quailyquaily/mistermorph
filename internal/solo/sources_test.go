@@ -36,6 +36,8 @@ func TestSourceCollectorAggregatesUses(t *testing.T) {
 		toolDone("bash", map[string]any{"cmd": "ls"}, "a.md"),
 		toolDone("read_file", map[string]any{"path": "b.md"}, "y"),
 		toolDone("write_file", map[string]any{"path": "c.md", "content": "z"}, "ok"),
+		toolDone("edit_file", map[string]any{"path": "c.md", "edits": []any{}}, "ok"),
+		toolDone("edit_file", map[string]any{"path": "file_cache_dir/c.md", "edits": []any{}}, "ok"),
 		toolDone("powershell", map[string]any{"cmd": "dir"}, "a.md"),
 		toolDone("coder", nil, "done"),
 		toolDone("read_file", map[string]any{"path": "a.md"}, "x"),
@@ -58,7 +60,7 @@ func TestSourceCollectorAggregatesUses(t *testing.T) {
 	}
 	want := map[string][]daemonruntime.SoloSourceUse{
 		"memory":    uses("search", 2, "save", 1, "forget", 1),
-		"workspace": uses("read_file", 3, "shell", 2, "write_file", 1, "coder", 1),
+		"workspace": uses("read_file", 3, "shell", 2, "write_file", 2, "coder", 1),
 		"journal":   uses("search", 1, "read", 2),
 		"topic":     uses("read", 2),
 		"thread":    uses("start", 2),

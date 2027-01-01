@@ -68,6 +68,8 @@ func AgentFields() []Field {
 		{Path: "tools.read_file.deny_paths", Kind: KindStringList, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.write_file.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.write_file.max_bytes", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &zero},
+		{Path: "tools.edit_file.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
+		{Path: "tools.edit_file.max_bytes", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &zero},
 		{Path: "tools.spawn.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.path_extra", Kind: KindStringList, ApplyMode: ApplyNextGeneration},

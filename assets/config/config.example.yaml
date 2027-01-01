@@ -375,6 +375,13 @@ tools:
     enabled: true
     # Max bytes allowed per write_file call.
     max_bytes: 524288
+  edit_file:
+    # Enable the edit_file tool (exact text replacements in an existing file; returns a diff).
+    # Note: edits are restricted to `workspace_dir`, `file_cache_dir` or `file_state_dir`, and
+    # the files read_file denies (tools.read_file.deny_paths) are refused.
+    enabled: true
+    # Max size in bytes of a file edit_file will edit, and of the result it will write.
+    max_bytes: 524288
   spawn:
     # Enable the spawn tool.
     # This controls the explicit spawn tool only; subtask remains a runtime mechanism.

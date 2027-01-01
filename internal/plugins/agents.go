@@ -61,6 +61,7 @@ var toolNamesHere = map[string]string{
 	"edit":       "write_file",
 	"multiedit":  "write_file",
 	"write_file": "write_file",
+	"edit_file":  "edit_file",
 	"webfetch":   "url_fetch",
 	"url_fetch":  "url_fetch",
 	"websearch":  "web_search",
@@ -68,6 +69,19 @@ var toolNamesHere = map[string]string{
 	"task":       "spawn",
 	"agent":      "spawn",
 	"spawn":      "spawn",
+}
+
+// editToolsHere are the names of Claude Code's tools that change a file in place. ToolNameHere
+// gives write_file for them (it can do all they do); a list that names one covers edit_file too,
+// so a plugin that takes Edit away, or grants it, does so for both.
+var editToolsHere = map[string]bool{"edit": true, "multiedit": true}
+
+func namesEditTool(name string) bool {
+	name = strings.TrimSpace(name)
+	if i := strings.IndexByte(name, '('); i > 0 {
+		name = strings.TrimSpace(name[:i])
+	}
+	return editToolsHere[strings.ToLower(name)]
 }
 
 // ToolNameHere is the name here of a tool an allowlist names: Claude Code's names become this
@@ -88,13 +102,18 @@ func ToolNameHere(name string) string {
 func NormalizeToolList(names []string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, name := range names {
-		name = ToolNameHere(name)
+	add := func(name string) {
 		if name == "" || seen[name] {
-			continue
+			return
 		}
 		seen[name] = true
 		out = append(out, name)
+	}
+	for _, raw := range names {
+		add(ToolNameHere(raw))
+		if namesEditTool(raw) {
+			add("edit_file")
+		}
 	}
 	return out
 }
@@ -122,6 +141,9 @@ func NormalizeDisabledTools(names []string) []string {
 			name = canonical
 		}
 		add(name)
+		if namesEditTool(raw) {
+			add("edit_file")
+		}
 		if strings.HasPrefix(name, "mcp__") {
 			rest := strings.TrimPrefix(name, "mcp__")
 			if rest != "" {

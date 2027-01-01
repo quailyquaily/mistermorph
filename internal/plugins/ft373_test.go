@@ -34,6 +34,7 @@ func TestNormalizeDisabledTools(t *testing.T) {
 	})
 	want := []string{
 		"write_file",
+		"edit_file",
 		"bash",
 		"read_file",
 		"url_fetch",
@@ -96,7 +97,7 @@ func TestSessionStartDisabledToolsUnionAndPhaseIsolation(t *testing.T) {
 	}
 	run.PromptContext(ctx, "hello")
 
-	want := []string{"write_file", "bash", "spawn", "url_fetch"}
+	want := []string{"write_file", "bash", "spawn", "edit_file", "url_fetch"}
 	if got := run.DisabledTools(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("DisabledTools after SessionStart+UserPromptSubmit = %v, want %v", got, want)
 	}
@@ -292,7 +293,7 @@ func TestPromptBlockOmitsDisabledToolInstructions(t *testing.T) {
 			t.Fatalf("PromptBlock mentioned disabled tool guidance %q:\n%s", forbidden, block)
 		}
 	}
-	if !strings.Contains(block, "`Write` and `Edit` are `write_file`") {
+	if !strings.Contains(block, "`Write` is `write_file`, `Edit` is `edit_file`") {
 		t.Fatalf("PromptBlock lost remaining Claude tool mappings:\n%s", block)
 	}
 }

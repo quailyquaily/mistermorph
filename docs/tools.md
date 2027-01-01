@@ -9,8 +9,8 @@ This document specifies the built-in and runtime-injected tools implemented in M
 Tools are grouped into three registration lifetimes:
 
 - **Static tools** (constructed directly from configuration and Contacts/state storage):
-  - `read_file`, `write_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_send`, `agent_send`, `contacts_list`, `job_list`, `config_get`, `config_set`.
-  - Core visible static tools: `read_file`, `write_file`, `bash` (`powershell` when enabled), `url_fetch`, `web_search`, `contacts_list`, and [`job_list`](#job_list) (formerly `todo_list`).
+  - `read_file`, `write_file`, `edit_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_send`, `agent_send`, `contacts_list`, `job_list`, `config_get`, `config_set`.
+  - Core visible static tools: `read_file`, `write_file`, `edit_file`, `bash` (`powershell` when enabled), `url_fetch`, `web_search`, `contacts_list`, and [`job_list`](#job_list) (formerly `todo_list`).
   - [`contacts_send`](#contacts_send): visible by default in awareness runs (heartbeat, cron) when enabled; an explicit `$contacts_send` token exposes it for a single task. Ordinary runs (Console, Telegram, Slack, and other channel runtimes) register it as a deferred tool when enabled and `tools.tool_search.enabled` is on (hidden until discovered via `tool_search`). Group chats and Bluesky/X public threads still require an explicit `$contacts_send`.
   - [`agent_send`](#agent_send): registered while at least one active Contact has `kind: agent`; deferred via `tool_search` when `tools.tool_search.enabled` is on (unless explicitly `$agent_send`-referenced).
   - [`contacts_list`](#contacts_list): lists contacts stored in `agent.db` whenever a contacts folder is configured.
@@ -123,7 +123,7 @@ Design invariants across all phases:
 
 Running `morph tools` prints a static inspection summary divided into:
 
-- **Core tools:** always-visible static tools from the base registry (`read_file`, `write_file`, `bash` / `powershell`, `url_fetch`, `web_search`, `contacts_list`, `job_list`).
+- **Core tools:** always-visible static tools from the base registry (`read_file`, `write_file`, `edit_file`, `bash` / `powershell`, `url_fetch`, `web_search`, `contacts_list`, `job_list`).
 - **Extra tools:** engine-scoped tools (`spawn`, `coder`), runtime-dependent tools (`plan_create`, `job_manage`), and—when `tools.tool_search.enabled` is active—deferred built-in tools and MCP tools (prefixed `[deferred]`), plus image tools when task intent allows them. `list_model_profiles` depends on the configured profile set and is omitted from the static preview.
 - **Telegram tools:** static preview rows for Telegram runtime tools.
 
@@ -166,6 +166,49 @@ Constraints:
 - Missing parent directories are created automatically.
 - Writes are allowed under `workspace_dir`, `file_cache_dir` and `file_state_dir`.
 - Payload size is capped by `tools.write_file.max_bytes`.
+
+---
+
+## `edit_file`
+
+Purpose: change an existing text file by exact string replacement, and get a diff of the change back.
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `file_path` | `string` | Yes | None | File to edit. Resolved as `write_file` resolves its `file_path` (relative paths, `workspace_dir/`, `file_cache_dir/` and `file_state_dir/` aliases, absolute paths inside those roots). |
+| `edits` | `array` | Yes | None | One to 100 replacements, applied in order. |
+| `edits[].old` | `string` | Yes | None | Exact text to replace (whitespace and line breaks included). Must not be empty. |
+| `edits[].new` | `string` | Yes | None | Replacement text. `""` deletes `old`. |
+| `edits[].replace_all` | `boolean` | No | `false` | Replace every occurrence of `old` instead of requiring exactly one. |
+
+Behavior:
+
+- Without `replace_all`, `old` must occur exactly once in the file's current text. With it, `old` must occur at least once.
+- Each edit is matched against the text the edits before it left.
+- The file is written once, and only when every edit succeeded. A failed call leaves it byte-identical.
+- It never creates a file: a missing file is an error (use `write_file`). The file keeps its permission bits.
+- Errors name the edit (`edit 2 of 3`), the file, and how many occurrences were found against how many were expected; for an ambiguous `old`, also the lines the occurrences start on.
+
+Result: the JSON `write_file` returns (`path`, `abs_path`, `base_dir`, `bytes`, `max_bytes`) plus `edits`, `replacements`, `diff` and `diff_truncated`. `diff` holds unified-diff hunks with 1-based line numbers and three lines of context:
+
+```text
+@@ -2,7 +2,7 @@
+ line 2
+ line 3
+ line 4
+-line 5
++line five
+ line 6
+ line 7
+ line 8
+```
+
+Constraints:
+
+- Edits are allowed under `workspace_dir`, `file_cache_dir` and `file_state_dir`, as for `write_file`.
+- The files `read_file` denies (`tools.read_file.deny_paths`, and the always-denied state files) are refused, since the diff shows a file's text.
+- `tools.edit_file.max_bytes` caps the size of a file that can be edited, of each `old` and `new`, and of the result.
+- A diff over 32 KiB is cut at a line end and ends with a `… diff truncated` line (`diff_truncated` is `true`). The edit is still complete.
 
 ---
 

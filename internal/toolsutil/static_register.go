@@ -28,6 +28,7 @@ import (
 const (
 	BuiltinReadFile      = "read_file"
 	BuiltinWriteFile     = "write_file"
+	BuiltinEditFile      = "edit_file"
 	BuiltinBash          = "bash"
 	BuiltinPowerShell    = "powershell"
 	BuiltinURLFetch      = "url_fetch"
@@ -57,6 +58,7 @@ const SearchableContactsSendTrigger = "contacts_send/searchable"
 var builtinToolNameSet = map[string]struct{}{
 	BuiltinReadFile:      {},
 	BuiltinWriteFile:     {},
+	BuiltinEditFile:      {},
 	BuiltinBash:          {},
 	BuiltinPowerShell:    {},
 	BuiltinURLFetch:      {},
@@ -79,6 +81,7 @@ type StaticRegistryConfig struct {
 	Common       StaticCommonConfig
 	ReadFile     StaticReadFileConfig
 	WriteFile    StaticWriteFileConfig
+	EditFile     StaticEditFileConfig
 	Bash         StaticBashConfig
 	PowerShell   StaticPowerShellConfig
 	URLFetch     StaticURLFetchConfig
@@ -116,6 +119,11 @@ type StaticCommonConfig struct {
 type StaticReadFileConfig struct {
 	MaxBytes  int64
 	DenyPaths []string
+}
+
+type StaticEditFileConfig struct {
+	Enabled  bool
+	MaxBytes int
 }
 
 type StaticWriteFileConfig struct {
@@ -251,6 +259,10 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 		WriteFile: StaticWriteFileConfig{
 			Enabled:  reader.GetBool("tools.write_file.enabled"),
 			MaxBytes: reader.GetInt("tools.write_file.max_bytes"),
+		},
+		EditFile: StaticEditFileConfig{
+			Enabled:  reader.GetBool("tools.edit_file.enabled"),
+			MaxBytes: reader.GetInt("tools.edit_file.max_bytes"),
 		},
 		Bash: StaticBashConfig{
 			Enabled:         reader.GetBool("tools.bash.enabled"),
@@ -420,6 +432,16 @@ func RegisterStaticTools(reg *tools.Registry, cfg StaticRegistryConfig, selected
 		_ = reg.Replace(builtin.NewWriteFileTool(
 			true,
 			cfg.WriteFile.MaxBytes,
+			cfg.Common.PathRoots,
+		))
+	}
+
+	if isSelected(BuiltinEditFile) && isEnabled(BuiltinEditFile, cfg.EditFile.Enabled) {
+		// edit_file shows a file's text in its diff, so it refuses what read_file refuses.
+		_ = reg.Replace(builtin.NewEditFileToolWithDenyPaths(
+			true,
+			cfg.EditFile.MaxBytes,
+			cfg.ReadFile.DenyPaths,
 			cfg.Common.PathRoots,
 		))
 	}

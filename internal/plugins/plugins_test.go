@@ -439,6 +439,14 @@ func TestToolPayload(t *testing.T) {
 			wantInput: map[string]any{"path": "a.txt", "file_path": "a.txt", "content": "hi"},
 		},
 		{
+			name:      "edit_file goes by Edit, with its path under both names",
+			tool:      "edit_file",
+			params:    map[string]any{"file_path": "a.txt"},
+			wantName:  "Edit",
+			wantMatch: []string{"Edit", "edit_file"},
+			wantInput: map[string]any{"path": "a.txt", "file_path": "a.txt"},
+		},
+		{
 			name:      "existing file_path preserved when path also present",
 			tool:      "write_file",
 			params:    map[string]any{"path": "a.txt", "file_path": "b.txt"},
