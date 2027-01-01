@@ -46,7 +46,7 @@ func TestWeComChatSettingsAndNoRedundantFlags(t *testing.T) {
 	reader.Set("tools.bash.enabled", true)
 	reader.Set("guard.enabled", true)
 	reader.Set("guard.approvals.enabled", true)
-	r := prepareWeCom(reader, true)
+	r := prepareWeCom(reader, true, nil)
 	if !r.ConfirmedChat() || r.DelayedDeliveryAvailable() {
 		t.Fatal("wrong effective mode")
 	}

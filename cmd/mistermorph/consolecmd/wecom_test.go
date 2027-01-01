@@ -278,7 +278,7 @@ func TestWeComStandardToolPolicyAndWorkspaceIsolation(t *testing.T) {
 			v.Set("guard.enabled", name != "no-guard")
 			v.Set("guard.approvals.enabled", name != "no-approval")
 			v.Set("tools.bash.enabled", name != "no-shell")
-			r := prepareWeCom(v, true)
+			r := prepareWeCom(v, true, nil)
 			dir := workspaceDir
 			switch name {
 			case "empty-workspace":

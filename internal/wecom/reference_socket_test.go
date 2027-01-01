@@ -11,8 +11,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/websocket"
 )
 
-const ackBudget = 5 * time.Second
-
 var runningError = errors.New("WeCom connection already running")
 
 type socket interface {
@@ -22,19 +20,12 @@ type socket interface {
 	Close() error
 }
 
-type connectionStatus string
-
-const (
-	connecting   connectionStatus = "connecting"
-	connected    connectionStatus = "connected"
-	reconnecting connectionStatus = "reconnecting"
-	rejected     connectionStatus = "credentials_rejected"
-	displaced    connectionStatus = "displaced"
-	disabled     connectionStatus = "disabled"
-)
-
+// connection is the Go socket transport the channel shipped with before the
+// built-in channel-wecom plugin took the socket over. It is compiled into the
+// tests only, where it drives the host through real frames on a fake socket:
+// the reference the plugin's transport is held to.
 type connection struct {
-	reconnect   <-chan struct{}
+	reconnect   chan struct{}
 	bot, secret string
 	dial        func(context.Context) (socket, error)
 	running     atomic.Bool
@@ -42,17 +33,37 @@ type connection struct {
 	acknowledge func(context.Context, string, frame)
 }
 
-func dialPublic(ctx context.Context) (socket, error) {
-	dialer := websocket.Dialer{HandshakeTimeout: ackBudget}
-	ws, response, err := dialer.DialContext(ctx, endpoint, nil)
-	if err != nil {
-		if response != nil && response.Body != nil {
-			response.Body.Close()
-		}
-		return nil, errors.New("WeCom connection failed")
+// socketTransport makes the runtime connect through dial with the Go socket.
+func socketTransport(r *Runtime, dial func(context.Context) (socket, error)) func() (Transport, error) {
+	return func() (Transport, error) {
+		return &connection{bot: r.config.Bot, secret: r.config.Secret, dial: dial, reconnect: make(chan struct{}, 1)}, nil
 	}
-	ws.SetReadLimit(256 * 1024)
-	return ws, nil
+}
+
+func (c *connection) Reconnect() {
+	select {
+	case c.reconnect <- struct{}{}:
+	default:
+	}
+}
+
+func (c *connection) Run(ctx context.Context, host Link) error {
+	c.tick = func(_ context.Context, generation string, write func(frame) error) {
+		host.Deliver(generation, frameSink(write))
+	}
+	c.acknowledge = func(_ context.Context, generation string, f frame) {
+		if result, err := ackFrom(f); err == nil {
+			host.Acknowledge(generation, result)
+		}
+	}
+	return c.run(ctx, func(status connectionStatus) { host.Status(string(status)) }, func(generation string, callback callback) {
+		host.Accept(generation, inboundFrom(callback))
+	})
+}
+
+// tick is the Go socket's sink: the same deliveries, encoded as frames.
+func (r *Runtime) tick(ctx context.Context, generation string, write func(frame) error) {
+	r.deliver(ctx, generation, frameSink(write))
 }
 
 type event struct {
@@ -74,7 +85,7 @@ func (c *connection) run(ctx context.Context, report func(connectionStatus), rec
 	defer report(disabled)
 	dial := c.dial
 	if dial == nil {
-		dial = dialPublic
+		return errors.New("no socket")
 	}
 	delay := time.Second
 	report(connecting)
@@ -178,7 +189,7 @@ func (c *connection) serve(ctx context.Context, ws socket, report func(connectio
 					}
 					usedRequests[f.Headers.RequestID] = true
 					if ctx.Err() != nil || ws.SetWriteDeadline(time.Now().Add(ackBudget)) != nil {
-						return errNotWritten
+						return ErrNotWritten
 					}
 					return ws.WriteJSON(f)
 				})

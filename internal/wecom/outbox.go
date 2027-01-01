@@ -10,7 +10,9 @@ import (
 	"unicode/utf8"
 )
 
-var errNotWritten = errors.New("WeCom frame was not written")
+// ErrNotWritten is what a transport's sink wraps when a write certainly did not leave: the host
+// may then write it again. Any other error means nobody can tell.
+var ErrNotWritten = errors.New("WeCom frame was not written")
 
 type attempt struct {
 	Generation, Command, Request, State string
@@ -64,7 +66,7 @@ func (s *store) completeResult(ctx context.Context, id, content string, now time
 		if (t.Delayed || (label && now.Sub(t.Created) >= ackBudget)) && proactiveLimit == 0 {
 			return errFrame
 		}
-		if _, err := finishedReply(t.Request, d.Final, d.Wire); err != nil && proactiveLimit == 0 {
+		if _, err := passiveReply(t.Request, d.Final, d.Wire); err != nil && proactiveLimit == 0 {
 			return err
 		}
 		if proactiveLimit > 0 && (t.Delayed || now.Sub(t.Created) >= 2*time.Second || len(d.Wire) > passiveLimit || len(d.Wire) > proactiveLimit) {
@@ -121,7 +123,7 @@ func planParts(label, text string, limit int) ([]string, error) {
 	return parts, nil
 }
 
-func (s *store) writePassive(ctx context.Context, id, generation string, now time.Time, write func(outbound) error) error {
+func (s *store) writePassive(ctx context.Context, id, generation string, now time.Time, write func(Outbound) error) error {
 	return s.writeDelivery(ctx, id, generation, now, 0, nil, write)
 }
 
@@ -132,8 +134,8 @@ type resend struct {
 
 // writeDelivery is called exclusively by the subscribed connection's owner. The
 // authorization check and durable attempt precede the externally visible write.
-func (s *store) writeDelivery(ctx context.Context, id, generation string, now time.Time, limit int, retry *resend, write func(outbound) error) error {
-	var next outbound
+func (s *store) writeDelivery(ctx context.Context, id, generation string, now time.Time, limit int, retry *resend, write func(Outbound) error) error {
+	var next Outbound
 	err := s.update(ctx, func(state *installationState) error {
 		d, ok := state.Deliveries[id]
 		if !ok || !state.authorized(d.Scope) || generation == "" || !now.Before(d.Expires) {
@@ -157,7 +159,7 @@ func (s *store) writeDelivery(ctx context.Context, id, generation string, now ti
 			if content == "" || len(content) > limit {
 				return errFrame
 			}
-			next = outbound{Command: send, Request: randomToken(), Recipient: state.Binding.User, Content: content}
+			next = Outbound{Command: send, Request: randomToken(), Recipient: state.Binding.User, Content: content}
 		} else {
 			if d.Generation != generation || (!d.SendBy.IsZero() && !now.Before(d.SendBy)) {
 				return errScope
@@ -183,7 +185,7 @@ func (s *store) writeDelivery(ctx context.Context, id, generation string, now ti
 		state.Deliveries[id] = d
 		return nil
 	}, func() error { return write(next) })
-	if errors.Is(err, errNotWritten) {
+	if errors.Is(err, ErrNotWritten) {
 		_ = s.recordNonWrite(ctx, id, next, now, retry == nil)
 	}
 	return err
@@ -196,7 +198,7 @@ func (d delivery) wireContent() string {
 	return d.Content
 }
 
-func (s *store) recordNonWrite(ctx context.Context, id string, written outbound, now time.Time, automatic bool) error {
+func (s *store) recordNonWrite(ctx context.Context, id string, written Outbound, now time.Time, automatic bool) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackBudget)
 	defer cancel()
 	return s.update(ctx, func(state *installationState) error {
@@ -235,27 +237,12 @@ func statusDelivery(t task, now time.Time) delivery {
 	}
 }
 
-func (s *store) settlePassive(ctx context.Context, generation string, f frame, now time.Time) error {
-	if f.Command != "" && f.Command != respond {
-		return errFrame
-	}
-	return s.settle(ctx, generation, f, now)
-}
-
-func (s *store) settle(ctx context.Context, generation string, f frame, now time.Time) error {
-	result, err := ackFrom(f)
-	if err != nil {
-		return err
-	}
-	return s.acknowledge(ctx, generation, result, now)
-}
-
 // acknowledge maps a transport's answer onto the attempt it names. A definite
 // answer may still arrive for an attempt that already went uncertain; it
 // counts once.
-func (s *store) acknowledge(ctx context.Context, generation string, f ack, now time.Time) error {
+func (s *store) acknowledge(ctx context.Context, generation string, f Ack, now time.Time) error {
 	if generation == "" || (f.Command != "" && f.Command != respond && f.Command != send) ||
-		(f.Result != ackAccepted && f.Result != ackRejected && f.Result != ackUncertain) {
+		(f.Result != AckAccepted && f.Result != AckRejected && f.Result != AckUncertain) {
 		return errFrame
 	}
 	return s.update(ctx, func(state *installationState) error {
@@ -280,7 +267,7 @@ func (s *store) acknowledge(ctx context.Context, generation string, f ack, now t
 		if a.State != "attempting" && a.State != "unknown" {
 			return errScope
 		}
-		if f.Result == ackUncertain {
+		if f.Result == AckUncertain {
 			// The same step a missed deadline takes in reconcileDeliveries.
 			if a.State != "attempting" {
 				return errScope
@@ -289,7 +276,7 @@ func (s *store) acknowledge(ctx context.Context, generation string, f ack, now t
 			if a.Part == d.AcceptedParts && d.State == "attempting" {
 				d.State = "unknown"
 			}
-		} else if f.Result == ackAccepted {
+		} else if f.Result == AckAccepted {
 			a.State = "accepted"
 			for i, prior := range d.Attempts {
 				if i != index && prior.Part == a.Part && prior.State != "failed" && prior.State != "not_written" {

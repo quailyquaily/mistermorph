@@ -144,7 +144,7 @@ func TestJobDefinitionCheckedBeforeExecutionCommitAndDelivery(t *testing.T) {
 				var retry *resend
 				if manualResend {
 					// Simulate an unacked first attempt leaving delivery in unknown state.
-					if err := r.writeDelivery(ctx, run.ID, "generation", now, nil, func(outbound) error { return nil }); err != nil {
+					if err := r.writeDelivery(ctx, run.ID, "generation", now, nil, func(Outbound) error { return nil }); err != nil {
 						t.Fatal(err)
 					}
 					if err := r.store.reconcileDeliveries(ctx, "generation", now.Add(6*time.Second)); err != nil {
@@ -159,7 +159,7 @@ func TestJobDefinitionCheckedBeforeExecutionCommitAndDelivery(t *testing.T) {
 					t.Fatal(err)
 				}
 				writes := 0
-				if err := r.writeDelivery(ctx, run.ID, "generation", now.Add(7*time.Second), retry, func(outbound) error {
+				if err := r.writeDelivery(ctx, run.ID, "generation", now.Add(7*time.Second), retry, func(Outbound) error {
 					writes++
 					return nil
 				}); err == nil || writes != 0 {
@@ -219,7 +219,7 @@ func TestJobDefinitionCheckedBeforeExecutionCommitAndDelivery(t *testing.T) {
 			run = item
 		}
 		writes := 0
-		if err := r.writeDelivery(ctx, run.ID, "generation", now, nil, func(outbound) error {
+		if err := r.writeDelivery(ctx, run.ID, "generation", now, nil, func(Outbound) error {
 			writes++
 			return nil
 		}); err == nil || writes != 0 {

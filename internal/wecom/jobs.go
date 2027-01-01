@@ -483,7 +483,7 @@ func (r *Runtime) recoverJobs(ctx context.Context, now time.Time) {
 	}
 }
 
-func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now time.Time, retry *resend, write func(outbound) error) error {
+func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now time.Time, retry *resend, write func(Outbound) error) error {
 	var run jobRun
 	var stateKey string
 	var isJob bool
@@ -539,12 +539,12 @@ func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now 
 			return errTransientDelivery
 		}
 		wrappedWrite := write
-		write = func(o outbound) error {
+		write = func(o Outbound) error {
 			switch r.checkJobLive(run, stateKey) {
 			case jobInvalid:
 				return errJobStale
 			case jobTransientErr:
-				return errNotWritten
+				return ErrNotWritten
 			}
 			return wrappedWrite(o)
 		}
@@ -562,12 +562,12 @@ func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now 
 }
 
 var (
-	errJobStale          = fmt.Errorf("WeCom reminder definition changed: %w", errNotWritten)
+	errJobStale          = fmt.Errorf("WeCom reminder definition changed: %w", ErrNotWritten)
 	errTransientDelivery = errors.New("WeCom delivery temporarily unavailable")
 )
 
 func (r *Runtime) handleDeliveryWriteError(ctx context.Context, id, generation string, now time.Time, writeErr error) {
-	if errors.Is(writeErr, errNotWritten) || errors.Is(writeErr, errState) {
+	if errors.Is(writeErr, ErrNotWritten) || errors.Is(writeErr, errState) {
 		return
 	}
 	if errors.Is(writeErr, errFrame) {

@@ -8,9 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,14 +22,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/websocket"
+	"github.com/quailyquaily/mistermorph/llm"
 )
 
-// The WeCom transport candidate (internal/wecomjs/transport.js) in the embedded JavaScript
-// runtime, against the cases internal/wecom is held to (internal/wecomjs/parity.sh), fake sockets
-// with a fake clock, and a stand-in for the service on a real socket. Nothing here leaves this
-// machine, and nothing here is a registered channel.
+// The WeCom transport (transport.js of the built-in channel-wecom plugin) in the embedded
+// JavaScript runtime, against the cases the Go reference decoder is held to
+// (internal/wecomjs/parity.sh), fake sockets with a fake clock, and a stand-in for the service on
+// a real socket. Nothing here leaves this machine. The transport with its host, end to end, is
+// in internal/channelruntime/wecomchannel.
 
 const (
 	wecomTestBot    = "fixture-bot"
@@ -38,7 +43,7 @@ const (
 
 const wecomTransportManifest = `{
   "name": "test-wecom-transport",
-  "description": "the WeCom transport candidate under test",
+  "description": "the WeCom transport under test",
   "channel": {
     "id": "test_wecom_transport",
     "entry": "channel.js",
@@ -47,11 +52,19 @@ const wecomTransportManifest = `{
   }
 }`
 
-var wecomJSDir = filepath.Join("..", "..", "wecomjs")
+// wecomJSDir holds the cases and the test module; wecomPluginDir the module under test.
+var (
+	wecomJSDir     = filepath.Join("..", "..", "wecomjs")
+	wecomPluginDir = filepath.Join("..", "..", "plugins", "builtin", "channel-wecom")
+)
 
 func readWeComJSFile(t *testing.T, rel string) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(wecomJSDir, filepath.FromSlash(rel)))
+	dir := wecomJSDir
+	if rel == "transport.js" || rel == "channel.js" {
+		dir = wecomPluginDir
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +413,7 @@ func TestWeComTransportSession(t *testing.T) {
 		"subscribe_and_private_text", "rejected_callbacks", "keepalive", "keepalive_refused", "stale_connection",
 		"backoff_jitter_and_reset", "dial_timeout", "credentials_rejected", "displaced", "reconnect_is_kept",
 		"close_and_reconnect", "stop_is_prompt", "run_refusals", "listener_failures", "passive_reply", "write_failures",
-		"proactive_parts", "proactive_refusals", "secret_stays_in_the_subscription",
+		"host_writes", "proactive_parts", "proactive_refusals", "secret_stays_in_the_subscription",
 	}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("scenarios = %v\nwant %v", names, want)
@@ -719,145 +732,88 @@ func TestWeComTransportOnARealSocket(t *testing.T) {
 	}
 }
 
-// The candidate's run(host): it dials the service's address and no other with the host's socket,
-// says what state it is in, hands no message to the agent, and is a transport only: it exports
-// nothing a channel sends with. The dial is refused here, so nothing leaves this machine.
-func TestWeComCandidateRun(t *testing.T) {
-	var mu sync.Mutex
-	var states, dialed []string
-	delivered := 0
-	var logs bytes.Buffer
-	plugin, _ := writeTestPlugin(t, wecomTransportManifest, map[string]string{
-		"channel.js":   string(readWeComJSFile(t, "channel.candidate.js")),
-		"transport.js": string(readWeComJSFile(t, "transport.js")),
-	})
-	host, err := startJSHost(context.Background(), jsHostOptions{
-		Plugin:        plugin,
-		Config:        map[string]any{"bot_id": wecomTestBot, "bot_secret": wecomTestSecret},
-		RedactSecrets: []string{wecomTestSecret},
-		Logger:        slog.New(slog.NewTextHandler(&lockedWriter{buf: &logs}, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		WSDialer: &websocket.Dialer{NetDialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
-			mu.Lock()
-			dialed = append(dialed, network+" "+addr)
-			mu.Unlock()
-			return nil, errors.New("no network in this test")
-		}},
-		OnStatus: func(s StatusReport) {
-			mu.Lock()
-			states = append(states, s.State)
-			mu.Unlock()
-		},
-		OnDeliver: func(context.Context, InboundEvent) error {
-			mu.Lock()
-			delivered++
-			mu.Unlock()
-			return nil
-		},
-	})
-	if err != nil {
-		t.Fatalf("startJSHost: %v", err)
-	}
-	defer host.Close()
-
-	for _, name := range []string{"sendText", "sendProactive", "sendFile", "onWebhook", "loginStart", "notifyTargets"} {
-		if host.HasHook(context.Background(), name) {
-			t.Errorf("the candidate exports %s: it is a transport, not a channel yet", name)
-		}
-	}
-	var code strings.Builder
-	for _, line := range strings.Split(string(readWeComJSFile(t, "channel.candidate.js"))+string(readWeComJSFile(t, "transport.js")), "\n") {
-		if trimmed := strings.TrimSpace(line); !strings.HasPrefix(trimmed, "//") && !strings.HasPrefix(trimmed, "*") && !strings.HasPrefix(trimmed, "/*") {
-			code.WriteString(line + "\n")
-		}
-	}
-	source := code.String()
-	for _, word := range []string{"host.deliver", "host.fetch", "host.storage", "console."} {
-		if strings.Contains(source, word) {
-			t.Errorf("the candidate uses %s", word)
-		}
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	runDone := make(chan struct{})
-	go func() {
-		defer close(runDone)
-		_ = host.CallHook(ctx, "run", nil, nil)
-	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		mu.Lock()
-		ready := len(dialed) >= 1 && len(states) >= 2
-		mu.Unlock()
-		if ready {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the candidate dialed %v and reported %v in 10 seconds", dialed, states)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	cancel()
-	select {
-	case <-runDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("run did not end 5 seconds after it was cancelled")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, addr := range dialed {
-		if addr != "tcp openws.work.weixin.qq.com:443" {
-			t.Errorf("the candidate dialed %q, want the service's address only", addr)
-		}
-	}
-	if len(states) < 2 || states[0] != "connecting" || states[1] != "reconnecting" {
-		t.Errorf("statuses = %v, want connecting, then reconnecting", states)
-	}
-	if delivered != 0 {
-		t.Errorf("%d messages were handed to the agent", delivered)
-	}
-	if strings.Contains(logs.String(), wecomTestSecret) {
-		t.Errorf("the secret is in the log:\n%s", logs.String())
-	}
-}
-
-// Nothing of the candidate is discovered: no built-in plugin provides a "wecom" channel, the id
-// stays reserved for the Go channel, the candidate's folder has no manifest, and no built-in or
-// installable plugin folder is named for WeCom.
-func TestWeComCandidateIsNotRegistered(t *testing.T) {
-	if name := plugins.BuiltinChannelPlugin("wecom"); name != "" {
-		t.Errorf("the built-in plugin %q provides the wecom channel", name)
+// The built-in plugin is the WeCom host's transport and never a channel of this runtime: Run
+// refuses it before a module is started, so no socket is opened here that would take the place
+// of the host's, and no message reaches the path that takes a sender for the owner on a
+// plugin's word or a setting. internal/wecomjs stays a folder of cases with no manifest.
+func TestWeComIsNotRunByTheGenericRuntime(t *testing.T) {
+	if name := plugins.BuiltinChannelPlugin("wecom"); name != "channel-wecom" {
+		t.Errorf("the wecom channel is provided by %q, want the built-in channel-wecom", name)
 	}
 	if plugins.ValidChannelID("wecom") {
-		t.Error(`a plugin may claim the channel id "wecom"`)
+		t.Error(`a plugin runtime may be named for the channel id "wecom"`)
 	}
-	err := filepath.WalkDir(wecomJSDir, func(path string, d fs.DirEntry, err error) error {
+	plugins.BuiltinsForTest(t)
+	plugin, err := plugins.NewStore(t.TempDir()).LoadBuiltin("channel-wecom")
+	if err != nil {
+		t.Fatalf("LoadBuiltin: %v", err)
+	}
+	if plugin.Channel == nil || !plugin.Channel.HostManaged {
+		t.Fatalf("channel = %+v, want one run by its own host", plugin.Channel)
+	}
+	started := 0
+	prev := startJSHost
+	startJSHost = func(ctx context.Context, opts jsHostOptions) (*jsHost, error) {
+		started++
+		return prev(ctx, opts)
+	}
+	t.Cleanup(func() { startJSHost = prev })
+	deps := Dependencies{CommonDependencies: depsutil.CommonDependencies{
+		Logger:          func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
+		LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
+		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+		CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return nil, errors.New("no model in this test") },
+		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+			return agent.DefaultPromptSpec(), nil, nil
+		},
+	}}
+	if err := deps.CommonDependencies.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = Run(ctx, deps, RunOptions{
+		Plugin: plugin,
+		Config: map[string]any{"bot_id": wecomTestBot, "bot_secret": wecomTestSecret, "owner_user_ids": "fixture-user", "owners": "fixture-user"},
+	})
+	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "run by its own host") {
+		t.Fatalf("Run = %v: the generic runtime ran the WeCom channel", err)
+	}
+	if started != 0 {
+		t.Errorf("the module was started %d times", started)
+	}
+	if strings.Contains(err.Error(), wecomTestSecret) {
+		t.Errorf("the refusal quotes the secret: %v", err)
+	}
+
+	err = filepath.WalkDir(wecomJSDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if name := d.Name(); name == plugins.NativeManifest || name == "plugin.json" || name == ".morph-plugin" || name == ".claude-plugin" || strings.HasSuffix(name, ".go") {
-			t.Errorf("internal/wecomjs has %s: the candidate must stay a module with no manifest and no Go package", path)
+			t.Errorf("internal/wecomjs has %s: it holds the cases, not a plugin or a Go package", path)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{filepath.Join("..", "..", "plugins", "builtin"), filepath.Join("..", "..", "..", "plugins")} {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			if strings.Contains(strings.ToLower(entry.Name()), "wecom") {
-				t.Errorf("%s holds %s", dir, entry.Name())
-			}
+	entries, err := os.ReadDir(filepath.Join("..", "..", "..", "plugins"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(strings.ToLower(entry.Name()), "wecom") {
+			t.Errorf("plugins/ holds %s: the WeCom transport is built in and is not installed", entry.Name())
 		}
 	}
 }
 
 // The handoff the README describes: the record the module gives for one message, and the parts of
-// it an InboundEvent has no field for. When the host's InboundEvent gains one of them, or the
-// record changes, internal/wecomjs/testdata/handoff.json and the README are out of date.
+// it an InboundEvent has no field for, which is why the record goes to the WeCom host through
+// the plugin's pull and not through host.deliver. When the host's InboundEvent gains one of
+// them, or the record changes, internal/wecomjs/testdata/handoff.json and the README are out of
+// date.
 func TestWeComTransportHandoffGap(t *testing.T) {
 	var file struct {
 		Bot          string         `json:"bot"`

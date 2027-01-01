@@ -16,9 +16,12 @@ import (
 type Config struct {
 	Bot, Secret    string
 	Enabled        bool
-	ConfirmedChat  bool                                          // Opt-in challenge/response with no tools or proactive sends.
-	ProactiveLimit int                                           // Byte limit for proactive delivery (64..20480; 0 disables proactive sends).
-	CheckOutput    func(context.Context, string) (string, error) `json:"-"`
+	ConfirmedChat  bool // Opt-in challenge/response with no tools or proactive sends.
+	ProactiveLimit int  // Byte limit for proactive delivery (64..20480; 0 disables proactive sends).
+	// NewTransport makes the transport a Run connects with. Without one, or
+	// when it fails, the channel stays down as transport_unavailable.
+	NewTransport func() (Transport, error)                     `json:"-"`
+	CheckOutput  func(context.Context, string) (string, error) `json:"-"`
 }
 
 type Request struct {
@@ -93,7 +96,9 @@ type Runtime struct {
 	active       map[string]context.CancelFunc
 	workers      sync.WaitGroup
 	answer       func(context.Context, Request) (string, error)
-	dial         func(context.Context) (socket, error)
+	// transport makes the transport of one Run; live is the one running now.
+	transport func() (Transport, error)
+	live      Transport
 }
 
 func NewRuntime(root string, config Config, answer func(context.Context, Request) (string, error)) *Runtime {
@@ -108,6 +113,7 @@ func NewRuntime(root string, config Config, answer func(context.Context, Request
 		answer:    answer,
 		manual:    make(chan resendRequest),
 		reconnect: make(chan struct{}, 1),
+		transport: config.NewTransport,
 	}
 }
 
@@ -210,13 +216,6 @@ func (r *Runtime) Run(ctx context.Context) error {
 		r.mu.Unlock()
 		return nil
 	}
-	c := connection{bot: r.config.Bot, secret: r.config.Secret, dial: r.dial, tick: r.tick, reconnect: r.reconnect}
-	c.acknowledge = func(ctx context.Context, generation string, f frame) {
-		r.rejectPairing(generation, f)
-		if result, err := ackFrom(f); err == nil {
-			r.acknowledge(ctx, generation, result)
-		}
-	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
 	go func() {
@@ -237,9 +236,22 @@ func (r *Runtime) Run(ctx context.Context) error {
 		<-workerDone
 		r.workers.Wait()
 	}()
-	return c.run(ctx, r.reportConnection, func(generation string, callback callback) {
-		r.accept(ctx, generation, inboundFrom(callback))
-	})
+	defer r.reportConnection(disabled)
+	for {
+		_ = r.serve(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// The transport is gone without being asked to, or never started.
+		// Nothing is connected and nothing dials until the owner reconnects.
+		r.reportConnection(unavailable)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-r.reconnect:
+			r.reportConnection(connecting)
+		}
+	}
 }
 
 func (r *Runtime) reportConnection(status connectionStatus) {
@@ -327,12 +339,15 @@ func (r *Runtime) receive(ctx context.Context, generation string, incoming callb
 }
 
 // deliver hands the sink what is due on this connection, one durable attempt
-// per write. A sink error wrapping errNotWritten says the write never left;
+// per write. A sink error wrapping ErrNotWritten says the write never left;
 // any other error leaves the attempt uncertain.
-func (r *Runtime) deliver(ctx context.Context, generation string, write func(outbound) error) {
+func (r *Runtime) deliver(ctx context.Context, generation string, write func(Outbound) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.blocked {
+	// Only the live connection is handed anything: a transport that lost its
+	// connection, or another one's generation, cannot take it over.
+	if r.blocked || r.status != connected || generation == "" ||
+		(r.generation != "" && r.generation != generation) {
 		return
 	}
 	r.generation = generation
@@ -365,7 +380,7 @@ func (r *Runtime) deliver(ctx context.Context, generation string, write func(out
 			if err == nil || errors.Is(err, errState) {
 				break
 			}
-			if errors.Is(err, errScope) || errors.Is(err, errFrame) || errors.Is(err, errNotWritten) || errors.Is(err, errTransientDelivery) {
+			if errors.Is(err, errScope) || errors.Is(err, errFrame) || errors.Is(err, ErrNotWritten) || errors.Is(err, errTransientDelivery) {
 				continue
 			}
 			break
@@ -661,15 +676,25 @@ func (r *Runtime) DelayedDeliveryAvailable() bool { return r.proactiveLimit() > 
 func (r *Runtime) Reconnect(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if ctx.Err() != nil || (r.status != displaced && r.status != rejected) {
+	if ctx.Err() != nil || r.blocked {
 		return errScope
 	}
-	select {
-	case r.reconnect <- struct{}{}:
+	switch r.status {
+	case displaced, rejected:
+		// The same connection's transport dials again; no second one is made.
+		if r.live == nil {
+			return errScope
+		}
+		r.live.Reconnect()
 		return nil
-	default:
-		return errScope
+	case unavailable:
+		select {
+		case r.reconnect <- struct{}{}:
+			return nil
+		default:
+		}
 	}
+	return errScope
 }
 
 func (r *Runtime) Disable(ctx context.Context, unpair bool) error {

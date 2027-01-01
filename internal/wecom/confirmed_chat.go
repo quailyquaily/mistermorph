@@ -21,7 +21,7 @@ type chatChallenge struct {
 	generation, request string
 	issued              time.Time
 	proof               string
-	notice              *outbound
+	notice              *Outbound
 }
 
 func (p *chatChallenge) current(generation string, now time.Time) bool {
@@ -149,7 +149,7 @@ func (r *Runtime) receiveChat(ctx context.Context, generation string, c callback
 	}
 }
 
-func (r *Runtime) writeChallenge(ctx context.Context, generation string, write func(outbound) error) {
+func (r *Runtime) writeChallenge(ctx context.Context, generation string, write func(Outbound) error) {
 	p := r.chat
 	if !p.current(generation, time.Now()) || r.status != connected || r.blocked {
 		r.chat = nil

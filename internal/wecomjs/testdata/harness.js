@@ -1,4 +1,4 @@
-// The test module of transport.js. internal/channelruntime/pluginchannel/wecom_transport_test.go
+// The test module of transport.js (internal/plugins/builtin/channel-wecom). internal/channelruntime/pluginchannel/wecom_transport_test.go
 // loads it as a channel entry beside transport.js and calls its functions: `frames` and
 // `outbound` run the shared cases through the codec, `scenario` drives a session over fake
 // sockets and a fake clock, and `run` with the `live*` functions serves a real socket.
@@ -799,6 +799,99 @@ const scenarios = {
     t.ok(w2.sockets[0].closed, "that socket is closed");
     w.session.stop();
     w2.session.stop();
+    await w.settle();
+  },
+
+  // The host's own writes: the frame the host made, under the request it named, on the
+  // connection it named, written once. Whether it left is known at once; how it ended, later.
+  async host_writes(t, fixture) {
+    const w = world();
+    const s = await w.connect();
+    const reply = { generation: "t1", command: "aibot_respond_msg", requestId: "callback", streamId: "final", content: "你好" };
+
+    // Written, then accepted.
+    let sent = w.session.write(reply);
+    t.eq(await sent.written, { state: "written" }, "a reply the socket took");
+    t.eq(s.sent[1], fixture.passive, "the reply, against the SDK's");
+    let over = false;
+    sent.outcome.then(() => (over = true));
+    await w.settle();
+    t.ok(!over, "the outcome waits for the service");
+    s.ack("callback", 0, "aibot_respond_msg");
+    t.eq(await sent.outcome, { state: "accepted", requestId: "callback" }, "the outcome of an acknowledged reply");
+
+    // A proactive message goes to the recipient the host names, under the host's request.
+    sent = w.session.write({ generation: "t1", command: "aibot_send_msg", requestId: "host-1", recipient: "fixture-user", content: "part" });
+    t.eq(await sent.written, { state: "written" }, "a message the socket took");
+    t.eq(s.sent[2], { cmd: "aibot_send_msg", headers: { req_id: "host-1" }, body: { chatid: "fixture-user", msgtype: "markdown", markdown: { content: "part" } } }, "the message");
+    s.ack("host-1", 93000);
+    t.eq(await sent.outcome, { state: "failed", reason: "rejected", errcode: 93000, requestId: "host-1" }, "a message the service refuses");
+
+    // What never leaves: a request used before, another connection's generation, none, a
+    // command that is not the host's, and a frame that is not valid.
+    const before = s.sent.length;
+    const never = async (req, reason, what) => {
+      const refused = w.session.write(req);
+      t.eq(await refused.written, { state: "not_written", reason }, what + ": whether it left");
+      t.eq(await refused.outcome, { state: "not_written", reason, requestId: req.requestId }, what + ": how it ended");
+    };
+    await never(reply, "request_reused", "a request used before");
+    await never({ ...reply, requestId: "other", generation: "t0" }, "stale_connection", "another connection's generation");
+    await never({ ...reply, requestId: "other", generation: undefined }, "stale_connection", "no generation");
+    await never({ ...reply, requestId: "other", command: "aibot_subscribe" }, "invalid_frame", "a command that is not the host's");
+    await never({ ...reply, requestId: "other", command: undefined }, "invalid_frame", "no command");
+    await never({ ...reply, requestId: "other", content: "a".repeat(20481) }, "invalid_frame", "a reply over the limit");
+    await never({ ...reply, requestId: "other", streamId: "" }, "invalid_frame", "a reply without a stream");
+    await never({ generation: "t1", command: "aibot_send_msg", requestId: "other", recipient: "", content: "hi" }, "invalid_frame", "a message to nobody");
+    await never({ generation: "t1", command: "aibot_send_msg", requestId: "o ther", recipient: "fixture-user", content: "hi" }, "invalid_frame", "a request that is not an identifier");
+    t.eq(s.sent.length, before, "frames sent for writes that were refused");
+
+    // Written and never acknowledged: it left, and its outcome is uncertain after 5 seconds.
+    sent = w.session.write({ generation: "t1", command: "aibot_send_msg", requestId: "host-2", recipient: "fixture-user", content: "hi" });
+    t.eq(await sent.written, { state: "written" }, "a message nobody acknowledges");
+    await w.advance(5000);
+    t.eq(await sent.outcome, { state: "uncertain", reason: "ack_timeout", requestId: "host-2" }, "no acknowledgement in 5 seconds");
+    const quiet = s.sent.length;
+    await w.advance(2000);
+    t.eq(s.sent.length, quiet, "an uncertain write is not sent again");
+    s.ack("host-2", 0);
+    await w.settle();
+    t.eq(w.acks[w.acks.length - 1], { generation: "t1", requestId: "host-2", command: "", errcode: 0, settled: false }, "its late acknowledgement");
+
+    // A write that never ends: nobody can tell whether it left.
+    s.write = "hang";
+    sent = w.session.write({ generation: "t1", command: "aibot_send_msg", requestId: "host-3", recipient: "fixture-user", content: "hi" });
+    let known = false;
+    sent.written.then(() => (known = true));
+    await w.advance(4999);
+    t.ok(!known, "a hanging write is not called written or not written before the budget is over");
+    await w.advance(1);
+    t.eq(await sent.written, { state: "uncertain", reason: "ack_timeout" }, "a write that does not end in 5 seconds");
+    t.eq((await sent.outcome).state, "uncertain", "its outcome");
+
+    // A write the socket refuses certainly did not leave.
+    s.write = "throw";
+    sent = w.session.write({ generation: "t1", command: "aibot_send_msg", requestId: "host-4", recipient: "fixture-user", content: "hi" });
+    const refusedWrite = await sent.written;
+    t.eq(refusedWrite, { state: "not_written", reason: "write_failed" }, "a write the socket refuses");
+    t.ok(!JSON.stringify(refusedWrite).includes(SECRET), "the socket's error is not in the answer");
+    await w.settle();
+    t.ok(s.closed, "the socket is closed");
+
+    // Without a connection nothing is written, and a write pending when it ends is uncertain.
+    await never({ generation: "t1", command: "aibot_send_msg", requestId: "host-5", recipient: "fixture-user", content: "hi" }, "not_connected", "no connection");
+    await w.advance(750);
+    const second = w.sockets[1];
+    second.ack(second.sent[0].headers.req_id);
+    await w.settle();
+    await never({ generation: "t1", command: "aibot_send_msg", requestId: "host-6", recipient: "fixture-user", content: "hi" }, "stale_connection", "the generation of the connection before");
+    const next = w.session.generation();
+    t.ok(next !== "" && next !== "t1", "the new connection has a generation of its own");
+    sent = w.session.write({ generation: next, command: "aibot_send_msg", requestId: "host-7", recipient: "fixture-user", content: "hi" });
+    t.eq(await sent.written, { state: "written" }, "a message on the new connection");
+    second.end();
+    t.eq(await sent.outcome, { state: "uncertain", reason: "connection_lost", requestId: "host-7" }, "a write pending when the connection ends");
+    w.session.stop();
     await w.settle();
   },
 

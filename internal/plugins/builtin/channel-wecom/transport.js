@@ -1,7 +1,8 @@
-// The WeCom Intelligent Robot transport for a JavaScript channel: a candidate, not a registered
-// channel. It is the protocol half of internal/wecom (protocol.go, session.go and the encoding in
-// outbox.go) and nothing more: it decides nothing about who may talk to the agent, binds no owner,
-// keeps no receipts and retries no delivery whose outcome it does not know. See README.md.
+// The WeCom Intelligent Robot transport: the socket protocol of the built-in channel-wecom plugin
+// (channel.js beside it). It is the protocol and nothing more: it decides nothing about who may
+// talk to the agent, binds no owner, keeps no receipts and retries no delivery whose outcome it
+// does not know. Those are the host's (internal/wecom). See README.md, and
+// internal/wecomjs/README.md for the cases it is held to.
 //
 // The module needs nothing of the host but what it is given: a function that opens a socket (the
 // shape of host.openWebSocket's connection: send, nextFrame, close), a source of random tokens,
@@ -737,8 +738,9 @@ export function createSession(options) {
         }, HEARTBEAT_MS);
       };
 
-      // Sends one frame of the host's and resolves how it ended.
-      const deliver = (frame) =>
+      // Sends one frame of the host's and resolves how it ended. `onWritten`, when given, is
+      // called once the socket took the frame.
+      const deliver = (frame, onWritten) =>
         new Promise((settleOutcome) => {
           const id = frame.headers.req_id;
           if (done || !healthy) return settleOutcome({ state: OUTCOME.notWritten, reason: "not_connected", requestId: id });
@@ -760,7 +762,9 @@ export function createSession(options) {
           wait.timer = timers.setTimeout(() => wait.settle({ state: OUTCOME.uncertain, reason: "ack_timeout", requestId: id }), ACK_BUDGET_MS);
           pending.set(id, wait);
           write(frame).then(
-            () => {},
+            () => {
+              if (typeof onWritten === "function") onWritten();
+            },
             () => {
               // The socket took no whole frame, so the service read none. The connection is
               // of no more use.
@@ -966,6 +970,47 @@ export function createSession(options) {
     return { state: OUTCOME.accepted, accepted, total: parts.length, outcomes };
   }
 
+  /**
+   * Writes one message the host made, under the request the host named, on the connection the
+   * host names: { generation, command, requestId, streamId, recipient, content }. `command` is
+   * aibot_respond_msg (a finished reply to the callback `requestId`, on stream `streamId`) or
+   * aibot_send_msg (Markdown to `recipient`). It is written once and never again.
+   *
+   * Returns two promises. `written` resolves as soon as it is known whether the frame left:
+   * { state: "written" }, { state: "not_written", reason } when it certainly did not, and
+   * { state: "uncertain", reason } when that cannot be told. `outcome` resolves how it ended,
+   * as every send's does.
+   */
+  function write(req) {
+    const requestId = req && req.requestId;
+    const never = (reason) => {
+      const outcome = refused(reason, requestId);
+      return { written: Promise.resolve({ state: OUTCOME.notWritten, reason }), outcome };
+    };
+    let frame;
+    try {
+      if (req.command === COMMANDS.respond) frame = finishedReply(requestId, req.streamId, req.content);
+      else if (req.command === COMMANDS.send) frame = markdownFrame(requestId, req.recipient, req.content, PASSIVE_LIMIT);
+      else throw new FrameError();
+    } catch (_) {
+      return never("invalid_frame");
+    }
+    if (!live || !live.healthy()) return never("not_connected");
+    if (typeof req.generation !== "string" || live.generation !== req.generation) return never("stale_connection");
+    let left;
+    const written = new Promise((resolve) => {
+      left = resolve;
+    });
+    const outcome = live.deliver(frame, () => left({ state: "written" }));
+    outcome.then((ended) => {
+      // An outcome before the socket said the frame left: an answer means it did.
+      if (ended.state === OUTCOME.notWritten) left({ state: OUTCOME.notWritten, reason: ended.reason });
+      else if (ended.state === OUTCOME.uncertain) left({ state: OUTCOME.uncertain, reason: ended.reason });
+      else left({ state: "written" });
+    });
+    return { written, outcome };
+  }
+
   return Object.freeze({
     run,
     stop,
@@ -973,6 +1018,7 @@ export function createSession(options) {
     reply,
     sendMarkdown,
     sendParts,
+    write,
     status: () => status,
     generation: () => (live && live.healthy() ? live.generation : ""),
     stats: () => ({ ...stats }),

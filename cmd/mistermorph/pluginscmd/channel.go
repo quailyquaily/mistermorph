@@ -282,6 +282,9 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 	if plugin.Channel == nil {
 		return nil, nil, fmt.Errorf("plugin %q does not define a channel", plugin.Name)
 	}
+	if plugin.Channel.HostManaged {
+		return nil, nil, fmt.Errorf("channel %q is run by its own host: turn it on in Settings > Channels of the Console", plugin.Channel.ID)
+	}
 
 	values, secrets, _, err := telegramlegacy.ResolveRuntimeConfig(ctx, store, plugin, viper.GetViper())
 	if err != nil {
