@@ -88,7 +88,7 @@ morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/pl
 
 | Plugin | Description |
 | --- | --- |
-| `showcase` | Developer playground and reference template demonstrating native plugin capabilities in one folder: `$showcase:tour` skill, 7 lifecycle hooks (including `TurnEnd`, `mcp_tool` hook, opt-in `PreToolUse` `updatedInput`, and `Stop` continuation), on-demand `stdio` MCP server (`$mcp_showcase`), all 7 `config` field types + `secref` secret redaction, `plugin:showcase` helper roles (`inspector`, `scribe`), offered cron jobs (`daily-pulse`, `channel-digest`), an interactive Console Canvas (`morph/ui`, checklist, `voice`, `workspace`, `canvas.media`, sync/confirm/task actions, session watching, `morph plugins notify`), an embedded zero-token `moejs` memory module (`memory/memory.js`), and an embedded zero-token `moejs` loopback channel (`showcase`). |
+| `showcase` | Developer playground and reference template demonstrating native plugin capabilities in one folder: `$showcase:tour` skill, 7 lifecycle hooks (including `TurnEnd`, `mcp_tool` hook, opt-in `PreToolUse` `updatedInput`, and `Stop` continuation), on-demand `stdio` MCP server (`$mcp_showcase`), all 7 `config` field types + `secref` secret redaction, `plugin:showcase` helper roles (`inspector`, `scribe`), offered cron jobs (`daily-pulse`, `channel-digest`), a native TSX Console Canvas (`morph/ui` + `nsh/base`, checklist, `voice`, `workspace`, `canvas.media`, JS/command/task actions, session watching, `morph plugins notify`), an embedded zero-token `moejs` memory module (`memory/memory.js`), and an embedded zero-token `moejs` loopback channel (`showcase`). |
 | `achievements` | Tracks conversation milestones and unlocks 64 badges (first message, late-night session, seven-day streak, etc.). One unearned badge is secret—hidden even from the agent. Disable its `announce` setting in **Settings › Plugins** to collect badges silently, or ask the agent to list your achievements. Includes a read-only [Console page](#a-page-in-the-console) displaying draggable, rotatable paper medals (outlines for unearned ones; declares no actions). Counters live as plain text files in `file_state_dir/plugins/.data/achievements`. |
 | `rearview` | A local diagnostic ledger with nothing private in it. Each turn and each sub-agent run leaves one line such as `2026-12-28T01:05Z  rv_a1b2c3d4  turn>read>bash!  !`: a time to the minute, a random id, a chain of words from a fixed list of 25 (MCP tools are all `mcp`, plugin tools `plugin_tool`, unknown names are dropped) and the worst mark (`✓` verified, `?` unconfirmed, `!` failed; a mark only gets worse). No prompt, reply, path, tool input or output, error text, name or id is kept, and nothing is sent anywhere. Its hooks and its page's actions (`filter`, `freeze`, `ack_milestone`, `clear`) are one in-process `moejs` module; the ledger is the page's `state.json`, and the [Console page](#a-page-in-the-console) shows it, filters it and freezes it to plain text to copy. `ledger_cap` sets how many entries are kept (default 10000). |
 | `board` | A four-column Kanban board (To do, Doing, Review, Done) whose cards are worked on by Console conversations of their own. A background `service` starts a topic for each card that enters Doing (optionally in a new Git worktree, `worktree: "new"`), keeps up to `parallel` cards at work outside the board's pause hours, flags a card whose conversation waits for you, and moves a card to Review once its conversation has stayed finished for four seconds. Tools (`plugin_board__board_list`, `board_show`, `board_add_card`, `board_move_card`, `board_send_followup`), a workbench [Console page](#a-page-in-the-console) (`surface: "both"`, `start_expanded`), cards shared through `<workspace>/.mistermorph/boards.json`, and issues imported and closed with the local `gh` or `tea` CLI. None of it spends model tokens except the cards' own conversations. Needs the Console runtime. |
@@ -128,10 +128,10 @@ Available on both the Console API and each runtime API:
 | `POST /settings/plugins/remove` | Uninstall a plugin. |
 | `POST /settings/plugins/enable` | Enable or disable an installed plugin. |
 | `POST /settings/plugins/config` | Update plugin settings: `{"name", "values"?, "secrets"?, "unset"?}`. |
-| `GET /settings/plugins/canvas` | Return Canvas type, entry, actions and state. HTML pages also include the document and content security policy. |
+| `GET /settings/plugins/canvas` | Return Canvas `type` (`"html"` or `"native"`), `entry`, `surface`, `actions`, and `state`. HTML pages include `html` and `csp`; native pages include `media_origins` and, when `?native=<runtime>` matches the client runtime, `runtime` and the compiled JS `module`. |
 | `GET /settings/plugins/canvas/state` | Read a plugin's current Canvas `state.json`. |
 | `GET /settings/plugins/canvas/context` | Read workspace context for a `"workspace"`-capable plugin (`?name=<plugin>&topic_id=<topic>`). |
-| `POST /settings/plugins/canvas/action` | Execute a declared Canvas action (command or chat task). |
+| `POST /settings/plugins/canvas/action` | Execute a declared Canvas action (`command`, JS `entry`, or chat task). |
 
 ### In a conversation
 
@@ -179,11 +179,11 @@ When `tools.tool_search.enabled` is active, normal conversations can also discov
 
 | Component | Location | Behavior in Mister Morph |
 | --- | --- | --- |
-| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `hooks` and MCP servers. Native `.morph-plugin/plugin.json` adds `id`, `title`, `logo`, `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, `channel`, `memory`, `tools`, and `service`. Claude Code's manifest also has `skills` and `agents` paths, which are read from it only. |
+| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `hooks` and MCP servers. Native `.morph-plugin/plugin.json` adds `schema_version`, `id`, `title`, `logo`, `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, `channel`, `memory`, `tools`, and `service`. Claude Code's manifest also has `skills` and `agents` paths, which are read from it only. |
 | Configuration | `config` in `.morph-plugin/plugin.json` | User settings in **Settings › Plugins** and `morph plugins config`. See [Plugin configuration](#plugin-configuration). |
 | Skills | `skills/<skill>/SKILL.md` (plus the `skills` paths of a Claude Code manifest) | Registered alongside user skills as `<plugin>:<skill>`. |
 | Hooks | `hooks/hooks.json`, or manifest `hooks` | Shell commands, calls of the plugin's own MCP tools, and embedded JavaScript (`moejs`) functions at lifecycle events. See [Hooks](#hooks). |
-| Canvas page | `canvas` in `.morph-plugin/plugin.json` | Sandboxed UI shown beside chat or in a dialog, with command, embedded JS (`moejs`), or chat-task actions. See [A page in the Console](#a-page-in-the-console). |
+| Canvas page | `canvas` in `.morph-plugin/plugin.json` | Native TSX (`nsh`, `nsh/base`, `morph/ui`) or sandboxed HTML WebView page shown beside chat, as a top-level workbench, or in a dialog, with command, embedded JS (`moejs`), or chat-task actions. See [A page in the Console](#a-page-in-the-console). |
 | Agents | `agents/<name>.md` (plus the `agents` paths of a Claude Code manifest) | Exposed as role set `plugin:<name>`. See [Roles from agent files](#roles-from-agent-files). |
 | Jobs | `jobs` in `.morph-plugin/plugin.json` | Opt-in scheduled job templates. See [Jobs a plugin offers](#jobs-a-plugin-offers). |
 | Channel | `channel` in `.morph-plugin/plugin.json` | Embedded JavaScript (`moejs`) messaging adapter. See [JavaScript channel plugins](#javascript-channel-plugins). |
@@ -822,10 +822,13 @@ host.post("canvas.message", JSON.stringify({ type: "ready" }));
 
 ##### Components and appearance
 
-Use named imports from `morph/ui`. The compiler includes the module in the
-page. The controls run inside the plugin view and need no extra permissions.
-See the [type declarations](../assets/schema/morph-plugin-ui.d.ts) and the
-[checklist example](../plugins/showcase/canvas/Page.tsx).
+A native TSX page can adopt as much or as little of the Console's UI kit and theme as it wants:
+
+1. **Pure `nsh` / `nsh/base` (custom look, no Morph theme)**: Omit `morph/ui` completely. The compiler links no theme helper, so the child `nsh` runtime starts clean and you control every style or call `setTheme(...)` / `setColorScheme(...)` yourself.
+2. **Morph theme and font scale on your own `nsh` / `nsh/base` controls**: Write `import "morph/ui";` for its side effects (or `import { theme, token } from "morph/ui";`) and post `{"type":"ready"}`. The module applies the active Console palette, light/dark scheme, and font-size level (1–5) from `init` and updates live on `appearance` messages while you build controls directly from `nsh` and `nsh/base` (`Switch`, `Slider`, `ToggleGroup`, `Collapsible`, `TextView`, etc.).
+3. **Themed `morph/ui` controls (freely mixed with `nsh` / `nsh/base`)**: Use named imports from `morph/ui` alongside any `nsh` or `nsh/base` primitives. The compiler links the module into the page; the controls run inside the plugin view and need no extra permissions.
+
+See the [type declarations](../assets/schema/morph-plugin-ui.d.ts), the [starter module](../assets/schema/morph-plugin-ui.example.tsx), and the [full Showcase playground](../plugins/showcase/canvas/Page.tsx).
 
 | Export | Main props |
 | --- | --- |
@@ -837,21 +840,52 @@ See the [type declarations](../assets/schema/morph-plugin-ui.d.ts) and the
 | `Progress` | `value` from 0 to 1 |
 | `Empty` | `title` |
 
-All controls accept `class` and `testID`. Import `"morph/ui"` for its side
-effects if you only want the theme on your own controls. Send `ready` as
-above. The module applies the appearance from `init` and listens for
-`appearance` messages while the page stays mounted. Each client uses its
-own settings. Older hosts without appearance support supply no theme.
+All controls accept `class` and `testID`. Each client supplies its own active
+theme and font-size settings; older hosts without appearance support omit
+`appearance`.
 
-Use semantic colors like `bg-card`, `text-foreground`, `text-muted-foreground`,
-`border-line` and `bg-primary`. Use `text-(--text-sm)` or `text-(--text-xl)`
-for text that follows the selected font size. See the
+When `morph/ui` is imported, use semantic colors like `bg-card`, `text-foreground`,
+`text-muted-foreground`, `border-line` and `bg-primary`, and `text-(--text-sm)` or
+`text-(--text-xl)` for text that follows the selected font size. See the
 [token names](../web/console-nsh/theme.json) for sizes, line heights, radii
 and colors. For computed styles, the reactive `token("primary")` reads the
 current palette and `token("text-sm")` returns a scaled size such as `"14px"`.
-`theme()` returns the theme id, scheme, font level (1–5), font scale and
-`cssVars`. Read these functions in a reactive expression. Before `init`,
-`theme()` returns `null` and `token()` returns `undefined`.
+`theme()` returns `{ id, scheme, fontLevel, fontScale, cssVars }`. Read these
+functions in a reactive expression; before `init`, `theme()` returns `null`
+and `token()` returns `undefined`.
+
+##### HTML WebView appearance and theme
+
+HTML Canvas pages (`"type": "html"`, the default) receive the same `appearance`
+payload on `init` (after posting `{"type":"ready"}`) and live `{"type":"appearance","appearance":{…}}`
+events whenever the user switches the Console theme or font size, without
+reloading the WebView.
+
+In addition, the host pre-load script mirrors the active appearance onto `:root`
+(`<html>`) automatically:
+
+- **Attributes and native form scheme**: `data-scheme="light|dark"`, `data-theme="<id>"`, `data-font-level="<1..5>"`, and `style.colorScheme = "light" | "dark"` (so scrollbars, inputs, and `<select>` controls match the Console's light or dark theme even when the OS or browser differs).
+- **Scoped CSS custom properties**: `--morph-font-scale` and `--morph-<token>` for every active token in [`theme.json`](../web/console-nsh/theme.json) (for example `--morph-background`, `--morph-foreground`, `--morph-card`, `--morph-primary`, `--morph-muted`, `--morph-line`, `--morph-text-sm`). Because every variable is prefixed with `--morph-`, a plugin's own `--bg`, `--card`, or `--line` variables are never overwritten.
+
+An HTML page can either keep its own palette while honoring the Console's light/dark mode:
+
+```css
+:root { --bg: #f5f4f1; --ink: #1f1e1c; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) { --bg: #1b1b1d; --ink: #ececec; }
+}
+:root[data-scheme="dark"] { --bg: #1b1b1d; --ink: #ececec; }
+```
+
+or adopt Morph's live theme tokens directly with fallback defaults:
+
+```css
+body {
+  background: var(--morph-background, #f3f7fb);
+  color: var(--morph-foreground, #17182b);
+  font-size: var(--morph-text-sm, 14px);
+}
+```
 
 ##### Compiler and runtime
 
@@ -945,7 +979,7 @@ Action commands run with your OS user's permissions just like hooks; every actio
 
 #### Sandbox and Content Security Policy
 
-Each Canvas page runs inside a sandboxed web view with an isolated origin, receives no session token, and cannot call the Console API. The agent injects this Content-Security-Policy as the document's first element:
+Neither Canvas type receives a Console session token or direct Console API access: native TSX pages run in a separate `nsh` child runtime (or an `allow-scripts` iframe on the web) granted only `canvas.message`, while HTML Canvas pages run inside a sandboxed web view with an isolated origin where the agent injects this Content-Security-Policy as the document's first element:
 
 ```text
 default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:;

@@ -9,6 +9,7 @@ export default defineConfig({
   lang: 'en-US',
   description: 'Docs for usage, runtime, operations, and core embedding.',
   cleanUrls: true,
+  ignoreDeadLinks: [/^\/schema\/[A-Za-z0-9_.-]+\.tsx$/],
   lastUpdated: true,
   appearance: false,
   head: [

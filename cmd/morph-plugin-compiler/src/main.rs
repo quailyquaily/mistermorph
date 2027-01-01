@@ -111,9 +111,14 @@ mod tests {
 
     #[test]
     fn compiles_showcase_canvas_page() {
-        let js = compile(include_str!("../../../plugins/showcase/canvas/Page.tsx")).unwrap();
-        assert!(!js.contains("from \"morph/ui\"") && !js.contains("from 'morph/ui'"));
-        assert!(js.contains("__morphUI.theme"));
-        assert!(js.contains("__morphUI.token"));
+        for source in [
+            include_str!("../../../plugins/showcase/canvas/Page.tsx"),
+            include_str!("../../../assets/schema/morph-plugin-ui.example.tsx"),
+        ] {
+            let js = compile(source).unwrap();
+            assert!(!js.contains("from \"morph/ui\"") && !js.contains("from 'morph/ui'"));
+            assert!(js.contains("__morphUI.theme"));
+            assert!(js.contains("__morphUI.token"));
+        }
     }
 }
