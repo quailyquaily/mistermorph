@@ -46,7 +46,7 @@ type challenge struct {
 	expires   time.Time
 	attempts  int
 	validated bool
-	notice    *frame // The passive reply, until its single write attempt.
+	notice    *outbound // The passive reply, until its single write attempt.
 }
 
 func randomToken() string {
@@ -105,7 +105,7 @@ func pairingNotice(code string) string {
 
 func newChallenge(now time.Time, generation string, c callback) (*challenge, string, error) {
 	code, key := pairingCode(), randomToken()
-	notice, err := finishedReply(c.RequestID, randomToken(), pairingNotice(code))
+	notice, err := passiveReply(c.RequestID, randomToken(), pairingNotice(code))
 	if err != nil || generation == "" {
 		return nil, "", errPairing
 	}
@@ -194,7 +194,7 @@ func (r *Runtime) receivePair(ctx context.Context, generation string, c callback
 // writePairing sends the one fixed reply of a pending challenge: a passive
 // stream frame correlated to the /pair callback. It needs no proactive send
 // and is attempted once. Called with r.mu held.
-func (r *Runtime) writePairing(ctx context.Context, generation string, write func(frame) error) {
+func (r *Runtime) writePairing(ctx context.Context, generation string, write func(outbound) error) {
 	p := r.pairing
 	if !p.live(time.Now(), generation) || r.status != connected || r.blocked || !r.canPair() {
 		r.pairing = nil

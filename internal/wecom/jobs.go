@@ -483,7 +483,7 @@ func (r *Runtime) recoverJobs(ctx context.Context, now time.Time) {
 	}
 }
 
-func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now time.Time, retry *resend, write func(frame) error) error {
+func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now time.Time, retry *resend, write func(outbound) error) error {
 	var run jobRun
 	var stateKey string
 	var isJob bool
@@ -539,14 +539,14 @@ func (r *Runtime) writeDelivery(ctx context.Context, id, generation string, now 
 			return errTransientDelivery
 		}
 		wrappedWrite := write
-		write = func(f frame) error {
+		write = func(o outbound) error {
 			switch r.checkJobLive(run, stateKey) {
 			case jobInvalid:
 				return errJobStale
 			case jobTransientErr:
 				return errNotWritten
 			}
-			return wrappedWrite(f)
+			return wrappedWrite(o)
 		}
 	}
 	err = r.store.writeDelivery(ctx, id, generation, now, r.proactiveLimit(), retry, write)

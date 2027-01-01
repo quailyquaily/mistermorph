@@ -144,7 +144,7 @@ func TestJobDefinitionCheckedBeforeExecutionCommitAndDelivery(t *testing.T) {
 				var retry *resend
 				if manualResend {
 					// Simulate an unacked first attempt leaving delivery in unknown state.
-					if err := r.writeDelivery(ctx, run.ID, "generation", now, nil, func(frame) error { return nil }); err != nil {
+					if err := r.writeDelivery(ctx, run.ID, "generation", now, nil, func(outbound) error { return nil }); err != nil {
 						t.Fatal(err)
 					}
 					if err := r.store.reconcileDeliveries(ctx, "generation", now.Add(6*time.Second)); err != nil {
@@ -159,7 +159,7 @@ func TestJobDefinitionCheckedBeforeExecutionCommitAndDelivery(t *testing.T) {
 					t.Fatal(err)
 				}
 				writes := 0
-				if err := r.writeDelivery(ctx, run.ID, "generation", now.Add(7*time.Second), retry, func(frame) error {
+				if err := r.writeDelivery(ctx, run.ID, "generation", now.Add(7*time.Second), retry, func(outbound) error {
 					writes++
 					return nil
 				}); err == nil || writes != 0 {
@@ -219,7 +219,7 @@ func TestJobDefinitionCheckedBeforeExecutionCommitAndDelivery(t *testing.T) {
 			run = item
 		}
 		writes := 0
-		if err := r.writeDelivery(ctx, run.ID, "generation", now, nil, func(frame) error {
+		if err := r.writeDelivery(ctx, run.ID, "generation", now, nil, func(outbound) error {
 			writes++
 			return nil
 		}); err == nil || writes != 0 {
@@ -383,10 +383,10 @@ func TestMultiTriggerOnceRetirementPreservesJobAndOtherTrigger(t *testing.T) {
 		onceRunID = run.ID
 	}
 	var sent frame
-	if err := r.writeDelivery(ctx, onceRunID, "generation", now, nil, func(f frame) error {
+	if err := r.writeDelivery(ctx, onceRunID, "generation", now, nil, frameSink(func(f frame) error {
 		sent = f
 		return nil
-	}); err != nil || !strings.Contains(string(sent.Body), "check status") {
+	})); err != nil || !strings.Contains(string(sent.Body), "check status") {
 		t.Fatalf("multi-trigger once delivery failed: err=%v frame=%+v", err, sent)
 	}
 	// And the remaining recurring trigger of the same job can still run.

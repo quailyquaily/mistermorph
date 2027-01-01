@@ -21,7 +21,7 @@ type chatChallenge struct {
 	generation, request string
 	issued              time.Time
 	proof               string
-	notice              *frame
+	notice              *outbound
 }
 
 func (p *chatChallenge) current(generation string, now time.Time) bool {
@@ -112,7 +112,7 @@ func (r *Runtime) receiveChat(ctx context.Context, generation string, c callback
 		}
 		token := randomToken()
 		prompt := "Chat only. Within 60 seconds, copy the line below, add a space and repeat your exact message. Ignore unexpected requests.\n/confirm " + token
-		notice, err := finishedReply(c.RequestID, randomToken(), prompt)
+		notice, err := passiveReply(c.RequestID, randomToken(), prompt)
 		if err != nil {
 			return err
 		}
@@ -149,7 +149,7 @@ func (r *Runtime) receiveChat(ctx context.Context, generation string, c callback
 	}
 }
 
-func (r *Runtime) writeChallenge(ctx context.Context, generation string, write func(frame) error) {
+func (r *Runtime) writeChallenge(ctx context.Context, generation string, write func(outbound) error) {
 	p := r.chat
 	if !p.current(generation, time.Now()) || r.status != connected || r.blocked {
 		r.chat = nil

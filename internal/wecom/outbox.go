@@ -121,7 +121,7 @@ func planParts(label, text string, limit int) ([]string, error) {
 	return parts, nil
 }
 
-func (s *store) writePassive(ctx context.Context, id, generation string, now time.Time, write func(frame) error) error {
+func (s *store) writePassive(ctx context.Context, id, generation string, now time.Time, write func(outbound) error) error {
 	return s.writeDelivery(ctx, id, generation, now, 0, nil, write)
 }
 
@@ -130,10 +130,10 @@ type resend struct {
 	part  int
 }
 
-// writeDelivery is called exclusively by the subscribed socket owner. The
+// writeDelivery is called exclusively by the subscribed connection's owner. The
 // authorization check and durable attempt precede the externally visible write.
-func (s *store) writeDelivery(ctx context.Context, id, generation string, now time.Time, limit int, retry *resend, write func(frame) error) error {
-	var outbound frame
+func (s *store) writeDelivery(ctx context.Context, id, generation string, now time.Time, limit int, retry *resend, write func(outbound) error) error {
+	var next outbound
 	err := s.update(ctx, func(state *installationState) error {
 		d, ok := state.Deliveries[id]
 		if !ok || !state.authorized(d.Scope) || generation == "" || !now.Before(d.Expires) {
@@ -157,38 +157,34 @@ func (s *store) writeDelivery(ctx context.Context, id, generation string, now ti
 			if content == "" || len(content) > limit {
 				return errFrame
 			}
-			outbound = command(send, randomToken(), map[string]any{
-				"chatid":   state.Binding.User,
-				"msgtype":  "markdown",
-				"markdown": map[string]string{"content": content},
-			})
+			next = outbound{Command: send, Request: randomToken(), Recipient: state.Binding.User, Content: content}
 		} else {
 			if d.Generation != generation || (!d.SendBy.IsZero() && !now.Before(d.SendBy)) {
 				return errScope
 			}
-			outbound, err = finishedReply(d.Request, d.Final, d.wireContent())
+			next, err = passiveReply(d.Request, d.Final, d.wireContent())
 			if err != nil {
 				return err
 			}
 		}
 		for _, other := range state.Deliveries {
 			for _, previous := range other.Attempts {
-				if previous.Generation == generation && previous.Request == outbound.Headers.RequestID {
+				if previous.Generation == generation && previous.Request == next.Request {
 					return errScope
 				}
 			}
 		}
 		d.ManualSpent = d.ManualSpent || retry != nil
 		d.Attempts = append(d.Attempts, attempt{
-			Generation: generation, Command: outbound.Command, Request: outbound.Headers.RequestID,
+			Generation: generation, Command: next.Command, Request: next.Request,
 			State: "attempting", Started: now, Part: d.AcceptedParts,
 		})
 		d.State = "attempting"
 		state.Deliveries[id] = d
 		return nil
-	}, func() error { return write(outbound) })
+	}, func() error { return write(next) })
 	if errors.Is(err, errNotWritten) {
-		_ = s.recordNonWrite(ctx, id, outbound, now, retry == nil)
+		_ = s.recordNonWrite(ctx, id, next, now, retry == nil)
 	}
 	return err
 }
@@ -200,7 +196,7 @@ func (d delivery) wireContent() string {
 	return d.Content
 }
 
-func (s *store) recordNonWrite(ctx context.Context, id string, outbound frame, now time.Time, automatic bool) error {
+func (s *store) recordNonWrite(ctx context.Context, id string, written outbound, now time.Time, automatic bool) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackBudget)
 	defer cancel()
 	return s.update(ctx, func(state *installationState) error {
@@ -209,7 +205,7 @@ func (s *store) recordNonWrite(ctx context.Context, id string, outbound frame, n
 			return errScope
 		}
 		last := &d.Attempts[len(d.Attempts)-1]
-		if last.Request != outbound.Headers.RequestID || last.State != "attempting" {
+		if last.Request != written.Request || last.State != "attempting" {
 			return errScope
 		}
 		last.State, d.State = "not_written", "failed"
@@ -220,7 +216,7 @@ func (s *store) recordNonWrite(ctx context.Context, id string, outbound frame, n
 			}
 		}
 		delays := [...]time.Duration{2 * time.Second, 10 * time.Second, time.Minute}
-		if automatic && outbound.Command == send && failures <= len(delays) {
+		if automatic && written.Command == send && failures <= len(delays) {
 			delay := delays[failures-1]
 			d.State, d.NextAttempt = "pending", now.Add(delay+rand.N(delay/4+1))
 		} else if !automatic {
@@ -247,7 +243,19 @@ func (s *store) settlePassive(ctx context.Context, generation string, f frame, n
 }
 
 func (s *store) settle(ctx context.Context, generation string, f frame, now time.Time) error {
-	if generation == "" || f.Code == nil || (f.Command != "" && f.Command != respond && f.Command != send) {
+	result, err := ackFrom(f)
+	if err != nil {
+		return err
+	}
+	return s.acknowledge(ctx, generation, result, now)
+}
+
+// acknowledge maps a transport's answer onto the attempt it names. A definite
+// answer may still arrive for an attempt that already went uncertain; it
+// counts once.
+func (s *store) acknowledge(ctx context.Context, generation string, f ack, now time.Time) error {
+	if generation == "" || (f.Command != "" && f.Command != respond && f.Command != send) ||
+		(f.Result != ackAccepted && f.Result != ackRejected && f.Result != ackUncertain) {
 		return errFrame
 	}
 	return s.update(ctx, func(state *installationState) error {
@@ -255,7 +263,7 @@ func (s *store) settle(ctx context.Context, generation string, f frame, now time
 		var index int
 		for key, d := range state.Deliveries {
 			for i, a := range d.Attempts {
-				if a.Generation != generation || a.Request != f.Headers.RequestID {
+				if a.Generation != generation || a.Request != f.Request {
 					continue
 				}
 				if id != "" || (f.Command != "" && f.Command != a.Command) {
@@ -272,7 +280,16 @@ func (s *store) settle(ctx context.Context, generation string, f frame, now time
 		if a.State != "attempting" && a.State != "unknown" {
 			return errScope
 		}
-		if *f.Code == 0 {
+		if f.Result == ackUncertain {
+			// The same step a missed deadline takes in reconcileDeliveries.
+			if a.State != "attempting" {
+				return errScope
+			}
+			a.State = "unknown"
+			if a.Part == d.AcceptedParts && d.State == "attempting" {
+				d.State = "unknown"
+			}
+		} else if f.Result == ackAccepted {
 			a.State = "accepted"
 			for i, prior := range d.Attempts {
 				if i != index && prior.Part == a.Part && prior.State != "failed" && prior.State != "not_written" {

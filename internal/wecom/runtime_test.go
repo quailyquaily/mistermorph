@@ -207,7 +207,7 @@ func TestOrderedPartsLateAcknowledgmentAndSingleResend(t *testing.T) {
 				return nil
 			}
 			attempt := func(now time.Time, retry *resend) error {
-				return r.store.writeDelivery(ctx, info.ID, "generation", now, 100, retry, write)
+				return r.store.writeDelivery(ctx, info.ID, "generation", now, 100, retry, frameSink(write))
 			}
 			settle := func(f frame) error {
 				code := 0
@@ -341,12 +341,12 @@ func TestPrivateOneTimeReminderSaveBeforeRetirement(t *testing.T) {
 		t.Fatal("missing or duplicate reminder ledger")
 	}
 	for _, run := range state.Jobs {
-		if err := r.writeDelivery(ctx, run.ID, "new", time.Now(), nil, func(f frame) error {
+		if err := r.writeDelivery(ctx, run.ID, "new", time.Now(), nil, frameSink(func(f frame) error {
 			if f.Command != send || !strings.Contains(string(f.Body), "喝水") {
 				t.Fatalf("wrong reminder: %+v", f)
 			}
 			return nil
-		}); err != nil {
+		})); err != nil {
 			t.Fatal(err)
 		}
 	}
