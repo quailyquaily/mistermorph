@@ -383,6 +383,16 @@ test("Channels: WeCom draws the action labels, including approvals, resend confi
   const displaced = await openWeComPane(() => ({ body: { connection: "displaced", delayed_delivery: false } }));
   await displaced.waitFor("text:Reconnect");
   expect(displaced.texts()).toContain("Reconnect");
+
+  // The built-in plugin that holds the socket is off or did not start: the pane says so, and the
+  // owner can ask for another try.
+  const unavailable = await openWeComPane(() => ({ body: { connection: "transport_unavailable", delayed_delivery: false } }));
+  await unavailable.waitFor("text:Reconnect");
+  expect(unavailable.texts().join("\n")).toContain("Not connected: the built-in WeCom plugin is off or could not start");
+
+  const ready = await openWeComPane(() => ({ body: { connection: "ready", bound: true, delayed_delivery: true } }));
+  await ready.waitFor("id:settings-wecom-unpair");
+  expect(ready.texts()).not.toContain("Reconnect");
 });
 
 test("Security: a failed save shows the error and keeps the change", async () => {
