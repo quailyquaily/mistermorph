@@ -78,3 +78,6 @@ notes:
 - [P3] tools/builtin/shell_keep_timeout_linux_test.go:1: process-survival and pipe tests cover Linux only; macOS, Windows and the elevated path with `keep_running` were not measured.
 
 Coder (Codex) review on `origin/master...HEAD`: requested behaviour matches the plan — schema-driven camelCase folding (canonical-absent + unambiguous only, canonical wins, ambiguous untouched, `timeoutMs` conversion), configured `DefaultTimeout` rendered for both bash and powershell, kept process and process group survive the timeout with prompt return and continued draining, non-kept timeout kill unchanged, console/subtask left-running handling correct; no `never` paths, config or default timeout values changed. Manager verified a clean worktree at the reviewed head and a clean `origin/master` merge. Tests: factory test command passes (gofmt clean, `go vet ./...`, `go test ./...` — 178 packages ok, 19 with no test files); coder also ran `-race` on the new shell tests and targeted probes for folding/alias ambiguity/ms conversion/input immutability. Installs: none. Outside dir: none.
+
+## factory · 2027-01-01 14:11
+Merged into master at b72ae43f0d4689774c27573c8cabc9782a05565c. Tagged v0.3.232. Nothing closed (no linked issue or PR); factory/ branch not deleted (ship has no clean action).

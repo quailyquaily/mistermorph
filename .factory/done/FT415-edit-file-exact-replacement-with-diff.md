@@ -53,3 +53,6 @@ notes:
 - [P2] tools/builtin/edit_file.go:180: strings.Count counts non-overlapping occurrences, so {'aa'} in "aaa" counts as one unique match; the overlapping-occurrence semantics are implicit and untested.
 - [P3] tools/builtin/edit_file.go:536: the truncation note is appended after the 32 KiB body, so a truncated diff can exceed EditFileMaxDiffBytes by the note's length.
 Review: coder (Codex) ran the full factory test command (gofmt clean, go vet, go test ./... — 178 packages ok) and git diff --check; the manager re-ran the edit_file tests. The coder raised the two items above as P1; the manager downgraded them to notes per the review rules (baseline parity with write_file/base and the P1 threshold), so the verdict is pass. No files changed, no installs, nothing written outside the worktree/TMPDIR.
+
+## factory · 2027-01-01 14:11
+Merged into master at fc7f274e2de599134f033eb542f3c564a76c5a9b. Tagged v0.3.232. Nothing closed (no linked issue or PR); factory/ branch not deleted (ship has no clean action).

@@ -49,3 +49,6 @@ verdict: pass
 notes:
 - [P3] tools/builtin/read_file_test.go:471: the cross-8KiB UTF-8 case starts with plain ASCII so DetectContentType returns text directly and does not exercise looksLikeText on an incomplete trailing character; a BM-prefixed text file with a multibyte character straddling the sniff boundary would cover that path directly. Valid UTF-8 text must always remain readable.
 - [P3] tools/builtin/shell_overflow_test.go:702: truncated-output tests do not directly cover a no-newline progress line whose head ends exactly at a CR and whose tail also ends at a CR; per the plan head/tail fold independently, keep a trailing CR, and marker counts stay raw. Add that case when touching these tests next.
+
+## factory · 2027-01-01 14:11
+Merged into master at 0d899997f8f03b181b729c7cbf4155f1b80bb422. Tagged v0.3.232. Nothing closed (no linked issue or PR); factory/ branch not deleted (ship has no clean action).
