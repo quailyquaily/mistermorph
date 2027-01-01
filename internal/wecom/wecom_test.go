@@ -66,55 +66,92 @@ func TestT02CallbackGate(t *testing.T) {
 
 func TestT03Pairing(t *testing.T) {
 	now := time.Unix(100, 0)
-	p, code := newChallenge(now)
-	voice := readCallback(t, fixture(t, "voice"))
-	p.observe(now, "session", voice)
-	if len(p.seen) != 0 || p.candidate != nil {
-		t.Fatal("voice entered text path")
+	for _, name := range []string{"voice", "quoted", "argument", "other command"} {
+		c := readCallback(t, fixture(t, "text"))
+		switch name {
+		case "voice":
+			c = readCallback(t, fixture(t, "voice"))
+		case "quoted":
+			c.Text.Content, c.Quote = "/pair", json.RawMessage(`{"msgtype":"text"}`)
+		case "argument":
+			c.Text.Content = "/pair ABCD-EFGH"
+		case "other command":
+			c.Text.Content = "/pairing"
+		}
+		if pairRequest(c) {
+			t.Fatalf("%s asked for a pairing code", name)
+		}
 	}
 	c := readCallback(t, fixture(t, "text"))
-	c.Text.Content = "/pair " + code
-	p.observe(now, "session", c)
-	if p.candidate == nil {
-		t.Fatal("candidate missing")
+	c.Text.Content = " /pair\n"
+	if !pairRequest(c) {
+		t.Fatal("standalone /pair refused")
 	}
-	exact := *p.candidate
+	fresh := func() (*challenge, string) {
+		p, code, err := newChallenge(now, "session", c)
+		if err != nil || len(code) != pairCodeSize || p.candidate.User != c.From.User || p.candidate.Bot != c.Bot ||
+			p.request != c.RequestID || p.notice == nil || p.verifier == code || !p.expires.Equal(now.Add(5*time.Minute)) {
+			t.Fatalf("challenge = %+v, %v", p, err)
+		}
+		return p, code
+	}
+	p, code := fresh()
+	if accepted, keep := p.validate(now, "session", code); accepted || !keep || p.attempts != 0 {
+		t.Fatal("a code that was never sent was accepted or charged")
+	}
+	p.notice = nil
+	exact := p.candidate
+	if _, err := p.confirm(now, exact, "session", true); err == nil {
+		t.Fatal("confirmed before the code was validated")
+	}
+	if accepted, keep := p.validate(now, "session", " "+strings.ToLower(displayCode(code))+" "); !accepted || !keep || p.verifier != "" {
+		t.Fatal("copied code refused")
+	}
+	if accepted, _ := p.validate(now, "session", code); accepted {
+		t.Fatal("code accepted twice")
+	}
 	wrong := exact
 	wrong.User = "other"
 	for _, trial := range []struct {
 		when       time.Time
 		who        candidate
 		generation string
-		verified   bool
+		allowed    bool
 	}{
 		{now, wrong, "session", true},
 		{now, exact, "session", false},
 		{now, exact, "old", true},
 		{now.Add(5 * time.Minute), exact, "session", true},
+		{now.Add(-time.Second), exact, "session", true},
 	} {
-		if _, err := p.confirm(trial.when, trial.who, trial.generation, trial.verified); err == nil {
+		if _, err := p.confirm(trial.when, trial.who, trial.generation, trial.allowed); err == nil {
 			t.Fatal("invalid confirmation")
 		}
 	}
-	if _, err := p.confirm(now, exact, "session", true); err != nil {
+	if owner, err := p.confirm(now, exact, "session", true); err != nil || owner != exact {
 		t.Fatal(err)
 	}
-	if _, err := p.confirm(now, exact, "session", true); err == nil {
-		t.Fatal("reused confirmation")
-	}
 
-	p, code = newChallenge(now)
-	c.Text.Content = "/pair wrong"
-	for i := range 5 {
-		c.MessageID = randomToken()
-		p.observe(now.Add(time.Duration(i)*time.Second), "session", c)
-		p.observe(now.Add(10*time.Second), "session", c)
+	p, code = fresh()
+	p.notice = nil
+	for i := range pairAttempts {
+		accepted, keep := p.validate(now, "session", "WRONGXYZ")
+		if accepted || keep != (i < pairAttempts-1) {
+			t.Fatalf("attempt %d: accepted=%v keep=%v", i, accepted, keep)
+		}
 	}
-	c.MessageID = randomToken()
-	c.Text.Content = "/pair " + code
-	p.observe(now.Add(20*time.Second), "session", c)
-	if len(p.seen) != 5 || p.candidate != nil {
-		t.Fatal("attempt cap or dedup failed")
+	p, code = fresh()
+	p.notice = nil
+	for _, stale := range []struct {
+		when       time.Time
+		generation string
+	}{{now.Add(5 * time.Minute), "session"}, {now, "next"}, {now, ""}} {
+		if accepted, keep := p.validate(stale.when, stale.generation, code); accepted || keep {
+			t.Fatal("stale code accepted or kept")
+		}
+	}
+	if normalizeCode("abcd-efgh") != "ABCDEFGH" || normalizeCode("配对") != "" || normalizeCode(strings.Repeat("A", 65)) != "" {
+		t.Fatal("code normalization")
 	}
 }
 

@@ -79,18 +79,7 @@ func TestManagedPrivateRuntimePairAnswerHistoryAndRevoke(t *testing.T) {
 	}
 
 	r, ws, stop := run()
-	var code string
-	eventually(t, func() bool { code, _ = r.BeginPairing(ctx); return code != "" })
-	pushFrame(t, ws, syntheticText("pair", "pair-msg", "/pair "+code, "owner", time.Now()))
-	var owner Candidate
-	eventually(t, func() bool {
-		view, _ := r.View(ctx)
-		if view.Candidate == nil {
-			return false
-		}
-		owner = *view.Candidate
-		return true
-	})
+	owner, _ := pairOverSocket(t, ctx, r, ws, syntheticText("pair", "pair-msg", "/pair", "owner", time.Now()))
 	other := owner
 	other.User = "outsider"
 	if r.Confirm(ctx, other) == nil {
@@ -122,6 +111,10 @@ func TestManagedPrivateRuntimePairAnswerHistoryAndRevoke(t *testing.T) {
 	stop()
 	r, ws, stop = run()
 	defer stop()
+	// The binding written before the restart is still the owner.
+	if view, err := r.View(ctx); err != nil || !view.Bound || view.Owner == nil || *view.Owner != (Owner{Bot: "fixture-bot", User: "owner"}) {
+		t.Fatalf("binding lost on restart: %+v", view)
+	}
 	pushFrame(t, ws, incoming)
 	pushFrame(t, ws, syntheticText("followup", "followup-msg", "What did you find?", "owner", time.Now()))
 	select {

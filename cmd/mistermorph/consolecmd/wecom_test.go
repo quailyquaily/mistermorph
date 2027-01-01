@@ -323,3 +323,48 @@ func TestWeComStandardToolPolicyAndWorkspaceIsolation(t *testing.T) {
 		})
 	}
 }
+
+// The Console never issues a pairing code: it only checks one that WeCom
+// delivered to the sender, and binding needs the candidate that check named.
+func TestWeComConsolePairingActionsGrantNothingWithoutChallenge(t *testing.T) {
+	root := t.TempDir()
+	channel := wecom.NewRuntime(root, wecom.Config{Bot: "fixture-bot", Secret: "placeholder", Enabled: true}, nil)
+	srv := &server{cfg: serveConfig{password: "fixture"}, managed: &managedRuntimeSupervisor{wecom: channel}}
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/settings/wecom", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.handleWeCom(w, req)
+		return w
+	}
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"removed Console-issued code", `{"action":"pair"}`, http.StatusConflict},
+		{"code without a request", `{"action":"pair_code","code":"ABCD-EFGH"}`, http.StatusConflict},
+		{"empty code", `{"action":"pair_code"}`, http.StatusConflict},
+		{"confirmation without a validated code", `{"action":"confirm","candidate":{"id":"x","bot":"fixture-bot","user":"owner","organization":""}}`, http.StatusConflict},
+		{"first writer", `{"action":"confirm","candidate":{"bot":"fixture-bot","user":"owner"}}`, http.StatusConflict},
+		{"unknown field", `{"action":"pair_code","code":"ABCD-EFGH","owner":true}`, http.StatusBadRequest},
+		{"cancel", `{"action":"pair_cancel"}`, http.StatusOK},
+	} {
+		w := post(tc.body)
+		if w.Code != tc.status {
+			t.Fatalf("%s: status = %d (%s)", tc.name, w.Code, w.Body.String())
+		}
+		if body := w.Body.String(); strings.Contains(body, `"code"`) || strings.Contains(body, "candidate") {
+			t.Fatalf("%s: response carries pairing material: %s", tc.name, body)
+		}
+	}
+	w := httptest.NewRecorder()
+	srv.handleWeCom(w, httptest.NewRequest(http.MethodGet, "/settings/wecom", nil))
+	var view wecom.Status
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || w.Code != http.StatusOK || view.Bound || view.Owner != nil || view.Candidate != nil {
+		t.Fatalf("status = %d %s", w.Code, w.Body.String())
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "wecom.json")); err == nil && strings.Contains(string(raw), "owner") {
+		t.Fatalf("pairing actions wrote a binding: %s", raw)
+	}
+}
