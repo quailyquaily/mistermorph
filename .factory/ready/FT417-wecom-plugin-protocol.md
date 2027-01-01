@@ -46,3 +46,10 @@ Verification: coder ran the repo test command (exit 0, 178 packages), pluginchan
 Not checked: anything against the real service (live subscribe acceptance, passive reply to an unbound sender, real displaced semantics, server-side byte limits/errcodes, ACK timing, reconnect/TLS to wss://openws.work.weixin.qq.com — listed in internal/wecomjs/README.md); the candidate run(host) on a live wss connection (host dialer has no TLS setting to point at a local server; session tested on a real local ws:// socket through the harness); Console suite not run (no Console source changed).
 
 Outside the worktree/TMPDIR: coder wrote one memory note under ~/.claude/projects/.../memory/; /tmp/ft127-* paths appeared during runs (not named after this item, may belong to other tests).
+
+## factory · review · 2027-01-01 16:45
+head: 6e44d9f14b084da1acefecaf393f305a851e6c5a
+verdict: pass
+notes:
+- [P2] internal/wecomjs/transport.js:765-768: socket.send() rejection always returns not_written; a socket that received a full frame then errored can reproduce this, and the host contract does not guarantee a write error means the peer did not receive it (Go also keeps that state unknown). Only a certainly-not-written send should be retry-safe, otherwise uncertain; not reproduced on a real connection and the candidate does not retry itself.
+Review: branch merges cleanly with origin/master (merge-tree clean, no conflict merge needed). Coder review (Codex) on origin/master...HEAD found no P0/P1: scope holds (no public registration or second live connection, run(host) does not call host.deliver, no secrets logged), internal/wecom unchanged vs origin/master, never paths untouched. Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0; internal/wecomjs/parity.sh exit 0; TestWeCom in pluginchannel exit 0. Installs: none. Not checked: real-bot behaviour (subscribe acceptance, passive reply to unbound sender, displaced semantics, server byte limits/errcodes, ACK timing, TLS/reconnect to wss://openws.work.weixin.qq.com) — listed in internal/wecomjs/README.md.
