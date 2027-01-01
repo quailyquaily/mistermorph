@@ -54,8 +54,33 @@ type callback struct {
 	Created int64           `json:"create_time"`
 }
 
+// protectedKeys are the field names V1 reads, by their folded form.
+var protectedKeys = func() map[string]string {
+	names := make(map[string]string)
+	for _, name := range []string{"cmd", "headers", "req_id", "body", "errcode", "msgid", "aibotid", "chattype", "chatid", "msgtype", "from", "userid", "corpid", "text", "content", "quote", "create_time", "event", "eventtype"} {
+		names[foldKey(name)] = name
+	}
+	return names
+}()
+
+// foldKey maps a key onto the form under which encoding/json matches struct
+// fields: every rune becomes the smallest member of its simple case-fold
+// orbit. strings.ToLower is not enough; it keeps U+017F apart from "s".
+func foldKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, name)
+}
+
 // Check duplicate keys even in provider fields that V1 does not inspect.
-// Go's JSON decoder also matches struct fields case-insensitively.
+// Go's JSON decoder also matches struct fields case-insensitively, so two
+// keys that fold together are one key, and a protected name has one spelling.
 func checkValue(dec *json.Decoder, depth int) error {
 	token, err := dec.Token()
 	if err != nil || depth > 32 {
@@ -67,17 +92,14 @@ func checkValue(dec *json.Decoder, depth int) error {
 		for dec.More() {
 			key, err := dec.Token()
 			name, ok := key.(string)
-			canonical := strings.ToLower(name)
-			if err != nil || !ok || keys[canonical] {
+			folded := foldKey(name)
+			if err != nil || !ok || keys[folded] {
 				return errFrame
 			}
-			switch canonical {
-			case "cmd", "headers", "req_id", "body", "errcode", "msgid", "aibotid", "chattype", "chatid", "msgtype", "from", "userid", "corpid", "text", "content", "quote", "create_time", "event", "eventtype":
-				if name != canonical {
-					return errFrame
-				}
+			if canonical, protected := protectedKeys[folded]; protected && name != canonical {
+				return errFrame
 			}
-			keys[canonical] = true
+			keys[folded] = true
 			if err := checkValue(dec, depth+1); err != nil {
 				return err
 			}
