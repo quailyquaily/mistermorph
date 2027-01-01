@@ -44,3 +44,11 @@ Verification: coder ran the full repo test command (exit 0, 178 packages), race 
 Not checked: no live WeCom connection (fakeSocket and the new fake transport only); FT417's parity script is not on this base, so its expectations were not re-run against the decoder fix; no Console changes, so no web tests.
 
 Outside the worktree/TMPDIR: coder wrote one memory note under ~/.claude/projects/.../memory/ (ft418-wecom-host-seam.md plus a MEMORY.md line); no new /tmp paths were recorded around the coder run.
+
+## factory · review · 2027-01-01 17:17
+head: 99b905a1deb54e19149276b9a084bdb5827f69c8
+verdict: pass
+notes:
+- [P2] internal/wecom/runtime.go:322: `deliver` overwrites the current connection generation unconditionally; a stale transport calling it after disconnect/reconnect could take pending messages and interfere with the new connection's ACKs. The Go socket calls it serially so this is not reachable today; FT419 must require that only the current connected transport calls `deliver`.
+- [P3] docs/channels/wecom.md:97: host contract does not say the send sink must not call `acknowledge` synchronously (`deliver` holds the runtime lock, so a synchronous callback would deadlock); state that ACKs are processed after the sink returns.
+- Test note: full `go test ./...` first failed only in `internal/agentlink`, which is identical to `origin/master` and does not depend on WeCom; isolated rerun passed. Treated as a flake, not a branch failure. Coder ran gofmt/vet clean and WeCom/Console tests pass with GOTOOLCHAIN=go1.27.5 and a throwaway HOME; workspace clean, no installs, no files changed by review. Not checked: no live WeCom bot, FT417 JS transport not verified here.
