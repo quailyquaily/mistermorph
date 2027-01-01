@@ -1,6 +1,6 @@
 ---
 branch: factory/FT419-wecom-builtin-plugin-cutover
-round: 1
+round: 2
 ---
 # WeCom 4/4 — Switch Console to built-in channel-wecom and retire the Go transport
 
@@ -68,3 +68,18 @@ notes:
 - [P3] web/console-nsh/tests/chat-detail-panel.test.tsx:866 and web/console-nsh/tests/chat-escape-stop.test.tsx:351 fail identically on HEAD and on unmodified base (independently reproduced by the reviewer); pre-existing, not caused by this branch.
 
 Review ran the factory test (`gofmt` clean, `go vet`, `go test ./...`: 179 packages pass), `internal/wecomjs/parity.sh` (241 inbound frames, 42 outbound samples), `nsh check`, and Console `scripts/test.sh` (279 files: 277 pass, the 2 pre-existing failures above; 18 Chrome tests and 20 Node checks pass). Branch merges cleanly with origin/master (merge-tree clean); never paths unchanged; worktree clean, no commits by the reviewer. Coder installs were inside a throwaway HOME under the run tmp dir only (nsh-extra 0.10.1, TypeScript 7.0.2 and build deps for the Console check); no user-level installs to report. No live WeCom bot contacted; all 16 real-bot checklist items remain pending.
+
+## factory · 2027-01-01 23:32
+Fix round 2 built on `factory/FT419-wecom-builtin-plugin-cutover` (commits ad0028ff1, 87c8553e5), pushed.
+
+What changed: fixed the review P1 — every socket the JS transport session leaves is now tracked until its close() completes, and no dial happens while one is closing (gates reconnect after ping/subscribe timeout, reconnect() after displaced/credentials_rejected, a socket that opened after its dial was given up, and a run restarted after stop). A close that takes over 30s fails closed: run() rejects instead of dialling, the bridge closes the module host and the channel reads transport_unavailable until Reconnect; stop() still ends every wait at once. Also fixed the review P2 in its root cause in the generic Go plugin host (internal/pluginjs/jsvm/host.go): a connection record now stays until the module has read the last queued frame or its close ends, so a queued displaced event followed by immediate disconnect is no longer dropped. Review P3: docs/channels/wecom.md checklist item 15 and the transport_unavailable paragraph now say morph plugins disable only records the switch and a running connection stops after a Console restart or Run in Console off/on. Contract docs updated (morph-plugin-channel.d.ts, docs/plugins.md, WeCom READMEs).
+
+Decisions: P2 fixed in the generic plugin host, so every channel plugin's WebSocket changes (queued frames delivered before done, host close waits for an in-flight close, a read-failed connection is released immediately); 30s close budget exceeds the host's own worst case (5s write + 5s handshake + 15s reader wait); a rejecting close() counts as closed. No other design rework; bridge, channel.js and Go wecom host untouched this round. Previous build, plan and review notes unchanged.
+
+Installs: none beyond what the repository pins.
+
+Verification: coder ran the factory test (gofmt clean, go vet, go test ./... exit 0, 179 packages) and internal/wecomjs/parity.sh; touched packages pass three times in a row; new delayed_close scenario and two real-socket tests fail against the old code (checked). Manager re-ran the full factory test (gofmt clean, go vet, go test ./... exit 0, throwaway HOME under the run tmp dir, GOTOOLCHAIN=go1.27.5); never paths untouched; commits only for this item on top of the round-1 head, base unchanged.
+
+Not checked: no live WeCom bot contacted — all 16 real-bot checklist items remain pending; no bridge-level test drives a stuck close through to transport_unavailable (JS run() rejection and existing host test cover the two halves); Console sources unchanged this round so nsh check / Console suite were not rerun; rollback to the previous binary still not run end to end.
+
+Outside the worktree/TMPDIR: coder appended one line to its memory note under ~/.claude/projects (ft419-wecom-builtin-cutover.md). Written outside dir: none recorded around the coder run (/tmp diff empty).
