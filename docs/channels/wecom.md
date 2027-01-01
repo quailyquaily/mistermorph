@@ -58,7 +58,7 @@ wecom:
 - Each inbound message is deduplicated by a keyed 7-day receipt ledger to prevent replay across disconnects and restarts.
 - Replies within the callback window use passive stream replies; longer or delayed tasks use proactive Markdown delivery (split automatically to fit WeCom's 20,480-byte frame limit).
 - If another process connects with the same bot credentials (`displaced`) or credentials fail (`credentials_rejected`), fix the issue and choose **Reconnect** in Console.
-- If the built-in `channel-wecom` plugin is switched off, is shadowed by a plugin installed under its name, or fails to start, the status reads **Not connected: the built-in WeCom plugin is off or could not start** (`transport_unavailable`) and no socket is opened. Turn the plugin back on (`morph plugins enable channel-wecom`, or remove the plugin that shadows it) and choose **Reconnect**. The binding, history and finished deliveries are kept meanwhile, as for any disconnect.
+- If the built-in `channel-wecom` plugin is switched off, is shadowed by a plugin installed under its name, or fails to start, the status reads **Not connected: the built-in WeCom plugin is off or could not start** (`transport_unavailable`) and no socket is opened. Turn the plugin back on (`morph plugins enable channel-wecom`, or remove the plugin that shadows it) and choose **Reconnect**. `morph plugins disable` only records the switch in the plugin store: a connection that is already running keeps its socket until Console is restarted or **Run in Console** is turned off and on. The binding, history and finished deliveries are kept meanwhile, as for any disconnect.
 - From **Settings → Channels → WeCom**, the signed-in owner can approve or deny pending Guard actions, stop running tasks, trigger a single confirmed resend for an unacknowledged part, assign a scheduled reminder job to the paired WeCom target, clear recent turns, or revoke pairing.
 - In standard paired mode, `/clear` clears recent channel turns and pending work, and `/approve <id>` / `/deny <id>` resolve pending approvals.
 - Once an owner is paired, `/pair` is not a pairing request any more: it is ignored like any other unknown command, from the owner and from anyone else.
@@ -182,6 +182,7 @@ The channel fails closed, and says so in the pane, instead of guessing:
 - `wecom.json` that cannot be read, is of another format, or has a field this release does not know: the channel does not start, the pane shows an error instead of a status, nobody can be paired over it, and the file is left untouched.
 - Credentials that differ from the ones the binding was made with: the binding is revoked, as before.
 - The built-in plugin switched off, shadowed or failing to start: `transport_unavailable`, no socket.
+- A socket whose close does not finish: nothing is dialed while it closes, so the bot never has two connections; after 30 seconds the transport is stopped and the status is `transport_unavailable` until **Reconnect**.
 
 ## Rolling back
 
@@ -213,7 +214,7 @@ Status of every item at the time of the cutover: **pending, not observed**. Reco
 | 12 | `confirmed_chat: true`: pair, send a text, answer the `/confirm` challenge | The text reaches the model only after the exact confirmation; no tools, no reminders | Pending |
 | 13 | Upgrade a bound installation of the previous release in place | Connects and answers the owner without `/pair` | Pending |
 | 14 | **Revoke pairing**, then roll back to the previous release | The old release is unpaired too; the former owner gets no reply | Pending |
-| 15 | `morph plugins disable channel-wecom`, then **Reconnect** after enabling it again | `transport_unavailable` while off; connected again after | Pending |
+| 15 | `morph plugins disable channel-wecom`, then restart Console (or turn **Run in Console** off and on): the command only records the switch, and a running connection keeps its socket until then. Afterwards `morph plugins enable channel-wecom` and **Reconnect** | Still connected until the restart; `transport_unavailable` and no socket after it; connected again after **Reconnect**, without pairing again | Pending |
 | 16 | Turn **Run in Console** off and on | No socket while off; the binding is kept | Pending |
 
 `internal/plugins/builtin/channel-wecom/README.md` lists what is still unknown about the service itself (acknowledgement shape, enforced byte limits, close codes).
