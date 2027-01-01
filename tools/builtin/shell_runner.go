@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
@@ -29,6 +31,10 @@ type shellExecutionPayload struct {
 	StderrTruncated bool   `json:"stderr_truncated"`
 	Stdout          string `json:"stdout"`
 	Stderr          string `json:"stderr"`
+	// LeftRunning reports a keep_running command that was still running when its timeout ended
+	// the call: it was not stopped, it has no exit code (ExitCode is -1), and Stdout and Stderr
+	// are what it had printed by then.
+	LeftRunning bool `json:"left_running,omitempty"`
 }
 
 type shellToolCommon struct {
@@ -99,6 +105,31 @@ func (w *shellStreamWriter) Write(p []byte) (int, error) {
 // emitting U+FFFD or a non-utf8 marker for a cut stream tail.
 func (w *shellStreamWriter) Flush() {
 	w.nPend = 0
+}
+
+// shellDetachGate stands between a kept command's output pipe and its capture. Until the call
+// lets go of the command (detach) it passes writes on; after that it drops them, so the command
+// can keep printing without anyone reading the capture while it is written. The lock makes detach
+// wait for a write in flight.
+type shellDetachGate struct {
+	mu       sync.Mutex
+	dst      io.Writer
+	detached bool
+}
+
+func (g *shellDetachGate) Write(p []byte) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.detached {
+		return len(p), nil
+	}
+	return g.dst.Write(p)
+}
+
+func (g *shellDetachGate) detach() {
+	g.mu.Lock()
+	g.detached = true
+	g.mu.Unlock()
 }
 
 type shellFailureKind int
@@ -182,12 +213,28 @@ func executeShellCommand(ctx context.Context, params map[string]any, common shel
 	return formatShellObservation(payload), nil
 }
 
+// runShellCommand runs the command and waits for it to end or for inv.Timeout of active time.
+//
+// A command that is still running at the timeout is killed with its process group, unless the call
+// asked to keep it running (inv.Keep): then the timeout only ends the call. The command and its
+// group are left alone, the payload holds what it had printed and LeftRunning, and there is no
+// error. Cancelling ctx while the call waits kills the command either way.
 func runShellCommand(ctx context.Context, common shellToolCommon, spec shellRunnerSpec, inv shellInvocation) (shellExecutionPayload, shellFailureKind, error) {
 	runCtx, cancel := userwait.WithActiveTimeout(ctx, inv.Timeout)
 	defer cancel()
 
+	// A kept command is not tied to the timeout, nor to ctx once the call has let go of it: only
+	// kept.kill stops it, and the call uses that for a ctx cancelled while it still waits.
+	// (The cancel function sits in a struct because the goroutine that waits for the command
+	// releases it, which may be after this function returns.)
+	cmdCtx := runCtx
+	var kept struct{ kill context.CancelFunc }
+	if inv.Keep {
+		cmdCtx, kept.kill = context.WithCancel(context.WithoutCancel(ctx))
+	}
+
 	args := append(append([]string(nil), spec.ArgsPrefix...), inv.Command)
-	cmd := exec.CommandContext(runCtx, spec.Program, args...)
+	cmd := exec.CommandContext(cmdCtx, spec.Program, args...)
 	configureShellProcess(cmd)
 	if inv.CWD != "" {
 		cmd.Dir = inv.CWD
@@ -230,27 +277,89 @@ func runShellCommand(ctx context.Context, common shellToolCommon, spec shellRunn
 	stderrWriter := &shellStreamWriter{stream: "stderr", dst: stderr, emit: emit}
 	cmd.Stdout = stdoutWriter
 	cmd.Stderr = stderrWriter
+	var gates []*shellDetachGate
+	if inv.Keep {
+		stdoutGate := &shellDetachGate{dst: stdoutWriter}
+		stderrGate := &shellDetachGate{dst: stderrWriter}
+		cmd.Stdout, cmd.Stderr = stdoutGate, stderrGate
+		gates = []*shellDetachGate{stdoutGate, stderrGate}
+	}
 	cmd.WaitDelay = 100 * time.Millisecond
+	leftRunning := false
+	// stopped: the timeout or a cancelled ctx killed the command. A kept command only ever is
+	// stopped by a cancelled ctx; one that ends by itself as its timeout fires reports its exit.
+	stopped := func() bool { return runCtx.Err() != nil }
 	err := cmd.Start()
-	if err == nil {
+	if err != nil {
+		if kept.kill != nil {
+			kept.kill()
+		}
+	} else {
 		agent.RecordWorkerProcess(ctx, spec.Program, cmd.Process.Pid)
 		proctrack.AddRoot(ctx, proctrack.Root{PID: cmd.Process.Pid, Kind: proctrack.KindShell, Program: common.ToolName, ActivityID: agent.ToolActivityID(ctx), Keep: inv.Keep})
 		if spec.OnStart != nil {
 			spec.OnStart(cmd.Process.Pid)
 		}
-		err = cmd.Wait()
+		if !inv.Keep {
+			err = cmd.Wait()
+		} else {
+			// This goroutine lives as long as the command: after a detach it keeps reading the
+			// command's output (into the gates, which drop it), so the command never blocks on a
+			// full pipe, and it reaps the command when it exits.
+			waited := make(chan error, 1)
+			cancelled := false
+			stopped = func() bool { return cancelled }
+			go func() {
+				waitErr := cmd.Wait()
+				kept.kill() // releases the context; the command is gone
+				waited <- waitErr
+			}()
+			select {
+			case err = <-waited:
+			case <-runCtx.Done():
+				if ctx.Err() != nil {
+					// The run was cancelled, not timed out: stop the command as for any other.
+					cancelled = true
+					kept.kill()
+					err = <-waited
+				} else {
+					for _, gate := range gates {
+						gate.detach()
+					}
+					// The command may have ended just as the timeout fired; its output is
+					// complete then, and it is reported as ended.
+					select {
+					case err = <-waited:
+					default:
+						leftRunning = true
+					}
+				}
+			}
+		}
 	}
 	stdoutWriter.Flush()
 	stderrWriter.Flush()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
+	if leftRunning {
+		stdoutText, stdoutTruncated := stdout.Finalize()
+		stderrText, stderrTruncated := stderr.Finalize()
+		return shellExecutionPayload{
+			ExitCode:        -1,
+			StdoutTruncated: stdoutTruncated,
+			StderrTruncated: stderrTruncated,
+			Stdout:          stdoutText,
+			Stderr:          stderrText,
+			LeftRunning:     true,
+		}, shellFailureNone, nil
+	}
 
 	exitCode := 0
 	failureKind := shellFailureNone
 	if err != nil {
 		switch {
-		case runCtx.Err() != nil:
+		case stopped():
 			exitCode = spec.TimeoutExitCode
 			failureKind = shellFailureTimeout
 			err = fmt.Errorf("%s timed out after %s", common.ToolName, inv.Timeout)
@@ -335,12 +444,19 @@ func formatShellObservation(payload shellExecutionPayload) string {
 	fmt.Fprintf(&out, "exit_code: %d\n", payload.ExitCode)
 	fmt.Fprintf(&out, "stdout_truncated: %t\n", payload.StdoutTruncated)
 	fmt.Fprintf(&out, "stderr_truncated: %t\n", payload.StderrTruncated)
+	if payload.LeftRunning {
+		out.WriteString(shellLeftRunningLine + "\n")
+	}
 	out.WriteString("stdout:\n")
 	out.WriteString(payload.Stdout)
 	out.WriteString("\n\nstderr:\n")
 	out.WriteString(payload.Stderr)
 	return out.String()
 }
+
+// shellLeftRunningLine is the observation line of a keep_running command its timeout did not stop
+// (shellExecutionPayload.LeftRunning). It is written only for such a call.
+const shellLeftRunningLine = "left_running: true (the timeout ended this call; the command was not stopped and is still running, so there is no exit code, and the output below is what it had printed by then)"
 
 // ShellResult is how a bash or powershell call ended and what it printed, read back from its
 // observation (ParseShellObservation). Stdout and Stderr are as captured: StdoutTruncated and
@@ -351,6 +467,9 @@ type ShellResult struct {
 	Stderr          string
 	StdoutTruncated bool
 	StderrTruncated bool
+	// LeftRunning reports a keep_running command its timeout did not stop: the call ended without
+	// an error, the command is still running, and ExitCode (-1) is not an exit code.
+	LeftRunning bool
 }
 
 // IsShellTool reports whether a tool is one whose observation ParseShellObservation reads.
@@ -396,6 +515,10 @@ func ParseShellObservation(observation, toolError string) (ShellResult, bool) {
 	}
 	if !ok {
 		return ShellResult{}, false
+	}
+	if after, found := strings.CutPrefix(rest, shellLeftRunningLine+"\n"); found {
+		payload.LeftRunning = true
+		rest = after
 	}
 	rest, ok = strings.CutPrefix(rest, "stdout:\n")
 	if !ok {
@@ -517,11 +640,23 @@ func shellResultFromPayload(payload shellExecutionPayload) ShellResult {
 		Stderr:          payload.Stderr,
 		StdoutTruncated: payload.StdoutTruncated,
 		StderrTruncated: payload.StderrTruncated,
+		LeftRunning:     payload.LeftRunning,
 	}
 }
 
+// shellTimeoutParamDescription is the shell tools' timeout_seconds parameter. It states the
+// timeout a call gets when it leaves the parameter out: the tool's configured default.
+func shellTimeoutParamDescription(defaultTimeout time.Duration) string {
+	const base = "Optional timeout in seconds."
+	if defaultTimeout <= 0 {
+		return base
+	}
+	seconds := strconv.FormatFloat(defaultTimeout.Seconds(), 'f', -1, 64)
+	return base + " Defaults to " + seconds + "s when omitted."
+}
+
 // keepRunningParamDescription is the shell tools' keep_running parameter.
-const keepRunningParamDescription = "Optional. Set true when what this command starts must keep running after your reply: a dev server, a tunnel or a watcher the user asked for, or an app or browser window it opens (xdg-open, open). Start a server in the background with its output redirected (e.g. `npm run dev > /tmp/dev.log 2>&1 &`). Without it, processes the command leaves running are stopped when the task ends."
+const keepRunningParamDescription = "Optional. Set true when what this command starts must keep running after your reply: a dev server, a tunnel or a watcher the user asked for, or an app or browser window it opens (xdg-open, open). Start a server in the background with its output redirected (e.g. `npm run dev > /tmp/dev.log 2>&1 &`). Without it, processes the command leaves running are stopped when the task ends. With it, a command still running when timeout_seconds is reached is not stopped either: the call returns the output so far and says the command was left running."
 
 // addKeepRunningParam offers keep_running where leftover processes are stopped.
 func addKeepRunningParam(schema map[string]any) {

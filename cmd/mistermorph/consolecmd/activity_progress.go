@@ -565,7 +565,9 @@ func buildConsoleShellResult(event agent.Event) *consoleShellResult {
 		return nil
 	}
 	errText := strings.TrimSpace(event.Error)
-	if errText == "" && parsed.ExitCode == 0 && strings.TrimSpace(event.Status) != "failed" {
+	// A kept command its timeout left running did not fail; it has no exit code to show.
+	ended := !parsed.LeftRunning && parsed.ExitCode != 0
+	if errText == "" && !ended && strings.TrimSpace(event.Status) != "failed" {
 		return nil
 	}
 	shell := &consoleShellResult{
