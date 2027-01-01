@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 1 with the agent | 400 done | 122 sent back
-Drawn Jan 1, 23:42 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 0 with the agent | 400 done | 123 sent back
+Drawn Jan 2, 00:35 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
@@ -9,12 +9,13 @@ BACKLOG (0)                                 never built
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (1)                                  avg stay 30m
-    FT419    1m  WeCom 4/4 — Switch Console to built-in channel-wecom and retire
-                 the Go transport (round 2)
-
-READY (0)                                   avg stay 5h
+REVIEW (0)                                  avg stay 30m
     Nothing here
+
+READY (1) [!]                               avg stay 5h
+  * FT419    1m  WeCom 4/4 — Switch Console to built-in channel-wecom and retire
+                 the Go transport (round 3)
+                 > Check, then ship
 
 DONE (400)
     FT416    4h  WeCom 1/4 — Simplify owner pairing in the authenticated Console
@@ -22,7 +23,7 @@ DONE (400)
                  protocol fixtures
     FT418    4h  WeCom 3/4 — Separate host authorization and reliable delivery
                  from the Go socket
-    FT413    9h  read_file binary guard and shell output CR folding
+    FT413   10h  read_file binary guard and shell output CR folding
     ... 396 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
