@@ -16,7 +16,7 @@ plugin=showcase
 ```
 ````
 
-Show **Tasks** for the native checklist, **Actions** for hooks and notifications, and **Activity** for the event log. In **Chat**, press **Chime** for local audio or use an approved media URL. Voice and Inspector need a conversation.
+Show **Tasks & UI** for the shared checklist and the live `morph/ui` + `nsh/base` UI kit (`Switch`, `Slider`, `ToggleGroup`, `Collapsible`, `TextView`, `theme()`, and `token()`), **Actions** for one-shot hook arming, schema-validated notes, and delayed notifications, and **Activity** for lifecycle counters, memory, MCP, channel outbox, jobs, and config. In **Chat**, press **Chime (WAV)** for local audio or stream an approved media URL; Workspace Inspector and Voice turns activate when opened beside a conversation.
 
 ## 2. Inspect Live Plugin Environment & State
 
@@ -32,10 +32,10 @@ Offer or run any of these safe, self-contained demonstrations when requested:
 
 - **Embedded `moejs` Memory Module (`memory/memory.js`)**:
   - Call `memory_save` (`add`) to store a fact, `memory_search` (`search`) to query it, and `memory_forget` (`forget`) to delete it—all isolated per `scope` (`owner`, `contact-<id>`, `group-<key>`) in `<MORPH_PLUGIN_DATA>/memory_state.json`.
-  - Or ask the person to send a message containing `Remember: <fact>` (or `记住：<fact>`) to demonstrate background `ingest()` exchange capture and automatic distillation after the reply finishes. Press **Sync** in the Canvas **Memory & MCP** tab to inspect live memories and ingested turns.
+  - Or ask the person to send a message containing `Remember: <fact>` (or `记住：<fact>`) to demonstrate background `ingest()` exchange capture and automatic distillation after the reply finishes. Press **Sync** and check the Canvas **Activity** tab (**Embedded Memory Module**) to inspect live memories and background ingests.
 - **Bundled `stdio` MCP Server & `mcp_tool` Hook (`mcp/server.sh`)**:
   - Mention `$mcp_showcase` (or use `tool_search`) to invoke `mcp_showcase__echo_fact`.
-  - Point out that every completed chat turn also triggers the async `TurnEnd` `mcp_tool` hook (`record_audit` with `${session_id}`, `${audience.kind}`, `${prompt}`), visible in the Canvas **Memory & MCP** tab.
+  - Point out that every completed chat turn also triggers the async `TurnEnd` `mcp_tool` hook (`record_audit` with `${session_id}`, `${audience.kind}`, `${prompt}`), visible in the Canvas **Activity** tab (**On-Demand stdio MCP Server**).
 - **`PreToolUse` `updatedInput` argument rewrite**:
   Run a `bash` command containing the opt-in marker `#showcase-rewrite`:
   ```bash
@@ -56,4 +56,4 @@ Offer or run any of these safe, self-contained demonstrations when requested:
 - **Helper roles (`agents/*.md`)**:
   Explain that `agents/inspector.md` and `agents/scribe.md` register the read-only role set `plugin:showcase` on **Console › Persona** (`tools.agent_role_set: "plugin:showcase"`).
 - **Embedded `moejs` JavaScript channel (`channel`)**:
-  When **Plugin Showcase** is running (**Settings › Channels › Plugin Showcase › Run in Console**, or `morph plugins channel showcase`), demonstrate `channel_post` (`channel: "showcase"`) or `contacts_send` to `showcase:demo`—every outbound event appears in the Canvas **Channel & Config** tab.
+  When **Plugin Showcase** is running (**Settings › Channels › Plugin Showcase › Run in Console**, or `morph plugins channel showcase`), demonstrate `channel_post` (`channel: "showcase"`) or `contacts_send` to `showcase:demo`—every outbound event appears in the Canvas **Activity** tab (**Loopback JS Channel**).

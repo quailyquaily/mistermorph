@@ -108,4 +108,12 @@ mod tests {
         assert!(compile("import { Unknown } from 'morph/ui';").is_err());
         assert!(compile("import { Card } from 'morph/ui'; import './file';").is_err());
     }
+
+    #[test]
+    fn compiles_showcase_canvas_page() {
+        let js = compile(include_str!("../../../plugins/showcase/canvas/Page.tsx")).unwrap();
+        assert!(!js.contains("from \"morph/ui\"") && !js.contains("from 'morph/ui'"));
+        assert!(js.contains("__morphUI.theme"));
+        assert!(js.contains("__morphUI.token"));
+    }
 }

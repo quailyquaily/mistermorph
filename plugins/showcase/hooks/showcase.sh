@@ -150,7 +150,7 @@ write_state() {
 
   armed=$(read_line_file "armed_mode" "none")
   [ -n "$armed" ] || armed="none"
-  report=$(read_line_file "inspector_report" "Click “Ask Inspector (Chat Task)” beside an open chat to have the agent inspect your workspace and write its finding back here.")
+  report=$(read_line_file "inspector_report" "Click **Ask Inspector** beside an open chat to have the agent inspect your workspace and write its finding back here.")
   last_notify=$(read_line_file "last_notify" "")
   last_ws=$(read_line_file "last_workspace.json" "null")
   case "$last_ws" in

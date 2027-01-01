@@ -2,7 +2,7 @@
   "updated_at": "2026-01-01T00:00:00Z",
   "badge_label": "SHOWCASE",
   "armed_mode": "none",
-  "inspector_report": "Click “Ask Inspector (Chat Task)” beside an open chat to have the agent inspect your workspace and write its finding back here.",
+  "inspector_report": "Click **Ask Inspector** beside an open chat to have the agent inspect your workspace and write its finding back here.",
   "last_notify": "",
   "last_workspace": null,
   "sessions": [],

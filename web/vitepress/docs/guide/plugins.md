@@ -20,7 +20,7 @@ A standalone skill only adds instructions. A plugin can also act on its own, and
 | Roles | The plugin's agent files, as a role set (`plugin:<name>`) selectable globally or referenced directly via qualified `<set>/<role>` |
 | Jobs | Scheduled jobs the plugin offers; the owner adds the ones they want |
 | Settings | Fields the owner fills in under **Settings › Plugins** or `morph plugins config` |
-| A page | One sandboxed HTML Canvas page shown beside a chat (`"topic"`), as a standalone top-level Console workbench (`"nav"`), or `"both"` |
+| A page | One native TSX (`morph/ui` + `nsh/base`) or sandboxed HTML Canvas page shown beside a chat (`"topic"`), as a standalone top-level Console workbench (`"nav"`), or `"both"` |
 | Orchestration | Opt-in `"orchestration"` capability granting `morph plugins topic` and `host.topics` to create, wake, inspect, read, and stop Console conversations |
 | Channel | An embedded JavaScript (`moejs`) messaging channel adapter run via `morph plugins channel` or Console |
 
@@ -63,7 +63,7 @@ Ready-to-install plugins under [`plugins/`](https://github.com/quailyquaily/mist
 
 | Plugin | What it brings |
 | --- | --- |
-| `showcase` | Developer playground and reference template demonstrating every native plugin capability in one folder: `$showcase:tour` skill, all 7 lifecycle hooks (including `TurnEnd`, `mcp_tool`, opt-in `PreToolUse` `updatedInput`, and `Stop` continuation), on-demand `stdio` MCP server (`$mcp_showcase`), all 7 `config` field types + keyring secret redaction, `plugin:showcase` helper roles (`inspector`, `scribe`), offered cron jobs (`daily-pulse`, `channel-digest`), an interactive Console Canvas (`voice`, `workspace`, `canvas.media`, sync/confirm/task actions, session watching, `morph plugins notify`), an embedded `moejs` memory module, and an embedded `moejs` loopback channel (`showcase`). |
+| `showcase` | Developer playground and reference template demonstrating native plugin capabilities in one folder: `$showcase:tour` skill, all 7 lifecycle hooks (including `TurnEnd`, `mcp_tool`, opt-in `PreToolUse` `updatedInput`, and `Stop` continuation), on-demand `stdio` MCP server (`$mcp_showcase`), all 7 `config` field types + keyring secret redaction, `plugin:showcase` helper roles (`inspector`, `scribe`), offered cron jobs (`daily-pulse`, `channel-digest`), a native TSX Console Canvas (`morph/ui` + `nsh/base`, checklist, `voice`, `workspace`, `canvas.media`, JS/command/task actions, session watching, `morph plugins notify`), an embedded `moejs` memory module, and an embedded `moejs` loopback channel (`showcase`). |
 | `achievements` | Tracks conversation milestones and unlocks 64 paper badges, with an optional `announce` setting and a read-only Console Canvas page. |
 | `rearview` | Local diagnostic ledger with nothing private in it: one line per turn and sub-agent run, made of words from a fixed list, a mark and a time to the minute (`turn>read>bash!`). In-process JavaScript hooks and a Console Canvas page to filter, freeze and copy it. |
 | `board` | A four-column Kanban board (To do, Doing, Review, Done) whose cards run as Console conversations of their own, started and settled by a zero-token background service: auto-run slots with pause hours, a new Git worktree per card, cards shared through `.mistermorph/boards.json`, and GitHub/Gitea issues imported and closed with `gh`/`tea`. |
