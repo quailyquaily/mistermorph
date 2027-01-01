@@ -1,7 +1,9 @@
 // One checklist per plugin installation, shared by the sidebar and chat panels.
 export async function onAction(host, { action, args }) {
   const state = await host.canvas.readState();
-  if (!Array.isArray(state?.items)) throw new Error("Invalid checklist");
+  // Shell hooks rebuild the dashboard. Keep the checklist in Canvas action
+  // storage too, so the next hook can include it in its snapshot.
+  state.items = (await host.storage.get("items")) ?? state.items ?? [];
   switch (action) {
     case "add": {
       const title = args.title.trim();
@@ -22,6 +24,7 @@ export async function onAction(host, { action, args }) {
     default:
       throw new Error("Unknown checklist action");
   }
+  await host.storage.set("items", state.items);
   await host.canvas.writeState(state);
   return null;
 }

@@ -28,6 +28,12 @@
     "turns": 0,
     "actions": 0
   },
+  "items": [
+    { "id": "open", "title": "Open Plugin Showcase", "done": true },
+    { "id": "add", "title": "Add a task of your own", "done": false },
+    { "id": "filter", "title": "Switch to the Done tab", "done": false },
+    { "id": "chat", "title": "Open this list beside a chat", "done": false }
+  ],
   "notes": [
     {
       "ts": "2026-01-01T00:00:00Z",

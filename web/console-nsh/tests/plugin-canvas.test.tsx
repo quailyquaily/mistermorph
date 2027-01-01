@@ -220,6 +220,53 @@ function session(overrides: Record<string, unknown> = {}) {
 }
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
+test("native media uses only exact approved origins or embedded media and stops on close", () => {
+  const players: any[] = [];
+  const { live, posted } = session({
+    canvas: normalizeCanvas({ ...CANVAS, type: "native", media_origins: ["https://cdn.example", "http://bad.example", "*"] }),
+    onMedia: (player: unknown) => players.push(player),
+  });
+  const play = (src: string) => live.receive(JSON.stringify({ type: "media_play", kind: "video", src }));
+  play("https://cdn.example/demo");
+  live.receive('{"type":"ready"}');
+  expect(posted[0].media_origins).toEqual(["https://cdn.example"]);
+  for (const src of ["https://cdn.example.evil", "https://cdn.example:8080", "https://user@cdn.example", "data:text/html;base64,QQ==", "http://bad.example"]) {
+    play(src);
+    expect(posted[posted.length - 1].code).toBe("media_denied");
+  }
+  expect(players.length).toBe(0);
+  play('https://cdn.example/demo"><script>');
+  expect(players[0].html.includes("media-src data: https://cdn.example;")).toBe(true);
+  expect(players[0].html.includes("<script>")).toBe(false);
+  live.receive('{"type":"media_stop"}');
+  expect(players[1]).toBe(null);
+  const prefix = "data:video/mp4;base64,";
+  live.receive(JSON.stringify({ type: "media_play", kind: "video", src: prefix, more: true }));
+  expect(players.length).toBe(2);
+  live.receive(JSON.stringify({ type: "media_play", kind: "video", src: "QQ==", offset: prefix.length }));
+  expect(players[2].html.includes(prefix + "QQ==")).toBe(true);
+  expect(players[2].kind).toBe("video");
+  live.close();
+  play("https://cdn.example/demo");
+  expect(players[3]).toBe(null);
+  expect(players.length).toBe(4);
+});
+
+test("Native Canvas sends the latest appearance on ready and changes it without restarting the page", () => {
+  const { live, posted } = session({ canvas: normalizeCanvas({ ...CANVAS, type: "native" }) });
+  const light = { id: "aojashin", scheme: "light" as const, fontLevel: 2, fontScale: 1, cssVars: {} };
+  const dark = { ...light, id: "midnight", scheme: "dark" as const, fontLevel: 5, fontScale: 1.5 };
+  live.setAppearance(light);
+  expect(posted.length).toBe(0);
+  live.receive('{"type":"ready"}');
+  expect(posted[0].appearance).toEqual(light);
+  live.setAppearance(dark);
+  expect(posted[1]).toEqual({ type: "appearance", appearance: dark });
+  live.close();
+  live.setAppearance(light);
+  expect(posted.length).toBe(2);
+});
+
 // A plugin that declares the "workspace" capability, and the contexts an agent reads for it.
 const WORKSPACE_CANVAS = { ...CANVAS, capabilities: ["workspace"] };
 const ALPHA = { workspace: { name: "alpha", dir: "/work/alpha", source: "attachment", git: { host: "github.com", repo: "Group/Alpha", branch: "main" } } };

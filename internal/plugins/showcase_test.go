@@ -111,7 +111,7 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 		t.Fatalf("mcp_servers = %+v, problems = %v", p.MCPServers, p.MCPProblems)
 	}
 
-	// 3. Update config (including secret + dynamic media_origin) and verify CSP + secret redaction.
+	// 3. Update config and verify the native page and secret redaction.
 	const testSecret = "super-secret-showcase-token-999"
 	if err := store.SetConfig(ctx, "showcase", ConfigUpdate{
 		Values: map[string]any{
@@ -137,8 +137,11 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Canvas(showcase): %v", err)
 	}
-	if !strings.Contains(view.CSP, "https://interactive-examples.mdn.mozilla.net") || !strings.Contains(view.CSP, "https://cdn.example.com") {
-		t.Fatalf("Canvas CSP = %q, expected static and config media origins", view.CSP)
+	if strings.Join(view.MediaOrigins, ",") != "https://interactive-examples.mdn.mozilla.net,https://cdn.example.com" {
+		t.Fatalf("native media origins = %v", view.MediaOrigins)
+	}
+	if view.Type != CanvasTypeNative || view.Entry != "canvas/Page.tsx" || view.HTML != "" || view.CSP != "" {
+		t.Fatalf("unexpected Showcase canvas: %+v", view)
 	}
 
 	// 4. Exercise all 7 lifecycle hooks + bundled stdio MCP server via Runtime.

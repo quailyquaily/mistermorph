@@ -221,6 +221,7 @@ type CanvasView struct {
 	Source  string `json:"source"`
 	// HTML is the page with the canvas policy written in as its first element.
 	HTML         string         `json:"html,omitempty"`
+	MediaOrigins []string       `json:"media_origins,omitempty"`
 	Module       string         `json:"module,omitempty"`
 	Runtime      string         `json:"runtime,omitempty"`
 	CSP          string         `json:"csp,omitempty"`
@@ -310,8 +311,11 @@ func (s *Store) canvasView(ctx context.Context, name, target string) (CanvasView
 		Actions:      append([]CanvasAction{}, p.Canvas.Actions...),
 		CanvasState:  p.canvasState(),
 	}
+	media := s.canvasMediaOrigins(p)
+	if p.Canvas.Type == CanvasTypeNative {
+		view.MediaOrigins = media
+	}
 	if p.Canvas.Type == CanvasTypeHTML {
-		media := s.canvasMediaOrigins(p)
 		view.HTML = canvasDocument(string(page), media...)
 		view.CSP = CanvasContentSecurityPolicy(media...)
 	} else if target == nativeCanvasRuntime {

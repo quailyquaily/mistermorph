@@ -1080,7 +1080,7 @@ function registerCanvas(player) {
             console.warn("Canvas runtime failed to start", error);
           }
         };
-        element.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"><body style="margin:0"><main style="width:100vw;height:100vh"></main><script>(${bootCanvasFrame.toString()})()</script>`;
+        element.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob:; base-uri 'none'; form-action 'none'"><body style="margin:0"><main style="width:100vw;height:100vh"></main><script>(${bootCanvasFrame.toString()})()</script>`;
       },
       command(name, data) {
         if (name === "message") port?.postMessage(data);

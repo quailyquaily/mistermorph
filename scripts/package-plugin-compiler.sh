@@ -13,8 +13,8 @@ compiler=morph-plugin-compiler
 asset="${compiler}_${version#v}_${target}.tar.gz"
 out=dist/release-upload
 mkdir -p "$out"
-dist/"$compiler" <plugins/showcase-v2/canvas/Page.tsx >dist/showcase-v2.js
-test -s dist/showcase-v2.js
+dist/"$compiler" <plugins/showcase/canvas/Page.tsx >dist/showcase.js
+test -s dist/showcase.js
 if [[ "$target" == darwin_arm64 ]]; then
   REQUIRE_MACOS_SIGNING=true ./scripts/macos-sign-cli.sh "dist/$compiler" "$target"
 fi

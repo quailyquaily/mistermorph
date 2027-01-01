@@ -392,8 +392,9 @@ export function storedTheme(themeID, legacyScheme) {
  * for a built-in one at the default level (the app's own theme.json in that appearance), else the
  * palette for both appearances, so it shows whichever the system has until the theme's own is set.
  */
-export function nshTheme(theme, level = DEFAULT_FONT_LEVEL) {
-  if (theme.builtIn && level === DEFAULT_FONT_LEVEL) return null;
+export function nshTheme(theme, level = DEFAULT_FONT_LEVEL, includeBuiltIn = false) {
+  // Independent Canvas runtimes have no theme.json and always need the full palette.
+  if (!includeBuiltIn && theme.builtIn && level === DEFAULT_FONT_LEVEL) return null;
   const shared = { ...builtin.cssVars.theme, ...(theme.shared || {}), ...sizeTokens(level) };
   // A built-in palette is theme.json's, light and dark.
   if (theme.builtIn) return { cssVars: { theme: shared, light: builtin.cssVars.light, dark: builtin.cssVars.dark } };

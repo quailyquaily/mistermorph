@@ -10,9 +10,10 @@ import (
 	"testing"
 )
 
-func TestShowcaseV2(t *testing.T) {
+func TestShowcaseChecklist(t *testing.T) {
+	withShowcaseHelperBin(t)
 	ctx := context.Background()
-	root, err := filepath.Abs("../../plugins/showcase-v2")
+	root, err := filepath.Abs("../../plugins/showcase")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,15 +21,15 @@ func TestShowcaseV2(t *testing.T) {
 	if _, err := store.Install(ctx, InstallOptions{Source: root, FromPerson: true}); err != nil {
 		t.Fatal(err)
 	}
-	view, err := store.Canvas("showcase-v2")
+	view, err := store.Canvas("showcase")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.ID != "showcase-v2" || view.Type != CanvasTypeNative || view.Entry != "canvas/Page.tsx" || view.HTML != "" || view.CSP != "" || view.Surface != "both" || len(view.Actions) != 3 {
+	if view.ID != "showcase" || view.Type != CanvasTypeNative || view.Entry != "canvas/Page.tsx" || view.HTML != "" || view.CSP != "" || view.Surface != "both" || len(view.Actions) != 9 {
 		t.Fatal("missing checklist or actions")
 	}
 	for _, step := range []struct{ name, args string }{
-		{"add", `{"title":"Try it"}`}, {"set_done", `{"id":"add","done":true}`}, {"clear_done", `{}`},
+		{"add", `{"title":"Try it"}`}, {"set_done", `{"id":"add","done":true}`}, {"clear_done", `{}`}, {"sync_state", `{}`},
 	} {
 		if _, err := store.CanvasAction(ctx, CanvasActionRequest{Name: view.ID, Action: step.name, Args: json.RawMessage(step.args)}, nil); err != nil {
 			t.Fatal(err)

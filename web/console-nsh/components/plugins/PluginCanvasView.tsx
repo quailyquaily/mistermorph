@@ -14,6 +14,9 @@ import { cleanup, effect, nativeComponent, platform, signal, untracked, View, We
 import { Button, confirm, currentOverlayLayer, hasOverlayAbove, Spinner, type ConfirmRow } from "../ui";
 import { t } from "../knowledge/parts";
 import { endpointApiFetch } from "../../lib/core/context.js";
+import { nshTheme, themeOf } from "../../lib/core/themes.js";
+import { fontLevelScale } from "../../lib/core/typography.js";
+import { fontSizeState, themeState } from "../../lib/stores/index.js";
 import { hasFeature, isDesktop, localStore } from "../../lib/platform";
 import {
   CANVAS_CAPABILITY_WORKSPACE,
@@ -29,6 +32,7 @@ import {
   openCanvasSession,
   readCanvasContext,
   type Canvas,
+  type CanvasPlayer,
   type CanvasAction,
   type CanvasContext,
   type CanvasContextRead,
@@ -117,6 +121,7 @@ export function PluginCanvasView(props: {
   // to `[]` so WebKitGTK / WKWebView never attempts a network DNS lookup for `*.plugin-canvas.invalid`
   // on subsequent reloads (for example WebKitGTK's native context-menu Reload or `location.reload()`)
   // or relative navigations.
+  const player = signal<CanvasPlayer | null>(null);
   const navigationLocked = signal(false);
   // Active confirm() dialogs triggered by this canvas plus any app modal or full-screen overlay
   // sitting above this view's host layer: while occluded, native WKWebView / WebView2 child views
@@ -149,6 +154,22 @@ export function PluginCanvasView(props: {
   let disposed = false;
 
   const path = (suffix: string, plugin: string) => `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`;
+
+  // Each child has its own runtime and no bundled Console theme. Keep the
+  // session and draft intact when the user changes the palette or font size.
+  effect(() => {
+    const native = canvas()?.native;
+    if (!native) return;
+    const theme = themeOf(themeState.theme);
+    const level = fontSizeState.level;
+    native.session.setAppearance({
+      id: theme.id,
+      scheme: theme.scheme === "dark" ? "dark" : "light",
+      fontLevel: level,
+      fontScale: fontLevelScale(level),
+      cssVars: nshTheme(theme, level, true)!.cssVars,
+    });
+  });
 
   function clearCrashReset() {
     if (crashResetTimer) {
@@ -256,6 +277,7 @@ export function PluginCanvasView(props: {
       topic: host.topic,
       context: host.context,
       canvas: next,
+      onMedia: (value) => player.set(value),
       uiState: canvasUIStateStore(localStore, endpointRef, plugin),
       confirm: ask,
       chat: props.inChat ?? Boolean(untracked(() => props.topicId)),
@@ -484,17 +506,35 @@ export function PluginCanvasView(props: {
             }
           >
             {(native) => (
-              <NativeCanvas
-                ref={(node) => native().session.attach((raw) => {
-                  if (nativeStartup !== null) clearTimeout(nativeStartup);
-                  nativeStartup = null;
-                  node.command("message", raw);
-                })}
-                source={native().source}
-                onMessage={(raw) => native().session.receive(raw)}
-                class="h-full w-full"
-                testID="plugin-canvas-native"
-              />
+              <View class="h-full w-full">
+                <NativeCanvas
+                  ref={(node) => native().session.attach((raw) => {
+                    if (nativeStartup !== null) clearTimeout(nativeStartup);
+                    nativeStartup = null;
+                    node.command("message", raw);
+                  })}
+                  source={native().source}
+                  onMessage={(raw) => native().session.receive(raw)}
+                  class="flex-1 w-full"
+                  testID="plugin-canvas-native"
+                />
+                <If when={player()}>
+                  {(current) => (
+                    <View class={occluded() ? "hidden" : "w-full flex-row items-center bg-card"}>
+                      <WebView
+                        html={current().html}
+                        baseUrl={canvasBase(props.endpointRef, props.plugin)}
+                        allowNavigation={[`*.${CANVAS_HOST}`]}
+                        incognito
+                        accessibilityLabel={current().kind}
+                        class={current().kind === "audio" ? "flex-1 h-[64px]" : "flex-1 h-[200px]"}
+                        testID="plugin-canvas-media"
+                      />
+                      <Button size="sm" variant="outlined" label={t("settings_channel_close")} onPress={() => player.set(null)} />
+                    </View>
+                  )}
+                </If>
+              </View>
             )}
           </If>
         )}

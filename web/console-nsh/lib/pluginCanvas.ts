@@ -162,6 +162,7 @@ export interface Canvas extends CanvasState {
   type: string;
   surface: CanvasSurface;
   html: string;
+  mediaOrigins?: string[];
   capabilities: string[];
   actions: CanvasAction[];
 }
@@ -235,7 +236,44 @@ export interface CanvasSessionHost {
   open?: (session: string) => void;
 }
 
+interface CanvasMedia {
+  kind: "audio" | "video";
+  src: string;
+}
+
+function mediaOrigin(value: unknown): string {
+  if (typeof value !== "string" || !/^https?:\/\/(?:[a-z0-9._-]+|\[[:a-f0-9]+\])(?::\d+)?$/i.test(value)) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return "";
+    return url.origin;
+  } catch {
+    return "";
+  }
+}
+
+// Only the host constructs the player document. Redirects must also pass media-src.
+function canvasPlayer(media: CanvasMedia, origins: string[]): string {
+  const { kind, src } = media;
+  if (kind !== "audio" && kind !== "video") return "";
+  if (!/^data:(audio|video)\/[a-z0-9.+-]+;base64,[a-z0-9+/]+=*$/i.test(src)) {
+    if (!/^https?:\/\//i.test(src) || /[\\\x00-\x1f]/.test(src)) return "";
+    try {
+      const url = new URL(src);
+      if (url.username || url.password || !origins.includes(url.origin)) return "";
+    } catch {
+      return "";
+    }
+  }
+  const safe = src.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src data: ${origins.join(" ")}; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><style>body{margin:0}audio,video{display:block;width:100%;height:100vh}</style>
+<${kind} controls autoplay playsinline src="${safe}"></${kind}>`;
+}
+
 export type CanvasMessage =
+  | ({ type: "media_play"; offset: number; more: boolean } & CanvasMedia)
+  | { type: "media_stop" }
   | { type: "ready" }
   | { type: "refresh" }
   | { type: "ui_state"; value: unknown }
@@ -511,6 +549,8 @@ export function normalizeCanvas(data: any): Canvas {
     name: text(data?.name) || text(data?.id),
     entry: text(data?.entry),
     type: data?.type === undefined ? "html" : text(data.type),
+    ...(data?.type === "native" && Array.isArray(data.media_origins)
+      ? { mediaOrigins: data.media_origins.slice(0, 8).map(mediaOrigin).filter(Boolean) } : {}),
     surface: normalizeCanvasSurface(data?.surface),
     html: typeof data?.html === "string" ? withoutViewportFitCover(data.html) : "",
     capabilities,
@@ -562,6 +602,12 @@ export function readCanvasMessage(data: unknown, actions: CanvasAction[]): Canva
     return { type: "action", action: name, args, ...reqField };
   }
   switch (message.type) {
+    case "media_play":
+      return (message.kind === "audio" || message.kind === "video") && typeof message.src === "string"
+        ? { type: "media_play", kind: message.kind, src: message.src,
+            offset: typeof message.offset === "number" ? message.offset : 0, more: message.more === true } : null;
+    case "media_stop":
+      return { type: "media_stop" };
     case "ready":
       return { type: "ready" };
     case "refresh":
@@ -603,7 +649,18 @@ export function readCanvasMessage(data: unknown, actions: CanvasAction[]): Canva
   }
 }
 
+export interface CanvasAppearance {
+  id: string;
+  scheme: "light" | "dark";
+  fontLevel: number;
+  fontScale: number;
+  cssVars: import("nsh").Theme["cssVars"];
+}
+
+export interface CanvasPlayer { html: string; kind: "audio" | "video" }
+
 export interface CanvasSessionOptions {
+  onMedia?: (player: CanvasPlayer | null) => void;
   canvas: Canvas;
   /**
    * Asks the agent to carry the action out; rejects with an Error whose message says why not.
@@ -680,6 +737,8 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   };
   let contextSeq = 0;
   let ready = false;
+  let embeddedMedia = "";
+  let appearance: CanvasAppearance | undefined;
   // The page said `ready` while the context of the chat it is beside was still being read: its
   // `init` waits for that read, so it never opens with the context of the chat before.
   let initWaiting = false;
@@ -849,6 +908,8 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     initWaiting = false;
     send({
       type: "init",
+      ...(canvas.type === "native" ? { media_origins: canvas.mediaOrigins ?? [] } : {}),
+      ...(appearance ? { appearance } : {}),
       actions: canvas.actions.map((action) => action.name),
       ...(canvas.capabilities.length ? { capabilities: canvas.capabilities } : {}),
       state: canvas.state,
@@ -881,6 +942,11 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   }
 
   const session = {
+    setAppearance(next: CanvasAppearance) {
+      if (closed || canvas.type !== "native") return;
+      appearance = next;
+      if (ready) send({ type: "appearance", appearance });
+    },
     /** The web view is there: `post` sends one message to its page. */
     attach(next: (message: string) => void) {
       post = next;
@@ -891,6 +957,29 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       const message = readCanvasMessage(data, canvas.actions);
       if (!message) return;
       switch (message.type) {
+        case "media_stop":
+          embeddedMedia = "";
+          if (canvas.type === "native" && ready) options.onMedia?.(null);
+          return;
+        case "media_play": {
+          if (canvas.type !== "native" || !ready) return;
+          if (message.offset === 0) embeddedMedia = "";
+          if (message.offset !== embeddedMedia.length || embeddedMedia.length + message.src.length > 8 * 1024 * 1024 + 128) {
+            embeddedMedia = "";
+            send({ type: "media_error", code: "media_denied" });
+            return;
+          }
+          if (message.more) {
+            embeddedMedia += message.src;
+            return;
+          }
+          const src = embeddedMedia + message.src;
+          embeddedMedia = "";
+          const html = canvasPlayer({ kind: message.kind, src }, canvas.mediaOrigins ?? []);
+          if (!html || !options.onMedia) send({ type: "media_error", code: html ? "media_unavailable" : "media_denied" });
+          else options.onMedia({ kind: message.kind, html });
+          return;
+        }
         case "ready":
           // The chat changed and its context is still being read (a "workspace" plugin's only):
           // `init` goes when it is, with that chat's context and no other's.
@@ -984,6 +1073,8 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     },
     close() {
       closed = true;
+      embeddedMedia = "";
+      options.onMedia?.(null);
       post = null;
       webErrorHandler = null;
       watchedSessions = [];

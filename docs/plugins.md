@@ -88,7 +88,7 @@ morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/pl
 
 | Plugin | Description |
 | --- | --- |
-| `showcase` | Developer playground and reference template demonstrating every native plugin capability in one folder: `$showcase:tour` skill, 7 lifecycle hooks (including `TurnEnd`, `mcp_tool` hook, opt-in `PreToolUse` `updatedInput`, and `Stop` continuation), on-demand `stdio` MCP server (`$mcp_showcase`), all 7 `config` field types + `secref` secret redaction, `plugin:showcase` helper roles (`inspector`, `scribe`), offered cron jobs (`daily-pulse`, `channel-digest`), an interactive Console Canvas (`voice`, `workspace`, `canvas.media`, sync/confirm/task actions, session watching, `morph plugins notify`), an embedded zero-token `moejs` memory module (`memory/memory.js`), and an embedded zero-token `moejs` loopback channel (`showcase`). |
+| `showcase` | Developer playground and reference template demonstrating native plugin capabilities in one folder: `$showcase:tour` skill, 7 lifecycle hooks (including `TurnEnd`, `mcp_tool` hook, opt-in `PreToolUse` `updatedInput`, and `Stop` continuation), on-demand `stdio` MCP server (`$mcp_showcase`), all 7 `config` field types + `secref` secret redaction, `plugin:showcase` helper roles (`inspector`, `scribe`), offered cron jobs (`daily-pulse`, `channel-digest`), an interactive Console Canvas (`morph/ui`, checklist, `voice`, `workspace`, `canvas.media`, sync/confirm/task actions, session watching, `morph plugins notify`), an embedded zero-token `moejs` memory module (`memory/memory.js`), and an embedded zero-token `moejs` loopback channel (`showcase`). |
 | `achievements` | Tracks conversation milestones and unlocks 64 badges (first message, late-night session, seven-day streak, etc.). One unearned badge is secret—hidden even from the agent. Disable its `announce` setting in **Settings › Plugins** to collect badges silently, or ask the agent to list your achievements. Includes a read-only [Console page](#a-page-in-the-console) displaying draggable, rotatable paper medals (outlines for unearned ones; declares no actions). Counters live as plain text files in `file_state_dir/plugins/.data/achievements`. |
 | `rearview` | A local diagnostic ledger with nothing private in it. Each turn and each sub-agent run leaves one line such as `2026-12-28T01:05Z  rv_a1b2c3d4  turn>read>bash!  !`: a time to the minute, a random id, a chain of words from a fixed list of 25 (MCP tools are all `mcp`, plugin tools `plugin_tool`, unknown names are dropped) and the worst mark (`✓` verified, `?` unconfirmed, `!` failed; a mark only gets worse). No prompt, reply, path, tool input or output, error text, name or id is kept, and nothing is sent anywhere. Its hooks and its page's actions (`filter`, `freeze`, `ack_milestone`, `clear`) are one in-process `moejs` module; the ledger is the page's `state.json`, and the [Console page](#a-page-in-the-console) shows it, filters it and freezes it to plain text to copy. `ledger_cap` sets how many entries are kept (default 10000). |
 | `board` | A four-column Kanban board (To do, Doing, Review, Done) whose cards are worked on by Console conversations of their own. A background `service` starts a topic for each card that enters Doing (optionally in a new Git worktree, `worktree: "new"`), keeps up to `parallel` cards at work outside the board's pause hours, flags a card whose conversation waits for you, and moves a card to Review once its conversation has stayed finished for four seconds. Tools (`plugin_board__board_list`, `board_show`, `board_add_card`, `board_move_card`, `board_send_followup`), a workbench [Console page](#a-page-in-the-console) (`surface: "both"`, `start_expanded`), cards shared through `<workspace>/.mistermorph/boards.json`, and issues imported and closed with the local `gh` or `tea` CLI. None of it spends model tokens except the cards' own conversations. Needs the Console runtime. |
@@ -781,12 +781,12 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one native or HTML pag
 
 #### Native pages and WebView
 
-[`showcase-v2`](../plugins/showcase-v2) uses a native page. A minimal declaration looks like this.
+[`showcase`](../plugins/showcase) uses a native page. A minimal declaration looks like this.
 
 ```json
 {
   "schema_version": 2,
-  "name": "showcase-v2",
+  "name": "showcase",
   "canvas": {
     "type": "native",
     "entry": "canvas/Page.tsx",
@@ -796,12 +796,13 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one native or HTML pag
 ```
 
 Ship the TSX entry in the plugin's `files` list when present. A native page is a
-standalone module that calls `mount`. It can import `nsh` and `nsh/base`. Relative
+standalone module that calls `mount`. It can import `nsh`, `nsh/base` and `morph/ui`. Relative
 imports, dynamic imports and plugin build scripts are unsupported. The page
 does not depend on the Console source tree or a per-plugin client registration.
 
 ```tsx
 import { host, mount, signal, Text } from "nsh";
+import { Card } from "morph/ui";
 
 const title = signal("");
 host.on("canvas.message", (raw) => {
@@ -811,9 +812,48 @@ host.on("canvas.message", (raw) => {
     title.set(message.state?.title ?? "Hello");
   }
 });
-mount(() => <Text>{title()}</Text>);
+mount(() => (
+  <Card class="p-4">
+    <Text class="text-foreground text-(--text-lg)">{title()}</Text>
+  </Card>
+));
 host.post("canvas.message", JSON.stringify({ type: "ready" }));
 ```
+
+##### Components and appearance
+
+Use named imports from `morph/ui`. The compiler includes the module in the
+page. The controls run inside the plugin view and need no extra permissions.
+See the [type declarations](../assets/schema/morph-plugin-ui.d.ts) and the
+[checklist example](../plugins/showcase/canvas/Page.tsx).
+
+| Export | Main props |
+| --- | --- |
+| `Button` | `label`, `onPress`, `disabled`, `variant` (primary, outlined, plain or danger) |
+| `Input` | `value`, `placeholder`, `onChange={({ value }) => …}`, `onSubmit`, `readonly`, `maxLength` |
+| `Card` | `children` and optional layout classes |
+| `Tabs` | `items` with `id` and `label`, selected `value`, `onChange(id)` |
+| `Checkbox` | `label`, `checked`, `disabled`, `onChange(checked)` |
+| `Progress` | `value` from 0 to 1 |
+| `Empty` | `title` |
+
+All controls accept `class` and `testID`. Import `"morph/ui"` for its side
+effects if you only want the theme on your own controls. Send `ready` as
+above. The module applies the appearance from `init` and listens for
+`appearance` messages while the page stays mounted. Each client uses its
+own settings. Older hosts without appearance support supply no theme.
+
+Use semantic colors like `bg-card`, `text-foreground`, `text-muted-foreground`,
+`border-line` and `bg-primary`. Use `text-(--text-sm)` or `text-(--text-xl)`
+for text that follows the selected font size. See the
+[token names](../web/console-nsh/theme.json) for sizes, line heights, radii
+and colors. For computed styles, the reactive `token("primary")` reads the
+current palette and `token("text-sm")` returns a scaled size such as `"14px"`.
+`theme()` returns the theme id, scheme, font level (1–5), font scale and
+`cssVars`. Read these functions in a reactive expression. Before `init`,
+`theme()` returns `null` and `token()` returns `undefined`.
+
+##### Compiler and runtime
 
 The desktop build includes the compiler beside the backend. For a
 standalone server, download the compiler for the same release as `morph`.
@@ -837,7 +877,7 @@ checks the source digest, runtime version and compiler file metadata. Editing
 a linked plugin and reopening it recompiles the page. A server without the
 compiler can still install the plugin and use its other features.
 
-A supporting client requests `GET /settings/plugins/canvas?name=showcase-v2&native=0.10.1`.
+A supporting client requests `GET /settings/plugins/canvas?name=showcase&native=0.10.1`.
 For a matching target, the response includes `runtime` and `module` (JS source).
 No plugin bytecode is loaded. Each page gets a separate child view and engine.
 The host grants only `canvas.message`. Both directions use the same JSON strings
@@ -919,7 +959,7 @@ The Console lays the page out inside a container that already keeps clear of the
 
 #### Audio and video from elsewhere
 
-As the sole network exception, `canvas.media` can whitelist up to **8** origins for HTML `<audio>` and `<video>` elements:
+Both Canvas types use `canvas.media` to allow up to **8** external audio and video origins. The server resolves the same list for both when opening the page.
 
 ```json
 "canvas": {
@@ -932,7 +972,29 @@ As the sole network exception, `canvas.media` can whitelist up to **8** origins 
 - `https://` is allowed to any host; plain `http://` is restricted to `localhost`, `127.0.0.1`, and `[::1]`—resolved relative to the device viewing the Console (which differs from the agent's host when connecting remotely).
 - Whitelisted origins are appended **only** to `media-src`; `connect-src 'none'` stays enforced, so the page discovers media URLs through `state.json` (populated by hooks or action commands).
 - Media origins appear on the install approval card and in `morph plugins validate`. Because media URLs requested by the page can carry query/path data from `state.json`, whitelist only origins you trust with that state.
-- Verified in browser builds; cross-origin media loading in desktop and mobile system web views has not yet been verified.
+
+HTML pages use their own `<audio>` and `<video>` elements. Native pages use the host player.
+
+```tsx
+import { playMedia, stopMedia } from "morph/ui";
+
+await playMedia("audio", "https://media.example.com/sample.wav");
+// When the user presses Stop
+stopMedia();
+```
+
+Native `init.media_origins` lists the approved origins. The host checks the URL
+and applies a media-only CSP in a separate system WebView with playback controls.
+This grants no general network access to plugin code. A new request replaces
+the current player. Closing the Canvas stops playback. Browsers may require a
+tap to start playback. Codec support depends on the system WebView.
+
+`playMedia` accepts an approved URL, a typed audio or video Blob, a local blob URL,
+or a base64 media data URL. Embedded media is limited to 6 MiB and sent in chunks
+under the bridge message limit. External media streams directly. The promise
+resolves on dispatch. Listen for `media_error` on `canvas.message` for policy
+refusals (`media_denied`) or a missing player (`media_unavailable`).
+
 
 #### Message bridge (`postMessage`)
 

@@ -197,11 +197,21 @@ write_state() {
     fi
   fi
 
+  # Keep the JS action's checklist through hook, MCP and command refreshes.
+  checklist="$data/js_canvas_state.json"
+  if [ ! -f "$checklist" ]; then checklist="${MORPH_PLUGIN_ROOT:-$(dirname "$0")/..}/canvas/state.json"; fi
+  items="[]"
+  if [ -f "$checklist" ]; then
+    saved=$(json_field items < "$checklist")
+    case "$saved" in '['*) items="$saved" ;; esac
+  fi
+
   tmp="$data/.state.$$"
   {
     printf '{\n'
     printf '  "updated_at": %s,\n' "$(json_str "$(now_utc)")"
     printf '  "badge_label": %s,\n' "$(json_str "$badge")"
+    printf '  "items": %s,\n' "$items"
     printf '  "armed_mode": %s,\n' "$(json_str "$armed")"
     printf '  "inspector_report": %s,\n' "$(json_str "$report")"
     printf '  "last_notify": %s,\n' "$(json_str "$last_notify")"
