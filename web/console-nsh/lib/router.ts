@@ -36,6 +36,7 @@ import { nextTopicOrigin, type TopicOrigin } from "./topicOrigin";
 import { routeExtensions } from "./ext/routes/index.js";
 import { NAV_ITEMS_META } from "./navOrder";
 import { classifyPageMotion, MotionHistory, type PageMotion } from "./navMotion";
+import { E2EAuthError, PairingReplacedError } from "./e2eTransport";
 import { initialLocation, isBrowser, isVisible, onHistoryPop, onKvChange, onVisibilityChange, stepHistoryBack, writeHistory } from "./platform";
 
 /** Which page a route shows (pages/routes.tsx maps each to its component). */
@@ -342,6 +343,23 @@ function sessionRejected(error: unknown) {
 }
 
 /**
+ * Whether a failed automatic session recovery (`ensureConsoleSession`) proves the server refused
+ * passwordless sign-in (HTTP 401/403 or an E2E pairing auth/replacement error), as opposed to a
+ * transient network failure or 5xx while the phone or tunnel is waking up.
+ */
+function sessionRecoveryRejected(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.kind === "http" && (error.status === 401 || error.status === 403)) {
+      return true;
+    }
+    if (error.cause instanceof PairingReplacedError || error.cause instanceof E2EAuthError) {
+      return true;
+    }
+  }
+  return error instanceof PairingReplacedError || error instanceof E2EAuthError;
+}
+
+/**
  * Where a navigation goes when the server could not be asked about the session: to the page asked
  * for, with what the app already holds. Nothing here is decided on an answer that did not come: no
  * list of agents is emptied, and no Setup, Troubleshooting or overview is opened in the page's place.
@@ -371,6 +389,18 @@ function openUnconfirmed(to: Route, requestedEndpointRef: string, settled: Array
  * latest one, so a navigation that another one overtook changes nothing.
  */
 async function guard(to: Route, settled: Array<() => void>): Promise<true | string> {
+  if (to.path === "/login" && !to.query.stay && !authState.loggedOut()) {
+    const redirect = String(to.query.redirect || "").trim();
+    if (redirect.startsWith("/") && !redirect.startsWith("//") && !/^\/login(?:[?#]|$)/.test(redirect)) {
+      try {
+        if (await ensureConsoleSession()) {
+          return redirect;
+        }
+      } catch {
+        // Fall through and render `/login` when automatic sign-in cannot complete.
+      }
+    }
+  }
   if (to.meta.public === true) {
     return true;
   }
@@ -387,11 +417,27 @@ async function guard(to: Route, settled: Array<() => void>): Promise<true | stri
     }
   }
   if (!authValid.value) {
+    const hadStoredToken = Boolean(authState.token);
     try {
       if (!(await ensureConsoleSession())) {
+        if (hadStoredToken) {
+          authState.clear();
+          clearConsoleUser();
+        }
         return loginRedirect;
       }
-    } catch {
+    } catch (error) {
+      if (hadStoredToken && !sessionRecoveryRejected(error)) {
+        // A stored session's local expiry passed while the app was away, and the server could not
+        // be reached yet (for example, mobile network or tunnel waking up). Keep the requested page
+        // open and retry silent session recovery once the route commits and the server answers.
+        settled.push(scheduleSessionRecoveryRetry);
+        return openUnconfirmed(to, requestedEndpointRef, settled);
+      }
+      if (hadStoredToken) {
+        authState.clear();
+        clearConsoleUser();
+      }
       return loginRedirect;
     }
   }
@@ -423,7 +469,10 @@ async function guard(to: Route, settled: Array<() => void>): Promise<true | stri
       } else {
         return loginRedirect;
       }
-    } catch {
+    } catch (retryError) {
+      if (authValid.value && !sessionRejected(retryError)) {
+        return openUnconfirmed(to, requestedEndpointRef, settled);
+      }
       return loginRedirect;
     }
   }
@@ -566,8 +615,13 @@ function commit(next: Route, mode: "push" | "replace" | "none", step: Step) {
     addressLocation = next.fullPath;
     writeHistory(mode, next.fullPath);
   }
-  if (from !== null && next.meta.public !== true && next.path !== "/login") {
-    noteUserActivity();
+  if (next.meta.public !== true && next.path !== "/login") {
+    if (from !== null) {
+      noteUserActivity();
+    }
+    if (!authValid.value) {
+      scheduleSessionRecoveryRetry();
+    }
   }
 }
 
@@ -691,14 +745,101 @@ export function historyLocation(location: string) {
 
 /* ---------- the session's end ---------- */
 
-// When the session ends, by its expiry time or by the console rejecting the token, go to the login
-// page and come back here after logging in. Without a password the login page logs in by itself.
+// Only enter `/login` when a session cannot be established silently (for example, the console
+// requires a password or the user signed out by hand). Passwordless consoles renew or recreate
+// their session in place without visiting `/login`, and transient network errors wait for the
+// connection to return rather than flashing the login screen.
 function redirectToLogin() {
+  clearSessionRecoveryRetry();
   const now = untracked(() => current());
   if (!now || now.meta.public === true || now.path === "/login") {
     return;
   }
   void navigate(withQuery("/login", { redirect: now.fullPath }), { replace: true, force: true });
+}
+
+const SESSION_RECOVERY_RETRY_MS = 3000;
+let sessionRecoveryFlight: Promise<void> | null = null;
+let sessionRecoveryRetryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearSessionRecoveryRetry() {
+  clearTimeout(sessionRecoveryRetryTimer);
+  sessionRecoveryRetryTimer = undefined;
+}
+
+function scheduleSessionRecoveryRetry() {
+  if (sessionRecoveryRetryTimer !== undefined || sessionRecoveryFlight !== null || authValid.value) {
+    return;
+  }
+  const now = untracked(() => current());
+  if (!now || now.meta.public === true || now.path === "/login") {
+    return;
+  }
+  sessionRecoveryRetryTimer = setTimeout(() => {
+    sessionRecoveryRetryTimer = undefined;
+    if (isVisible() && !authValid.value) {
+      handleSessionEnded({ clearOnReject: Boolean(authState.token) });
+    }
+  }, SESSION_RECOVERY_RETRY_MS);
+}
+
+function clearRejectedSession(expectedToken: string, clearStored: boolean) {
+  if (clearStored && authState.token === expectedToken) {
+    authState.clear();
+    markSessionBaseline("");
+    cacheClear();
+  }
+  clearConsoleUser();
+}
+
+function handleSessionEnded({ clearOnReject = false }: { clearOnReject?: boolean } = {}) {
+  clearSessionRecoveryRetry();
+  if (authValid.value) {
+    return;
+  }
+  const expiredToken = authState.token;
+  const now = untracked(() => current());
+  if (!now) {
+    // Initial boot navigation is still in flight; `guard()` owns session validation and recovery.
+    return;
+  }
+  if (now.meta.public === true || now.path === "/login") {
+    if (clearOnReject && expiredToken) {
+      clearRejectedSession(expiredToken, true);
+    }
+    return;
+  }
+  if (authState.loggedOut()) {
+    clearRejectedSession(expiredToken, clearOnReject);
+    redirectToLogin();
+    return;
+  }
+  if (sessionRecoveryFlight !== null) {
+    return;
+  }
+  sessionRecoveryFlight = (async () => {
+    try {
+      if (await ensureConsoleSession()) {
+        return;
+      }
+      if (!authValid.value) {
+        clearRejectedSession(expiredToken, clearOnReject);
+        redirectToLogin();
+      }
+    } catch (error) {
+      if (authValid.value) {
+        return;
+      }
+      if (sessionRecoveryRejected(error)) {
+        clearRejectedSession(expiredToken, clearOnReject);
+        redirectToLogin();
+        return;
+      }
+      scheduleSessionRecoveryRetry();
+    } finally {
+      sessionRecoveryFlight = null;
+    }
+  })();
 }
 
 // setTimeout waits at most about 24.8 days; a later expiry is checked again then.
@@ -716,7 +857,7 @@ function scheduleSessionExpiry() {
   const ms = at - Date.now();
   if (ms <= 0) {
     // Another tab may have renewed or replaced the session while this tab slept; reconcile before
-    // clearing shared storage.
+    // replacing or clearing shared storage.
     const synced = authState.syncFromStorage();
     if (synced === "renewed" || synced === "switched") {
       markSessionBaseline(authState.token);
@@ -726,10 +867,7 @@ function scheduleSessionExpiry() {
         return;
       }
     }
-    authState.clear();
-    markSessionBaseline("");
-    cacheClear();
-    redirectToLogin();
+    handleSessionEnded({ clearOnReject: true });
     return;
   }
   sessionExpiryTimer = setTimeout(scheduleSessionExpiry, Math.min(ms, MAX_TIMER_MS));
@@ -738,7 +876,7 @@ function scheduleSessionExpiry() {
 /** Starts at the location the host opened, and follows back and forward. Call once, after boot. */
 export function startRouter() {
   addressLocation = historyLocation(initialLocation());
-  onAuthExpired(redirectToLogin);
+  onAuthExpired(() => handleSessionEnded({ clearOnReject: false }));
   startSessionActivity();
   onKvChange((key) => {
     if (key !== AUTH_STORAGE_KEY) return;
@@ -748,18 +886,27 @@ export function startRouter() {
       cacheClear();
       redirectToLogin();
     } else if (change === "renewed" || change === "switched") {
+      clearSessionRecoveryRetry();
       markSessionBaseline(authState.token);
     }
   });
   effect(() => {
     // Follow the session's token and expiry; the timer itself is not tracked.
+    const valid = authValid.value;
     void authState.token;
     void authState.expiresAt;
+    if (valid) {
+      clearSessionRecoveryRetry();
+    }
     untracked(scheduleSessionExpiry);
   });
-  // Timers do not run while a computer sleeps, so check again when the page comes back.
+  // Timers do not run while a computer or phone sleeps, so check again when the page comes back.
   onVisibilityChange(() => {
-    if (isVisible()) scheduleSessionExpiry();
+    if (!isVisible()) return;
+    scheduleSessionExpiry();
+    if (!authValid.value) {
+      handleSessionEnded({ clearOnReject: Boolean(authState.token) });
+    }
   });
   onHistoryPop((location) => {
     const target = historyLocation(location);

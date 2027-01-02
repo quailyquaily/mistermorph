@@ -223,10 +223,11 @@ async function ensureConsoleSession({ manual = false } = {}) {
     body: { device: deviceIdentity() },
     noAuth: true,
   });
-  authState.token = typeof body.access_token === "string" ? body.access_token : "";
-  authState.expiresAt = typeof body.expires_at === "string" ? body.expires_at : "";
-  authState.account = typeof body.account === "string" ? body.account : "console";
-  authState.save();
+  authState.applySession({
+    token: body.access_token,
+    expiresAt: body.expires_at,
+    account: body.account,
+  });
   sessionActivity.markBaseline(authState.token);
   return Boolean(authState.token);
 }

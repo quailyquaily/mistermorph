@@ -20,6 +20,13 @@ const authState = reactiveRecord(
       // Logged in again: automatic logins come back.
       localStore.removeItem(LOGGED_OUT_KEY);
     },
+    /** Atomically updates and persists a newly issued session before reactive effects observe it. */
+    applySession({ token, expiresAt, account = "console" }) {
+      this.token = typeof token === "string" ? token : "";
+      this.expiresAt = typeof expiresAt === "string" ? expiresAt : "";
+      this.account = typeof account === "string" && account ? account : "console";
+      this.save();
+    },
     /** The user logged out by hand: no automatic login until they log in again. */
     markLoggedOut() {
       localStore.setItem(LOGGED_OUT_KEY, "1");
@@ -128,21 +135,19 @@ const authState = reactiveRecord(
   },
 );
 
-const validNow = computed(() => {
+const expiresMs = computed(() => {
   if (!authState.token || !authState.expiresAt) {
-    return false;
+    return Number.NaN;
   }
-  const ts = new Date(authState.expiresAt).getTime();
-  if (!Number.isFinite(ts)) {
-    return false;
-  }
-  return ts > Date.now();
+  return new Date(authState.expiresAt).getTime();
 });
 
-// `.value` as the Vue computed had it; read it in a binding to follow it.
+// `.value` as the Vue computed had it; read it in a binding to follow token/expiry updates while
+// comparing against the live clock (`Date.now()` itself is not a reactive signal).
 const authValid = {
   get value() {
-    return validNow();
+    const ts = expiresMs();
+    return Number.isFinite(ts) && ts > Date.now();
   },
 };
 

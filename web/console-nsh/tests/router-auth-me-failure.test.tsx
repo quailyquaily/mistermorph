@@ -323,3 +323,39 @@ for (const platform of ["android", "web"] as Platform[]) {
     expect(location(opened)).toBe(PAGE);
   });
 }
+
+test("android: waking with a locally expired stored session while the server is temporarily unreachable stays on the page instead of flashing /login", async () => {
+  const expired = { token: "token-expired", expiresAt: new Date(Date.now() - DAY).toISOString(), account: "console" };
+  let online = false;
+  const freshExpires = new Date(Date.now() + DAY).toISOString();
+  const opened = await openConsole({
+    platform: "android",
+    password: false,
+    location: PAGE,
+    kv: { [AUTH_KEY]: JSON.stringify(expired) },
+    api: {
+      ...QUIET,
+      "GET /auth/config": () => (online ? { body: { password_required: false } } : NO_ANSWER),
+      "POST /auth/login": () =>
+        online
+          ? { body: { access_token: "token-fresh", expires_at: freshExpires, account: "console" } }
+          : NO_ANSWER,
+      "GET /auth/me": () =>
+        online
+          ? { body: { account: "console", expires_at: freshExpires } }
+          : NO_ANSWER,
+    },
+    otherwise: () => (online ? { body: { items: [] } } : NO_ANSWER),
+  });
+  const handle: Opened = { app: opened.app, calls: opened.calls, platform: "android" };
+  await handle.app.waitFor(shell(handle));
+  await expectNoDetour(handle, 500);
+  expect(storedAuth(handle)?.token).toBe("token-expired");
+  expect(location(handle)).toBe(PAGE);
+
+  // Once the network comes back, background recovery silently replaces the expired session without ever showing /login.
+  online = true;
+  await handle.app.waitUntil(() => storedAuth(handle)?.token === "token-fresh", { timeout: 5000 });
+  expect(handle.app.count("id:login-submit")).toBe(0);
+  expect(location(handle)).toBe(PAGE);
+});

@@ -1,6 +1,8 @@
-// The login page: the console's password, then on to setup or the page that sent us here.
-// Without a password the console logs in by itself and this page only passes through, except after
-// the user logged out by hand: then it stays until Log in is pressed, which needs no password there.
+// The login page: shown when the console requires credentials, after the user logged out by hand,
+// or when `/login` is opened directly (for example after choosing a remote server). Session expiry
+// and 401 recovery on a passwordless console renew in place without visiting this page; if `/login`
+// itself is opened directly against a passwordless console (and not after a manual logout or
+// `?stay`), it completes automatic sign-in and moves on.
 //
 // The password field is there only for a console that asks for a password. One that says it has
 // none (`GET /auth/config`, `password_required: false`, the same answer the automatic login goes
@@ -289,10 +291,11 @@ export function LoginPage() {
     clearFault();
     try {
       const body = await apiFetch("/auth/login", { method: "POST", body: { password: password(), device: deviceIdentity() }, noAuth: true });
-      authState.token = body.access_token || "";
-      authState.expiresAt = body.expires_at || "";
-      authState.account = "console";
-      authState.save();
+      authState.applySession({
+        token: body.access_token || "",
+        expiresAt: body.expires_at || "",
+        account: "console",
+      });
       markSessionBaseline(authState.token);
       // Asked for with this login: with its password, before the page leaves. The login stands
       // whether or not the phone could be trusted.
@@ -345,10 +348,11 @@ export function LoginPage() {
     try {
       const done = await trustedLogin({ title: t("login_trust_prompt_title"), subtitle: server() });
       if (done.result !== "ok") return false;
-      authState.token = done.session.access_token;
-      authState.expiresAt = done.session.expires_at;
-      authState.account = "console";
-      authState.save();
+      authState.applySession({
+        token: done.session.access_token,
+        expiresAt: done.session.expires_at,
+        account: "console",
+      });
       markSessionBaseline(authState.token);
       await finishLogin();
       return true;

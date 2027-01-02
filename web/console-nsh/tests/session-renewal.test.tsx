@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { type ApiRequest, openConsole } from "./harness";
+import { type ApiRequest, MOBILE_LOCATION_KEY, openConsole } from "./harness";
 
 const AUTH_KEY = "mistermorph_console_auth_v1";
 
@@ -325,4 +325,77 @@ test("desktop runtime renews session on navigation and interaction without brows
   await app.clock!.runFor(33_000);
   nowMs += 33_000;
   expect(app.count("id:login-password")).toBe(0);
+});
+
+test("Android passwordless session expiry and 401 on renew recover silently in place without visiting /login", async () => {
+  const ttlMs = 20_000;
+  let nowMs = Date.now();
+  let loginSeq = 0;
+  let serverExpiresAt = new Date(nowMs + ttlMs).toISOString();
+
+  const { app, calls } = await openConsole({
+    location: "/e/default/todo",
+    platform: "android",
+    password: false,
+    clock: true,
+    kv: { [AUTH_KEY]: JSON.stringify({ token: "token-initial", expiresAt: serverExpiresAt, account: "console" }) },
+    api: {
+      "POST /auth/login": () => {
+        loginSeq += 1;
+        serverExpiresAt = new Date(nowMs + ttlMs).toISOString();
+        return { body: { access_token: `token-recovered-${loginSeq}`, expires_at: serverExpiresAt, account: "console" } };
+      },
+      "GET /auth/me": () => ({ body: { account: "console", expires_at: serverExpiresAt } }),
+      // Simulate server restart / pruned session rejecting the renewed token once with 401.
+      "POST /auth/renew": (request: ApiRequest) => {
+        const auth = String(request.headers.authorization || request.headers.Authorization || "");
+        if (auth === "Bearer token-recovered-1") {
+          return { status: 401, body: { error: "unauthorized" } };
+        }
+        serverExpiresAt = new Date(nowMs + ttlMs).toISOString();
+        return { body: { ok: true, authenticated: true, expires_at: serverExpiresAt } };
+      },
+    },
+  });
+
+  await app.waitFor("id:todo-page");
+  expect(app.count("id:login-submit")).toBe(0);
+
+  // 1) Let the local TTL expire with zero user activity: recovers silently without mounting /login.
+  nowMs += 21_000;
+  await app.clock!.runFor(21_000);
+  await app.waitUntil(() => app.storage()[AUTH_KEY]?.includes("token-recovered-1") === true);
+  expect(app.shows("id:todo-page")).toBe(true);
+  expect(app.count("id:login-submit")).toBe(0);
+  expect(app.storage()[MOBILE_LOCATION_KEY]).toBe("/e/default/todo");
+
+  // 2) Advance past throttle window and tap so POST /auth/renew returns 401: also recovers silently in place.
+  nowMs += 6_000;
+  await app.clock!.runFor(6_000);
+  await app.press("text:More");
+  await app.waitUntil(() => calls.some((c) => c.path === "/auth/renew"));
+  await app.waitUntil(() => app.storage()[AUTH_KEY]?.includes("token-recovered-2") === true);
+  expect(app.count("id:login-submit")).toBe(0);
+  expect(app.storage()[MOBILE_LOCATION_KEY]).toBe("/e/default/todo");
+});
+
+test("Android reopening on a stale /login?redirect against a passwordless console bypasses /login without mounting LoginPage", async () => {
+  const reopened = await openConsole({
+    location: `/login?redirect=${encodeURIComponent("/e/default/todo")}`,
+    platform: "android",
+    password: false,
+    api: {
+      // Delay /auth/config slightly so any accidental LoginPage mount would be observable.
+      "GET /auth/config": { delay: 120, body: { password_required: false } },
+    },
+  });
+  let sawLoginButton = false;
+  for (let elapsed = 0; elapsed < 240; elapsed += 20) {
+    if (reopened.app.count("id:login-submit") > 0) sawLoginButton = true;
+    await reopened.app.wait(20);
+  }
+  await reopened.app.waitFor("id:todo-page");
+  expect(sawLoginButton).toBe(false);
+  expect(reopened.app.count("id:login-submit")).toBe(0);
+  expect(reopened.app.storage()[MOBILE_LOCATION_KEY]).toBe("/e/default/todo");
 });
