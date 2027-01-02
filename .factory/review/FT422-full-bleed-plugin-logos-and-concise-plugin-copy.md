@@ -1,3 +1,7 @@
+---
+branch: factory/FT422-full-bleed-plugin-logos-and-concise-plugin-copy
+round: 1
+---
 # Add missing full-bleed plugin logos, fix circular/cut-corner logos, and tighten verbose plugin config copy
 
 ## factory · 2027-01-02 19:39
@@ -66,3 +70,19 @@ In addition, the recently added built-in plugins have overly wordy, developer-ja
 - No circular-on-white or pre-rounded transparent-corner plugin logos remain.
 - `models`, `web-reader`, `web-search-ext`, `image-studio`, and `channel-wecom` manifest descriptions and config fields are concise, natural, and free of internal code identifiers.
 - Repository test suite (`factory.toml` `test`) and Console checks (`nsh check` and `web/console-nsh/scripts/test.sh` if Console files change) pass.
+
+## factory · plan · 2027-01-02 19:45
+Behaviour: every first-party plugin (internal/plugins/builtin/* and plugins/*) declares "logo": "logo.png" in .morph-plugin/plugin.json and ships a full-bleed 512x512 opaque logo.png (alpha 255 at corners and diagonal insets, central mark in the ~58-68% safe zone) so PluginLogo's squircle and circle clips fill cleanly. Missing logos are created for models, web-reader, web-search-ext, image-studio, channel-wecom and plugins/lead; channel-mixin/channel-wechat circular-on-white badges become edge-to-edge brand gradients; plugins/sprint and plugins/swarm transparent cut corners become opaque. The five recently added built-ins get concise plain manifest copy (short labels, at most one short sentence per field, no internal identifiers like #js_content, $image_generate or llm.routes.image in UI copy). A Go test enforces size, opacity and manifest validity for all first-party plugins.
+Design: assets and test only; logo.go runtime validation (square 256-2048 PNG/WebP/JPEG) is unchanged so user plugins are not broken — the stricter 512 opaque invariant lives in the new test. Built-ins are embedded via //go:embed all:builtin, so new files need no registration except lead's declared files[] list. Sprint/swarm alpha-composited onto their own sampled dark backgrounds; mixin/wechat interiors preserved (r<=242) with sampled vertical gradients extended outward.
+Scope: logos + the five manifests' user-facing copy + test. Out: PluginLogo.tsx, channel-wecom icon.svg, FT423 canvas work, config keys/defaults/env (unchanged).
+Decisions: generator draws flat geometric marks programmatically (Pillow, 4x supersample), no downloads. channel-lark audited: its white plate is the official multi-tone bird on a full-bleed white app-icon plate, judged intentional unlike the inscribed mixin/wechat circles; the test asserts non-white corners only for the converted plugins and documents lark. Machine strings (canvas.instructions $image_generate) are not UI copy and stay.
+Checking: gofmt clean, go vet ./... and full go test ./... (factory test command, run with GOTOOLCHAIN=auto), pixel/alpha audit of all 26 logos, 32px downsample check. No GUI in this environment, so live Console rendering was not looked at.
+
+## factory · 2027-01-02 19:59
+Built on factory/FT422-full-bleed-plugin-logos-and-concise-plugin-copy at f57f1fa83 (one commit: feat(plugins): add full-bleed plugin logos and tighten built-in plugin copy).
+Added 512x512 opaque logo.png and wired "logo": "logo.png" for channel-wecom, models, web-reader, web-search-ext, image-studio and plugins/lead (lead also added to its files[]). Converted channel-mixin and channel-wechat to edge-to-edge brand gradients with interiors preserved, and alpha-composited plugins/sprint and plugins/swarm onto their sampled dark backgrounds (alpha 255 everywhere). Rewrote description/tools/config copy in models, web-reader, web-search-ext, image-studio and channel-wecom: short labels (Image Generation, Image Editing, Model Profile, External Markdown Readers), one short sentence per field, no #js_content/$image_generate/llm.routes.image leakage, descriptions omitted on self-explanatory API-key fields; config keys, env, defaults and placeholders unchanged. channel-lark kept on its intentional full-bleed white plate (documented in the test).
+Decisions: logo.go validation unchanged (see plan); flat programmatic marks (wecom from its icon.svg paths on a blue gradient, lead dark slate with gold ring/chevron matching sprint/swarm).
+Installs: none (system Pillow; pre-cached go1.27.5 toolchain via GOTOOLCHAIN=auto).
+Tests: test -z "$(gofmt -l .)" && GOTOOLCHAIN=auto go vet ./... && GOTOOLCHAIN=auto go test ./... — PASS (full repository). New TestFirstPartyPluginLogosAreFullBleed512PNG covers all 26 first-party plugins (manager re-ran it: PASS; gofmt clean).
+Not checked: live Console GUI rendering at 32pt squircle/circle (headless); verified programmatically instead (512px and 32px downsample corner/inset/alpha checks, all 26 logos opaque at corners and insets).
+Written outside dir: test runs left throwaway entries directly in /tmp (listed in the build dir's outside file); nothing else outside the worktree/TMPDIR besides Go caches.
