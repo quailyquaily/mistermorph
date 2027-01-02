@@ -64,3 +64,17 @@ Installs: none.
 Tests: coder ran full gofmt/go vet/go test ./... — PASS; nsh check — PASS; nsh test tests/image-studio.test.tsx — PASS (5/5). Manager re-ran gofmt/vet + targeted packages (pluginimage, pluginjs, plugins, daemonruntime, toolsutil, consolecmd) — PASS, and compiler byte parity — PASS.
 Not checked: live visual eyeball in a real browser (verified via headless nsh tests); full web/console-nsh/scripts/test.sh suite skipped because no shared Console app files changed (only new test + fixture added).
 Written outside dir: concurrent test throwaways appeared in /tmp during the run (recorded in outside); throwaway HOMEs/caches stayed under TMPDIR.
+
+## factory · review · 2027-01-02 21:38
+head: 7ff7b019c341666f7ed2fe72f9c4f0e8339e1803
+verdict: fix
+fix:
+- [P1] internal/plugins/builtin/image-studio/canvas/Page.tsx:263: once the thumbnail budget is exhausted the page refuses to request the on-demand large preview for items without a thumbnail (branch's own 60-item case: 59 decodable images, only 42 get thumbnails), and switching A -> B -> A never reloads A's large preview after it was replaced because `requestedPreviews` blocks it; any existing decodable image must be able to load its on-demand preview when selected.
+- [P1] internal/toolsutil/image_register.go:167: when the plugin-specified profile/profile route resolution fails (e.g. profile deleted) but the default OpenAI/Gemini config still has a valid key, the code falls back to the default config and reports configured=true, so a direct edit can send the user's source image to the wrong provider; an explicit profile/route resolution failure must stop with a clear error instead of silently falling back.
+notes:
+- [P2] internal/pluginimage/image.go:755: the 720 KiB cap counts only image data, not prompts/revised prompts/other metadata, so 60 long-prompt records can push state.json over the 1 MiB Canvas limit; the full serialized state must satisfy the Canvas size limit.
+- [P2] internal/plugins/builtin/image-studio/canvas/Page.tsx:149: pre-existing gallery state (old shape with status but no thumbnails) is not auto-refreshed on first load after upgrade, so existing images all show preview unavailable; first load should detect the old state and restore previews.
+- [P3] internal/pluginimage/image_test.go:365: direct-operation tests cover normal generate/edit, unconfigured, and path rejection but do not directly assert generate/edit-disabled rejection or that persisted gallery.json contains no preview bytes (code inspection confirms both are implemented).
+- [P3] web/console-nsh/tests/chat-detail-panel.test.tsx:909: waits for second chat-context-notice and times out; reproduced identically on local origin/master, baseline failure, not caused by this branch.
+- [P3] web/console-nsh/tests/chat-escape-stop.test.tsx:354: waits for chat-composer-suggestions and times out; reproduced identically on local origin/master, baseline failure, not caused by this branch.
+Reviewer (Codex) ran: gofmt/vet/go test ./... PASS; pluginimage targeted tests 3/3 PASS; morph plugins validate PASS; Page.tsx.js recompile byte-identical; nsh check PASS; image-studio nsh tests 5/5 PASS; full web/console-nsh/scripts/test.sh 279 files with the 2 baseline failures noted above (both reproduced on origin/master). Installs: none (no non-pinned installs). Not checked: live browser/desktop/mobile visual rendering and real image-provider requests (verified via test clients/headless tests).
