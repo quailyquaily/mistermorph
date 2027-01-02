@@ -1,3 +1,7 @@
+---
+branch: factory/FT423-redesign-image-studio-canvas-and-direct-workflows
+round: 1
+---
 # Redesign Image Studio Canvas with real image previews and standalone generate/edit workflows
 
 ## factory · 2027-01-02 19:39
@@ -44,3 +48,19 @@
 - Generated and edited images render actual image thumbnails and detail previews across web, desktop, and mobile/E2E transports.
 - Switching between generating a new image and editing an existing image is explicit and unambiguous.
 - Precompiled `Page.tsx.js` is up to date, `morph plugins validate` passes, and both `factory.toml` `test` and `web/console-nsh/scripts/test.sh` + `nsh check` pass.
+
+## factory · plan · 2027-01-02 21:17
+Behaviour: standalone Image Studio shows an always-visible Studio Composer, a visual gallery with real thumbnails, and a detail preview. Default composer mode is New Image (prompt + Generate); "Edit this image" switches to Edit mode with a source chip (thumbnail + clear × back to New). Reuse prompt copies the prompt without changing mode. Submit runs a direct Canvas generate/edit action (no chat task needed), selects the new item, and resets to New mode after an edit. Unconfigured route shows Settings › Models guidance and disables submit with a clear error. Missing/deleted files render a "File removed from disk" placeholder per item without failing the gallery; empty gallery explains the studio in one line.
+Design: CanvasImageOp previously served only status/history and rejected generate/edit ("requires an active agent tool run"); extend it to carry client/roots/settings (toolsutil.LoadCanvasImageConfig at both call sites: daemonruntime server_plugins.go and consolecmd relay.go), honouring ResolveStudioSettings. gallery.json stays the single record; previews are a bounded projection (thumbnail ≤320px JPEG q70 per item, on-demand preview ≤1024px for the selected item via history preview_id, total capped well under the 1MB canvas state limit), confined to the image roots, with missing=true for gone/escaping files. No new host.image method (JS bridge unchanged); host.d.ts projection fields updated with the code. Direct generate/edit/preview Canvas actions added; generate_in_chat/edit_in_chat kept for docked compatibility. Canvas edits record parent lineage by matching input_path to the gallery.
+Scope: internal/pluginimage (+preview.go), toolsutil canvas config, the two CanvasImageOp call sites, host.d.ts, image-studio plugin (plugin.json, actions.js, Page.tsx, recompiled Page.tsx.js, README), Go tests and Console nsh tests. Out: agent image_generate/image_edit behaviour, imagesession semantics, other items.
+Decisions: thumbnails embedded in state + on-demand large preview; WebP via x/image (unsupported bitstreams skip preview cleanly, missing=false); Reuse prompt preserves mode; completing an edit resets to New Image.
+Checking: gofmt/vet/full go test; morph plugins validate; morph-plugin-compiler byte parity for Page.tsx.js; nsh check + targeted nsh test for the new image-studio tests. Live browser eyeball not done (headless).
+
+## factory · 2027-01-02 21:17
+Built on factory/FT423-redesign-image-studio-canvas-and-direct-workflows at 7ff7b019c (one commit: feat(image-studio): add standalone generate/edit Canvas actions and visual gallery previews).
+CanvasImageOp now serves direct generate/edit (enforcing plugin/generate/edit settings, clear unconfigured error, gallery parent lineage by path) via toolsutil.LoadCanvasImageConfig wiring at both runtime call sites. New preview.go projects confined PNG/JPEG/WebP gallery files to bounded JPEG thumbnails (≤320px) plus an on-demand ≤1024px preview for the selected item, capped at 720KB total embedded data, missing=true for deleted/escaping files; gallery.json stays free of preview bytes. plugin.json/actions.js gained direct generate/edit/preview actions (generate_in_chat/edit_in_chat kept). Page.tsx redesigned: always-visible composer, explicit New/Edit modes with source chip and ×, unconfigured guidance, progress while running, visual thumbnails, detail preview with clickable parent lineage, collapsible revised prompt and path, Edit this image / Reuse prompt, missing-file placeholders. Page.tsx.js recompiled (manager re-verified byte parity). host.d.ts projection fields (preview_id, entry_id, width/height/missing/thumbnail_data_url/preview_data_url) updated with the code; JS host bridge unchanged.
+Decisions: as in plan (thumbnails in state + on-demand preview via history preview_id; WebP unsupported bitstreams skip preview with missing=false; Reuse prompt preserves mode; edit completion resets to New Image).
+Installs: none.
+Tests: coder ran full gofmt/go vet/go test ./... — PASS; nsh check — PASS; nsh test tests/image-studio.test.tsx — PASS (5/5). Manager re-ran gofmt/vet + targeted packages (pluginimage, pluginjs, plugins, daemonruntime, toolsutil, consolecmd) — PASS, and compiler byte parity — PASS.
+Not checked: live visual eyeball in a real browser (verified via headless nsh tests); full web/console-nsh/scripts/test.sh suite skipped because no shared Console app files changed (only new test + fixture added).
+Written outside dir: concurrent test throwaways appeared in /tmp during the run (recorded in outside); throwaway HOMEs/caches stayed under TMPDIR.
