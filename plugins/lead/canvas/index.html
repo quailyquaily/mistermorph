@@ -25,7 +25,7 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
-  body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 10px 12px 24px; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 10px 12px calc(24px + var(--morph-bottom-inset, 0px)); }
   button, select, input { font: inherit; color: inherit; }
   button { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; cursor: pointer; min-height: 30px; white-space: nowrap; }
   button:hover { border-color: var(--soft); }

@@ -764,3 +764,76 @@ func TestCanvasSurfaceAndActionHasCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstPartyStandaloneHTMLCanvasesConsumeBottomInset(t *testing.T) {
+	pluginsRoot := filepath.Join("..", "..", "plugins")
+	entries, err := os.ReadDir(pluginsRoot)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", pluginsRoot, err)
+	}
+	wantStandalone := map[string][]string{
+		"board": {
+			"padding: 10px 12px calc(14px + var(--morph-bottom-inset, 0px))",
+			"padding: 5vh 12px calc(5vh + var(--morph-bottom-inset, 0px))",
+			"bottom: calc(12px + var(--morph-bottom-inset, 0px))",
+		},
+		"lead": {
+			"padding: 10px 12px calc(24px + var(--morph-bottom-inset, 0px))",
+		},
+		"rearview": {
+			"padding: 12px 12px calc(12px + var(--morph-bottom-inset, 0px))",
+			"padding: 10px 10px calc(10px + var(--morph-bottom-inset, 0px))",
+		},
+		"sprint": {
+			"padding: 4px 12px calc(16px + var(--morph-bottom-inset, 0px))",
+		},
+		"swarm": {
+			"padding: 12px 12px calc(12px + var(--morph-bottom-inset, 0px))",
+			"padding: 8px 12px calc(10px + var(--morph-bottom-inset, 0px))",
+		},
+	}
+	seenStandalone := map[string]bool{}
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		root := filepath.Join(pluginsRoot, entry.Name())
+		p, err := Load(root, LoadOptions{})
+		if err != nil {
+			t.Fatalf("Load(%s): %v", root, err)
+		}
+		if p.CanvasProblem != "" {
+			t.Fatalf("Load(%s) CanvasProblem = %q", root, p.CanvasProblem)
+		}
+		if p.Canvas == nil || p.Canvas.Type != CanvasTypeHTML {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p.Canvas.Entry)))
+		if err != nil {
+			t.Fatalf("ReadFile(%s/%s): %v", entry.Name(), p.Canvas.Entry, err)
+		}
+		html := string(raw)
+		if p.Canvas.Surface == CanvasSurfaceNav || p.Canvas.Surface == CanvasSurfaceBoth {
+			seenStandalone[entry.Name()] = true
+			rules, ok := wantStandalone[entry.Name()]
+			if !ok {
+				t.Fatalf("standalone HTML plugin %q missing expected bottom-inset rules in test", entry.Name())
+			}
+			for _, rule := range rules {
+				if !strings.Contains(html, rule) {
+					t.Errorf("%s/%s missing bottom-inset clearance rule %q", entry.Name(), p.Canvas.Entry, rule)
+				}
+			}
+		} else {
+			if strings.Contains(html, "--morph-bottom-inset") {
+				t.Errorf("topic-only HTML plugin %s/%s unexpectedly consumes --morph-bottom-inset", entry.Name(), p.Canvas.Entry)
+			}
+		}
+	}
+	for name := range wantStandalone {
+		if !seenStandalone[name] {
+			t.Errorf("expected standalone HTML plugin %q was not checked", name)
+		}
+	}
+}

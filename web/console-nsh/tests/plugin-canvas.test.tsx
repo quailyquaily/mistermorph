@@ -3452,8 +3452,12 @@ test("mobile standalone PluginCanvasPage spans full height behind floating botto
   await mobileHtml.app.waitUntil(() => canvasPosts(mobileHtml.app).some((m) => m.type === "init"));
   const mobileInit = canvasPosts(mobileHtml.app).find((m) => m.type === "init")!;
   // Expanded capsule 64 + BAR_BELOW 8 + BAR_CLEARANCE 12 + safeArea.bottom 34 = 118.
+  // Real-browser end-of-scroll HTML control geometry against this 844 - 118 = 726 ceiling runs in
+  // tests/web/plugin-canvas.test.tsx (a headless nsh run loads no HTML inside <WebView>).
   expect(mobileInit.appearance?.bottomInset).toBe(118);
   expect(mobileInit.appearance?.cssVars?.theme?.["bottom-inset"]).toBe("118px");
+  const capsuleBox = mobileHtml.app.layout("id:mobile-nav-capsule")!;
+  expect(htmlWebBox.y + htmlWebBox.height - mobileInit.appearance.bottomInset).toBeLessThan(capsuleBox.y);
 
   // Increasing font size grows mobileBarRoom() and pushes appearance live without reloading the canvas.
   const loadsBefore = mobileHtml.calls.filter((c) => c.path === "/settings/plugins/canvas").length;

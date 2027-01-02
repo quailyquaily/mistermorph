@@ -892,6 +892,8 @@ body {
 }
 ```
 
+Standalone-capable HTML Canvas pages (`"surface": "nav"` or `"both"`) extend full height behind the floating mobile bottom navigation capsule; add `calc(<padding> + var(--morph-bottom-inset, 0px))` to the bottom padding of your scrollable container (and any bottom-pinned bar or modal) so the last controls scroll completely clear of the capsule while desktop and chat-docked layouts (`0px`) stay unchanged.
+
 ##### Compiler and runtime
 
 The desktop build includes the compiler beside the backend. For a

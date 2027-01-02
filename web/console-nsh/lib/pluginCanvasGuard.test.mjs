@@ -2,7 +2,10 @@
 // metas it changes, when, and that it writes only what differs.
 //   node --test lib/pluginCanvasGuard.test.mjs
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { canvasViewportGuardScript } from "./pluginCanvasGuard.js";
 
@@ -233,4 +236,75 @@ test("appearance messages mirror Console theme, light/dark scheme and --morph-* 
     }),
   });
   assert.equal("--morph-bottom-inset" in props, false);
+
+  // Missing or non-numeric bottomInset also drops any stale bottom-inset in cssVars.theme.
+  for (const invalid of [undefined, null, "84px", Number.NaN]) {
+    onMessage({
+      data: JSON.stringify({
+        type: "appearance",
+        appearance: {
+          id: "midnight",
+          scheme: "dark",
+          fontLevel: 4,
+          fontScale: 1.25,
+          ...(invalid !== undefined ? { bottomInset: invalid } : {}),
+          cssVars: { theme: { "text-sm": "16px", "bottom-inset": "99px" }, dark: { background: "#0f141c" } },
+        },
+      }),
+    });
+    assert.equal("--morph-bottom-inset" in props, false);
+  }
+});
+
+test("standalone first-party HTML Canvas pages consume --morph-bottom-inset on their scrollers and bottom bars, and match the Chrome fixture", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const repoRoot = path.resolve(here, "../../..");
+  const expectedRules = {
+    board: [
+      "main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px calc(14px + var(--morph-bottom-inset, 0px)); }",
+      "#overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: flex-start; justify-content: center; padding: 5vh 12px calc(5vh + var(--morph-bottom-inset, 0px)); overflow: auto; }",
+      "#toast { position: fixed; left: 12px; right: 12px; bottom: calc(12px + var(--morph-bottom-inset, 0px)); display: none;",
+    ],
+    sprint: [
+      "main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 12px calc(16px + var(--morph-bottom-inset, 0px)); }",
+    ],
+    swarm: [
+      "main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 12px calc(12px + var(--morph-bottom-inset, 0px)); }",
+      "#composer { display: none; gap: 8px; align-items: flex-end; padding: 8px 12px calc(10px + var(--morph-bottom-inset, 0px)); border-top: 1px solid var(--line); background: var(--bg); }",
+    ],
+    lead: [
+      "body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, \"Segoe UI\", sans-serif; padding: 10px 12px calc(24px + var(--morph-bottom-inset, 0px)); }",
+    ],
+    rearview: [
+      "main { max-width: 860px; margin: 0 auto; padding: 12px 12px calc(12px + var(--morph-bottom-inset, 0px)); }",
+      ".veil { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: none; align-items: center; justify-content: center; padding: 10px 10px calc(10px + var(--morph-bottom-inset, 0px)); }",
+    ],
+  };
+
+  const pluginsDir = path.join(repoRoot, "plugins");
+  const seenStandalone = [];
+  for (const name of fs.readdirSync(pluginsDir).sort()) {
+    const manifestPath = path.join(pluginsDir, name, ".morph-plugin", "plugin.json");
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const canvas = manifest.canvas;
+    if (!canvas || canvas.type === "native") continue;
+    const html = fs.readFileSync(path.join(pluginsDir, name, canvas.entry), "utf8");
+    const surface = canvas.surface || "topic";
+    if (surface === "nav" || surface === "both") {
+      seenStandalone.push(name);
+      assert.ok(name in expectedRules, `unexpected standalone HTML canvas plugin ${name}`);
+      for (const rule of expectedRules[name]) {
+        assert.ok(html.includes(rule), `${name} (${canvas.entry}) missing expected CSS rule: ${rule}`);
+      }
+    } else {
+      assert.equal(html.includes("--morph-bottom-inset"), false, `topic-only HTML canvas ${name} should not consume --morph-bottom-inset`);
+    }
+  }
+  assert.deepEqual(seenStandalone, Object.keys(expectedRules).sort());
+
+  const fixture = fs.readFileSync(path.resolve(here, "../tests/fixtures/plugin-canvas-bottom-inset-app.tsx"), "utf8");
+  for (const rule of [...expectedRules.swarm, ...expectedRules.rearview]) {
+    assert.ok(fixture.includes(rule), `Chrome fixture drifted from real plugin CSS rule: ${rule}`);
+  }
 });

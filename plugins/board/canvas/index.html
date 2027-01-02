@@ -52,7 +52,7 @@
   #tabs { display: none; gap: 4px; padding: 8px 12px 0; }
   #tabs button { flex: 1 1 0; padding: 4px 2px; }
   #tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px 14px; }
+  main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px calc(14px + var(--morph-bottom-inset, 0px)); }
   .cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: start; min-height: 100%; }
   .col { background: var(--panel); border-radius: 10px; padding: 8px; min-height: 120px; }
   .col.over { outline: 2px dashed var(--accent); }
@@ -76,7 +76,7 @@
   .empty { color: var(--soft); text-align: center; padding: 14px 4px; font-size: 13px; }
   .welcome { max-width: 460px; margin: 8vh auto; text-align: center; color: var(--soft); }
   .welcome h1 { color: var(--ink); font-size: 20px; }
-  #overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: flex-start; justify-content: center; padding: 5vh 12px; overflow: auto; }
+  #overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: flex-start; justify-content: center; padding: 5vh 12px calc(5vh + var(--morph-bottom-inset, 0px)); overflow: auto; }
   #overlay.open { display: flex; }
   .dialog { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px; width: 100%; max-width: 520px; }
   .dialog h2 { margin: 0 0 10px; font-size: 16px; }
@@ -89,7 +89,7 @@
   .dialog .buttons { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 6px; }
   .dialog fieldset { border: 1px solid var(--line); border-radius: 9px; margin: 0 0 10px; padding: 8px 10px 2px; }
   .dialog legend { font-size: 12px; color: var(--soft); padding: 0 4px; }
-  #toast { position: fixed; left: 12px; right: 12px; bottom: 12px; display: none; background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); border-radius: 9px; padding: 8px 12px; }
+  #toast { position: fixed; left: 12px; right: 12px; bottom: calc(12px + var(--morph-bottom-inset, 0px)); display: none; background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); border-radius: 9px; padding: 8px 12px; }
   @media (max-width: 760px) {
     #tabs { display: flex; }
     .cols { grid-template-columns: minmax(0, 1fr); }
