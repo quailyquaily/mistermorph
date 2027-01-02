@@ -1,7 +1,7 @@
 import type { JSX } from "nsh";
 import { batch, computed, host, locale, mount, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as Pressable, Input as BaseInput, Menu, MenuItem, Slider, Tooltip } from "nsh/base";
-import { Empty, token } from "morph/ui";
+import { Empty, theme, token } from "morph/ui";
 
 type Sort = "cost" | "input" | "output" | "context";
 
@@ -1233,7 +1233,7 @@ function ModelsCanvas() {
             rowGap: pageGap(),
             paddingTop: pageTop(),
             paddingHorizontal: gutterX(),
-            paddingBottom: gutterY(),
+            paddingBottom: gutterY() + (theme()?.bottomInset ?? 0),
           }}
         >
           <If when={!!error()}>

@@ -16,7 +16,7 @@
 //     {"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true,"can_open_session":true,"appearance"?:{…}}
 //                                             ("chat" is false for a page open on its own, where
 //                                             an action that runs as a task is refused)
-//     {"type":"appearance","appearance":{id,scheme,fontLevel,fontScale,cssVars}}
+//     {"type":"appearance","appearance":{id,scheme,fontLevel,fontScale,bottomInset,cssVars}}
 //     {"type":"state","state":…}
 //     {"type":"sessions","sessions":{key:"running"|"waiting"|"done"|"error"|"idle"}}
 //     {"type":"action","action":"<name>","ok":true,"task_id":…,"session":…,"req_id"?:…}
@@ -655,6 +655,7 @@ export interface CanvasAppearance {
   scheme: "light" | "dark";
   fontLevel: number;
   fontScale: number;
+  bottomInset: number;
   cssVars: import("nsh").Theme["cssVars"];
 }
 

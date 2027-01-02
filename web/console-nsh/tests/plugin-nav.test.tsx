@@ -274,6 +274,11 @@ for (const [width, height] of [
     // A plugin's page: the Plugins slot is the current one, with the plugin's 22pt logo and its title; More is More.
     await app.press("id:mobile-plugins-plugin-workbench");
     await app.waitFor("id:plugin-canvas-page");
+    await app.waitFor("id:plugin-canvas-frame");
+    const pageBox = box(app, "plugin-canvas-page");
+    const frameBox = box(app, "plugin-canvas-frame");
+    expect([pageBox.x, pageBox.width, pageBox.y + pageBox.height]).toEqual([0, width, height]);
+    expect([frameBox.x, frameBox.y, frameBox.width, frameBox.height]).toEqual([pageBox.x, pageBox.y, pageBox.width, pageBox.height]);
     expect(lastLocation(app).endsWith("/e/default/plugins/workbench")).toBe(true);
     await app.waitFor("id:mobile-plugins-sheet", { state: "gone" });
     await app.waitFor("id:mobile-nav-plugins-logo");

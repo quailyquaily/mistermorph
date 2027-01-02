@@ -41,8 +41,22 @@ func TestBuiltinModelsPluginAndCapabilityGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("canvasView(models) = %v", err)
 	}
-	if view.Type != CanvasTypeNative || view.Surface != CanvasSurfaceNav || view.Runtime != nativeCanvasRuntime || !strings.Contains(view.Module, "models-page") {
+	if view.Type != CanvasTypeNative || view.Surface != CanvasSurfaceNav || view.Runtime != nativeCanvasRuntime || !strings.Contains(view.Module, "models-page") || !strings.Contains(view.Module, "bottom-inset") {
 		t.Fatalf("unexpected native canvas view: type=%q surface=%q runtime=%q len(module)=%d", view.Type, view.Surface, view.Runtime, len(view.Module))
+	}
+	studioView, err := store.canvasView(ctx, "image-studio", nativeCanvasRuntime)
+	if err != nil {
+		t.Fatalf("canvasView(image-studio) = %v", err)
+	}
+	if studioView.Type != CanvasTypeNative || studioView.Surface != CanvasSurfaceBoth || studioView.Runtime != nativeCanvasRuntime || !strings.Contains(studioView.Module, "image-studio-page") || !strings.Contains(studioView.Module, "bottom-inset") {
+		t.Fatalf("unexpected image-studio native canvas view: type=%q surface=%q runtime=%q len(module)=%d", studioView.Type, studioView.Surface, studioView.Runtime, len(studioView.Module))
+	}
+	uiDTS, err := os.ReadFile(filepath.Join("..", "..", "assets", "schema", "morph-plugin-ui.d.ts"))
+	if err != nil {
+		t.Fatalf("read morph-plugin-ui.d.ts: %v", err)
+	}
+	if !strings.Contains(string(uiDTS), "bottomInset: number;") {
+		t.Fatalf("morph-plugin-ui.d.ts missing bottomInset: number; declaration")
 	}
 
 	// Run default `refresh` action against default pricing catalog.

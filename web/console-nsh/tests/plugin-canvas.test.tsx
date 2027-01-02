@@ -255,8 +255,9 @@ test("native media uses only exact approved origins or embedded media and stops 
 test("Native and HTML WebView Canvas sessions send appearance on ready, deduplicate identical updates, and stream changes without restarting", () => {
   for (const type of ["native", "html"] as const) {
     const { live, posted } = session({ canvas: normalizeCanvas({ ...CANVAS, type }) });
-    const light = { id: "aojashin", scheme: "light" as const, fontLevel: 2, fontScale: 1, cssVars: {} };
+    const light = { id: "aojashin", scheme: "light" as const, fontLevel: 2, fontScale: 1, bottomInset: 0, cssVars: {} };
     const dark = { ...light, id: "midnight", scheme: "dark" as const, fontLevel: 5, fontScale: 1.5 };
+    const insetted = { ...dark, bottomInset: 84 };
     live.setAppearance(light);
     expect(posted.length).toBe(0);
     live.receive('{"type":"ready"}');
@@ -266,9 +267,13 @@ test("Native and HTML WebView Canvas sessions send appearance on ready, deduplic
     expect(posted.length).toBe(1);
     live.setAppearance(dark);
     expect(posted[1]).toEqual({ type: "appearance", appearance: dark });
+    live.setAppearance(insetted);
+    expect(posted[2]).toEqual({ type: "appearance", appearance: insetted });
+    live.setAppearance({ ...insetted });
+    expect(posted.length).toBe(3);
     live.close();
     live.setAppearance(light);
-    expect(posted.length).toBe(2);
+    expect(posted.length).toBe(3);
   }
 });
 
@@ -3392,4 +3397,156 @@ test("HTML WebView Canvas receives the active Console theme and light/dark schem
   expect(changed.appearance.scheme).toBe("dark");
   expect(typeof changed.appearance.cssVars?.dark?.background).toBe("string");
   expect(calls.filter((c) => c.path === "/settings/plugins/canvas").length).toBe(loadsBefore);
+});
+
+test("mobile standalone PluginCanvasPage spans full height behind floating bottom nav and streams live bottomInset; desktop standalone and chat panels keep 0", async () => {
+  const wbApi = (native = false) => ({
+    ...CHAT_API,
+    "GET /proxy:/tasks": chatTasks(reply("t1", "Open $workbench:show", "Ready.")),
+    "GET /settings/plugins": plugins(
+      plugin("workbench", "Workbench", {
+        canvas: { entry: native ? "canvas/Page.tsx" : "canvas/index.html", type: native ? "native" : "html", title: "Workbench", surface: "both" },
+      }),
+    ),
+    "GET /settings/plugins/canvas": {
+      body: native
+        ? { id: "workbench", name: "Workbench", type: "native", entry: "canvas/Page.tsx", surface: "both", runtime: "0.10.1", module: "example", actions: [], state: {}, state_revision: "s1" }
+        : { ...CANVAS, id: "workbench", name: "Workbench", surface: "both" },
+    },
+    "GET /settings/plugins/canvas/state": { body: { state: CANVAS.state, state_revision: CANVAS.state_revision } },
+  });
+
+  // 1. Mobile 390×844 standalone HTML WebView + safeArea.bottom: full-height frame behind MobileBottomNav and live bottomInset.
+  const mobileHtml = await openConsole({
+    location: "/e/default/plugins/workbench",
+    width: 390,
+    height: 844,
+    safeArea: { top: 0, right: 0, bottom: 34, left: 0 },
+    reducedMotion: true,
+    canvasProbe: true,
+    api: wbApi(false),
+  });
+  await mobileHtml.app.waitFor("id:plugin-canvas-web");
+  await mobileHtml.app.waitFor("id:mobile-bottom-nav");
+  const htmlPageBox = mobileHtml.app.layout("id:plugin-canvas-page")!;
+  const htmlFrameBox = mobileHtml.app.layout("id:plugin-canvas-frame")!;
+  const htmlWebBox = mobileHtml.app.layout("id:plugin-canvas-web")!;
+  const navBox = mobileHtml.app.layout("id:mobile-bottom-nav")!;
+  expect([htmlPageBox.x, htmlPageBox.width, htmlPageBox.y + htmlPageBox.height]).toEqual([0, 390, 844]);
+  expect([htmlFrameBox.x, htmlFrameBox.y, htmlFrameBox.width, htmlFrameBox.height]).toEqual([
+    htmlPageBox.x,
+    htmlPageBox.y,
+    htmlPageBox.width,
+    htmlPageBox.height,
+  ]);
+  expect([htmlWebBox.x, htmlWebBox.y, htmlWebBox.width, htmlWebBox.height]).toEqual([
+    htmlFrameBox.x,
+    htmlFrameBox.y,
+    htmlFrameBox.width,
+    htmlFrameBox.height,
+  ]);
+  expect(navBox.y).toBeLessThan(htmlFrameBox.y + htmlFrameBox.height);
+  expect(navBox.y + navBox.height).toBeLessThanOrEqual(844);
+
+  await mobileHtml.app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  await mobileHtml.app.waitUntil(() => canvasPosts(mobileHtml.app).some((m) => m.type === "init"));
+  const mobileInit = canvasPosts(mobileHtml.app).find((m) => m.type === "init")!;
+  // Expanded capsule 64 + BAR_BELOW 8 + BAR_CLEARANCE 12 + safeArea.bottom 34 = 118.
+  expect(mobileInit.appearance?.bottomInset).toBe(118);
+  expect(mobileInit.appearance?.cssVars?.theme?.["bottom-inset"]).toBe("118px");
+
+  // Increasing font size grows mobileBarRoom() and pushes appearance live without reloading the canvas.
+  const loadsBefore = mobileHtml.calls.filter((c) => c.path === "/settings/plugins/canvas").length;
+  await mobileHtml.app.host.send("morph.fixture.fontSize", { level: 5 });
+  await mobileHtml.app.waitUntil(() =>
+    canvasPosts(mobileHtml.app).some((m) => m.type === "appearance" && m.appearance?.bottomInset > 118),
+  );
+  const grown = canvasPosts(mobileHtml.app).filter((m) => m.type === "appearance").at(-1)!;
+  expect(grown.appearance.cssVars?.theme?.["bottom-inset"]).toBe(`${grown.appearance.bottomInset}px`);
+
+  // Resizing to desktop clears bottomInset to 0 live; resizing back restores mobileBarRoom() without reload.
+  await mobileHtml.app.setViewport(1400, 844);
+  await mobileHtml.app.waitUntil(() =>
+    canvasPosts(mobileHtml.app).filter((m) => m.type === "appearance").at(-1)?.appearance?.bottomInset === 0,
+  );
+  expect(canvasPosts(mobileHtml.app).filter((m) => m.type === "appearance").at(-1)?.appearance?.cssVars?.theme?.["bottom-inset"]).toBe("0px");
+  await mobileHtml.app.setViewport(390, 844);
+  await mobileHtml.app.waitUntil(() =>
+    canvasPosts(mobileHtml.app).filter((m) => m.type === "appearance").at(-1)?.appearance?.bottomInset === grown.appearance.bottomInset,
+  );
+  expect(mobileHtml.calls.filter((c) => c.path === "/settings/plugins/canvas").length).toBe(loadsBefore);
+
+  // 2. Mobile 390×844 standalone Native TSX Canvas: full-height NativeCanvas behind MobileBottomNav and bottomInset = 84.
+  const mobileNative = await openConsole({
+    runtime: "desktop",
+    features: ["nativeCanvas"],
+    location: "/e/default/plugins/workbench",
+    width: 390,
+    height: 844,
+    reducedMotion: true,
+    canvasProbe: true,
+    api: wbApi(true),
+  });
+  await mobileNative.app.waitFor("id:plugin-canvas-native");
+  await mobileNative.app.waitFor("id:mobile-bottom-nav");
+  const nativePageBox = mobileNative.app.layout("id:plugin-canvas-page")!;
+  const nativeFrameBox = mobileNative.app.layout("id:plugin-canvas-frame")!;
+  const nativeViewBox = mobileNative.app.layout("id:plugin-canvas-native")!;
+  expect([nativePageBox.x, nativePageBox.width, nativePageBox.y + nativePageBox.height]).toEqual([0, 390, 844]);
+  expect([nativeFrameBox.x, nativeFrameBox.y, nativeFrameBox.width, nativeFrameBox.height]).toEqual([
+    nativePageBox.x,
+    nativePageBox.y,
+    nativePageBox.width,
+    nativePageBox.height,
+  ]);
+  expect([nativeViewBox.x, nativeViewBox.y, nativeViewBox.width, nativeViewBox.height]).toEqual([
+    nativeFrameBox.x,
+    nativeFrameBox.y,
+    nativeFrameBox.width,
+    nativeFrameBox.height,
+  ]);
+  await mobileNative.app.nativeEvent("id:plugin-canvas-native", "message", '{"type":"ready"}');
+  await mobileNative.app.waitUntil(() => canvasPosts(mobileNative.app).some((m) => m.type === "init"));
+  const nativeInit = canvasPosts(mobileNative.app).find((m) => m.type === "init")!;
+  expect(nativeInit.appearance?.bottomInset).toBe(84);
+  expect(nativeInit.appearance?.cssVars?.theme?.["bottom-inset"]).toBe("84px");
+
+  // 3. Desktop 1400×844 standalone: bottomInset = 0.
+  const desktopStandalone = await openConsole({
+    location: "/e/default/plugins/workbench",
+    width: 1400,
+    height: 844,
+    reducedMotion: true,
+    canvasProbe: true,
+    api: wbApi(false),
+  });
+  await desktopStandalone.app.waitFor("id:plugin-canvas-web");
+  await desktopStandalone.app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  await desktopStandalone.app.waitUntil(() => canvasPosts(desktopStandalone.app).some((m) => m.type === "init"));
+  const desktopInit = canvasPosts(desktopStandalone.app).find((m) => m.type === "init")!;
+  expect(desktopInit.appearance?.bottomInset).toBe(0);
+  expect(desktopInit.appearance?.cssVars?.theme?.["bottom-inset"]).toBe("0px");
+
+  // 4. Chat panel (both desktop sidebar and mobile 390×844 sheet): bottomInset = 0.
+  for (const [width, height] of [
+    [1400, 800],
+    [390, 844],
+  ] as const) {
+    const chatConsole = await openConsole({
+      location: "/e/default/chat/topic-1",
+      width,
+      height,
+      reducedMotion: true,
+      canvasProbe: true,
+      api: wbApi(false),
+    });
+    await chatConsole.app.waitFor("id:chat-canvas-toggle");
+    await chatConsole.app.press("id:chat-canvas-toggle");
+    await chatConsole.app.waitFor("id:plugin-canvas-web");
+    await chatConsole.app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+    await chatConsole.app.waitUntil(() => canvasPosts(chatConsole.app).some((m) => m.type === "init"));
+    const chatInit = canvasPosts(chatConsole.app).find((m) => m.type === "init")!;
+    expect(chatInit.appearance?.bottomInset).toBe(0);
+    expect(chatInit.appearance?.cssVars?.theme?.["bottom-inset"]).toBe("0px");
+  }
 });

@@ -584,7 +584,12 @@ function Showcase() {
   const voiceState = () => String(voice().state || "idle");
 
   return (
-    <Scroll class="flex-1 bg-background" contentClass="items-center p-4" testID="showcase">
+    <Scroll
+      class="flex-1 bg-background"
+      contentClass="items-center px-4 pt-4"
+      contentStyle={{ paddingBottom: 16 + (theme()?.bottomInset ?? 0) }}
+      testID="showcase"
+    >
       <View selectable class="w-full max-w-[680px] gap-4 py-2">
         {/* Top bar: plugin badge, chat/standalone mode, live theme summary, and Sync */}
         <View class="flex-row flex-wrap items-center justify-between gap-2">

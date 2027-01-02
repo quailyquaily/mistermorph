@@ -110,6 +110,8 @@ export function PluginCanvasView(props: {
   sessions?: CanvasSessionHost;
   /** Optional host adapter for proxying button-driven voice turns when `"voice"` is declared. */
   voice?: CanvasVoiceHost;
+  /** Non-negative bottom clearance in px for floating host navigation (0 when none). */
+  bottomInset?: number;
   /** Incrementing counter to force an in-place reload of the active canvas page. */
   reloadSeq?: number;
   class?: string;
@@ -159,17 +161,24 @@ export function PluginCanvasView(props: {
   function currentAppearance(): CanvasAppearance {
     const theme = themeOf(themeState.theme);
     const level = fontSizeState.level;
+    const rawInset = props.bottomInset;
+    const bottomInset = typeof rawInset === "number" && Number.isFinite(rawInset) && rawInset > 0 ? rawInset : 0;
+    const vars = nshTheme(theme, level, true)!.cssVars;
     return {
       id: theme.id,
       scheme: theme.scheme === "dark" ? "dark" : "light",
       fontLevel: level,
       fontScale: fontLevelScale(level),
-      cssVars: nshTheme(theme, level, true)!.cssVars,
+      bottomInset,
+      cssVars: {
+        ...vars,
+        theme: { ...vars.theme, "bottom-inset": `${bottomInset}px` },
+      },
     };
   }
 
   // Both native runtimes and sandboxed HTML WebViews run isolated from the Console DOM. Push the
-  // active palette, light/dark scheme and font scale on `init` and live changes without reloading.
+  // active palette, light/dark scheme, font scale and bottom inset on `init` and live changes without reloading.
   effect(() => {
     const active = canvas()?.session;
     const next = currentAppearance();

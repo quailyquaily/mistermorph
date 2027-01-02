@@ -2,7 +2,7 @@
 // Renders the plugin's canvas outside any adjacent chat (`inChat={false}`), while
 // wiring live `/topics/activity` watching and `open_session` navigation to `/e/:endpoint_ref/chat/:topic_id`.
 import { computed, View } from "nsh";
-import { MobileBarSpacer } from "../../components/frame/mobileBar";
+import { mobileBarRoom } from "../../components/frame/mobileBar";
 import { createStandaloneCanvasSessionHost } from "../../components/plugins/canvasSessionHost";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { endpointRefFromRouteParam } from "../../lib/core/endpoint-routes.js";
@@ -14,16 +14,16 @@ export function PluginCanvasPage() {
   const sessions = createStandaloneCanvasSessionHost({ endpointRef });
 
   return (
-    <View class="flex-1 bg-card" testID="plugin-canvas-page">
+    <View class="flex-1 bg-paper" testID="plugin-canvas-page">
       <PluginCanvasView
         endpointRef={endpointRef()}
         plugin={pluginName()}
         topicId=""
         inChat={false}
+        bottomInset={mobileBarRoom()}
         sessions={sessions}
         class="flex-1 overflow-hidden"
       />
-      <MobileBarSpacer />
     </View>
   );
 }

@@ -184,6 +184,7 @@ test("appearance messages mirror Console theme, light/dark scheme and --morph-* 
         scheme: "dark",
         fontLevel: 4,
         fontScale: 1.25,
+        bottomInset: 84,
         cssVars: {
           theme: { "text-sm": "16px" },
           light: { background: "#f3f7fb" },
@@ -199,5 +200,37 @@ test("appearance messages mirror Console theme, light/dark scheme and --morph-* 
     "--morph-background": "#0f141c",
     "--morph-primary": "#cfa35a",
     "--morph-font-scale": "1.25",
+    "--morph-bottom-inset": "84px",
   });
+
+  // Zero bottomInset writes 0px; absent or negative bottomInset removes --morph-bottom-inset via appliedVars.
+  onMessage({
+    data: JSON.stringify({
+      type: "appearance",
+      appearance: {
+        id: "midnight",
+        scheme: "dark",
+        fontLevel: 4,
+        fontScale: 1.25,
+        bottomInset: 0,
+        cssVars: { theme: { "text-sm": "16px" }, dark: { background: "#0f141c" } },
+      },
+    }),
+  });
+  assert.equal(props["--morph-bottom-inset"], "0px");
+
+  onMessage({
+    data: JSON.stringify({
+      type: "appearance",
+      appearance: {
+        id: "midnight",
+        scheme: "dark",
+        fontLevel: 4,
+        fontScale: 1.25,
+        bottomInset: -12,
+        cssVars: { theme: { "text-sm": "16px", "bottom-inset": "99px" }, dark: { background: "#0f141c" } },
+      },
+    }),
+  });
+  assert.equal("--morph-bottom-inset" in props, false);
 });

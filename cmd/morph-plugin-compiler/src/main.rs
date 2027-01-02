@@ -114,11 +114,13 @@ mod tests {
         for source in [
             include_str!("../../../plugins/showcase/canvas/Page.tsx"),
             include_str!("../../../assets/schema/morph-plugin-ui.example.tsx"),
+            include_str!("../../../internal/plugins/builtin/models/canvas/Page.tsx"),
+            include_str!("../../../internal/plugins/builtin/image-studio/canvas/Page.tsx"),
         ] {
             let js = compile(source).unwrap();
             assert!(!js.contains("from \"morph/ui\"") && !js.contains("from 'morph/ui'"));
             assert!(js.contains("__morphUI.theme"));
-            assert!(js.contains("__morphUI.token"));
+            assert!(js.contains("bottom-inset"));
         }
     }
 }

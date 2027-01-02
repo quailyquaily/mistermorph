@@ -13,6 +13,8 @@ declare module "morph/ui" {
     /** Console font size setting, from 1 to 5. */
     fontLevel: number;
     fontScale: number;
+    /** Non-negative bottom clearance in px for floating host navigation, 0 when none. */
+    bottomInset: number;
     cssVars: Theme["cssVars"];
   }
   /** Reactive. Null until the host replies to ready with init. */

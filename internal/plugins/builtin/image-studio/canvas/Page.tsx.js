@@ -1,4 +1,4 @@
-// precompiled:0.10.1:0efe0d29274ea460b382965b3b6b6296124b8c52af0316299ca306e61ac7a7da
+// precompiled:0.10.1:07bfc70f0dd0d0f7be26dad0372be73d191ca4988bc6037d3a8b341053c9fb49
 import { element as _$element, append as _$append, insert as _$insert, prop as _$prop, bindProp as _$bindProp, component as _$component, cond as _$cond, each as _$each, template as _$template, clone as _$clone } from "nsh:rt";
 const __nsh_ht0 = _$template([
 	"text",
@@ -16,13 +16,28 @@ const __morphUI = (() => {
 		if (message.type !== "init" && message.type !== "appearance") return;
 		const next = message.appearance;
 		if (!next) return;
-		__morphSetTheme({ cssVars: next.cssVars });
+		const bottomInset = typeof next.bottomInset === "number" && Number.isFinite(next.bottomInset) && next.bottomInset > 0 ? next.bottomInset : 0;
+		const insetPx = `${bottomInset}px`;
+		const vars = next.cssVars ?? {};
+		const cssVars = {
+			...vars,
+			theme: {
+				...vars.theme,
+				"bottom-inset": insetPx,
+				"morph-bottom-inset": insetPx
+			}
+		};
+		__morphSetTheme({ cssVars });
 		__morphSetScheme(next.scheme);
-		appearance.set(next);
+		appearance.set({
+			...next,
+			bottomInset,
+			cssVars
+		});
 	});
 	function token(name) {
 		const current = appearance();
-		return current?.cssVars[current.scheme]?.[name] ?? current?.cssVars.theme[name];
+		return current?.cssVars?.[current.scheme]?.[name] ?? current?.cssVars?.theme?.[name];
 	}
 	const buttons = {
 		primary: ["bg-primary hover:bg-primary-hover active:bg-primary-press", "text-primary-foreground"],
@@ -226,6 +241,7 @@ const Card = __morphUI.Card;
 const Empty = __morphUI.Empty;
 const Input = __morphUI.Input;
 const Tabs = __morphUI.Tabs;
+const theme = __morphUI.theme;
 import { batch, computed, host, locale, mount, signal, untracked, windowSize } from "nsh";
 import { Button as Pressable } from "nsh/base";
 ;
@@ -336,7 +352,8 @@ function ImageStudioCanvas() {
 	return (() => {
 		const __nsh_hv11 = _$element("scroll");
 		_$prop(__nsh_hv11, "class", "flex-1 bg-background");
-		_$prop(__nsh_hv11, "contentClass", "items-center p-4 pb-8");
+		_$prop(__nsh_hv11, "contentClass", "items-center px-4 pt-4");
+		_$bindProp(__nsh_hv11, "contentStyle", () => ({ paddingBottom: 32 + (theme()?.bottomInset ?? 0) }));
 		_$prop(__nsh_hv11, "testID", "image-studio-page");
 		const __nsh_hv12 = _$element("view");
 		_$prop(__nsh_hv12, "class", "w-full max-w-[1120px] gap-4");

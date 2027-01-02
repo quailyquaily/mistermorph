@@ -1,6 +1,6 @@
 import { batch, computed, host, locale, mount, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as Pressable } from "nsh/base";
-import { Button, Card, Empty, Input, Tabs } from "morph/ui";
+import { Button, Card, Empty, Input, Tabs, theme } from "morph/ui";
 
 interface RouteStatus {
   configured?: boolean;
@@ -144,7 +144,12 @@ function ImageStudioCanvas() {
   }
 
   return (
-    <Scroll class="flex-1 bg-background" contentClass="items-center p-4 pb-8" testID="image-studio-page">
+    <Scroll
+      class="flex-1 bg-background"
+      contentClass="items-center px-4 pt-4"
+      contentStyle={{ paddingBottom: 32 + (theme()?.bottomInset ?? 0) }}
+      testID="image-studio-page"
+    >
       <View class="w-full max-w-[1120px] gap-4">
         {/* Header & Route Status */}
         <View class="flex-row flex-wrap items-center justify-between gap-3">

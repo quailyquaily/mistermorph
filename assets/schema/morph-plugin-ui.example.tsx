@@ -48,7 +48,11 @@ function StarterCanvas() {
   }
 
   return (
-    <Scroll class="flex-1 bg-background" contentClass="items-center p-4">
+    <Scroll
+      class="flex-1 bg-background"
+      contentClass="items-center px-4 pt-4"
+      contentStyle={{ paddingBottom: 16 + (theme()?.bottomInset ?? 0) }}
+    >
       <Card class={`w-full max-w-[560px] gap-3 ${compact() ? "p-3" : "p-4"}`}>
         <View class="flex-row items-center justify-between gap-2">
           <Text class="min-w-0 flex-1 font-semibold text-foreground text-(--text-base)">

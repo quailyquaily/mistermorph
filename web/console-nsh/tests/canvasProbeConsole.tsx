@@ -5,10 +5,11 @@
 // (`morph.fixture.canvas.posted`).
 import { host } from "nsh";
 import { type CanvasSession, watchCanvasSessions } from "../lib/pluginCanvas";
-import { themeState } from "../lib/stores/index.js";
+import { fontSizeState, themeState } from "../lib/stores/index.js";
 import "../App";
 
 host.on("morph.fixture.theme", (data) => themeState.setTheme(String((data as { theme: string }).theme)));
+host.on("morph.fixture.fontSize", (data) => fontSizeState.setLevel(Number((data as { level: number }).level)));
 
 const sessions: CanvasSession[] = [];
 

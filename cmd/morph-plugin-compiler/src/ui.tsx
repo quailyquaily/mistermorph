@@ -13,14 +13,22 @@ const __morphUI = (() => {
     if (message.type !== "init" && message.type !== "appearance") return;
     const next = message.appearance;
     if (!next) return;
-    __morphSetTheme({ cssVars: next.cssVars });
+    const bottomInset = typeof next.bottomInset === "number" && Number.isFinite(next.bottomInset) && next.bottomInset > 0
+      ? next.bottomInset : 0;
+    const insetPx = `${bottomInset}px`;
+    const vars = next.cssVars ?? {};
+    const cssVars = {
+      ...vars,
+      theme: { ...vars.theme, "bottom-inset": insetPx, "morph-bottom-inset": insetPx },
+    };
+    __morphSetTheme({ cssVars });
     __morphSetScheme(next.scheme);
-    appearance.set(next);
+    appearance.set({ ...next, bottomInset, cssVars });
   });
 
   function token(name) {
     const current = appearance();
-    return current?.cssVars[current.scheme]?.[name] ?? current?.cssVars.theme[name];
+    return current?.cssVars?.[current.scheme]?.[name] ?? current?.cssVars?.theme?.[name];
   }
 
   const buttons = {

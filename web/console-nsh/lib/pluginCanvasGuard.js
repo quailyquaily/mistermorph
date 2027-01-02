@@ -94,6 +94,13 @@ export const canvasViewportGuardScript = `(function () {
     if (typeof next.fontScale === "number" && isFinite(next.fontScale)) {
       merged["font-scale"] = String(next.fontScale);
     }
+    if (typeof next.bottomInset === "number") {
+      if (isFinite(next.bottomInset) && next.bottomInset >= 0) {
+        merged["bottom-inset"] = (next.bottomInset || 0) + "px";
+      } else {
+        delete merged["bottom-inset"];
+      }
+    }
     for (var r = 0; r < appliedVars.length; r++) {
       if (!(appliedVars[r] in merged)) style.removeProperty("--morph-" + appliedVars[r]);
     }

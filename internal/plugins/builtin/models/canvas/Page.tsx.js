@@ -1,4 +1,4 @@
-// precompiled:0.10.1:4d7022e095bdf701a58642ff7ca2b8e3635d7ce57239323107cc8928ad1d96bf
+// precompiled:0.10.1:b353f635fbc9a3b2d3cbb2e2a2a82a0cd0cc646f25a7065313c2b353aa3cd886
 import { element as _$element, text as _$text, append as _$append, insert as _$insert, prop as _$prop, bindProp as _$bindProp, component as _$component, cond as _$cond, each as _$each, template as _$template, clone as _$clone } from "nsh:rt";
 const __nsh_ht0 = _$template([
 	"text",
@@ -35,13 +35,28 @@ const __morphUI = (() => {
 		if (message.type !== "init" && message.type !== "appearance") return;
 		const next = message.appearance;
 		if (!next) return;
-		__morphSetTheme({ cssVars: next.cssVars });
+		const bottomInset = typeof next.bottomInset === "number" && Number.isFinite(next.bottomInset) && next.bottomInset > 0 ? next.bottomInset : 0;
+		const insetPx = `${bottomInset}px`;
+		const vars = next.cssVars ?? {};
+		const cssVars = {
+			...vars,
+			theme: {
+				...vars.theme,
+				"bottom-inset": insetPx,
+				"morph-bottom-inset": insetPx
+			}
+		};
+		__morphSetTheme({ cssVars });
 		__morphSetScheme(next.scheme);
-		appearance.set(next);
+		appearance.set({
+			...next,
+			bottomInset,
+			cssVars
+		});
 	});
 	function token(name) {
 		const current = appearance();
-		return current?.cssVars[current.scheme]?.[name] ?? current?.cssVars.theme[name];
+		return current?.cssVars?.[current.scheme]?.[name] ?? current?.cssVars?.theme?.[name];
 	}
 	const buttons = {
 		primary: ["bg-primary hover:bg-primary-hover active:bg-primary-press", "text-primary-foreground"],
@@ -241,6 +256,7 @@ const __morphUI = (() => {
 	};
 })();
 const Empty = __morphUI.Empty;
+const theme = __morphUI.theme;
 const token = __morphUI.token;
 import { batch, computed, host, locale, mount, reduceMotion, signal, untracked, windowSize } from "nsh";
 import { Button as Pressable, Menu, MenuItem, Slider, Tooltip } from "nsh/base";
@@ -1544,7 +1560,7 @@ function ModelsCanvas() {
 			rowGap: pageGap(),
 			paddingTop: pageTop(),
 			paddingHorizontal: gutterX(),
-			paddingBottom: gutterY()
+			paddingBottom: gutterY() + (theme()?.bottomInset ?? 0)
 		}));
 		_$insert(__nsh_hv100, [_$cond(() => !!error(), () => (() => {
 			const __nsh_hv101 = _$element("view");

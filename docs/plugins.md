@@ -852,9 +852,12 @@ When `morph/ui` is imported, use semantic colors like `bg-card`, `text-foregroun
 [token names](../web/console-nsh/theme.json) for sizes, line heights, radii
 and colors. For computed styles, the reactive `token("primary")` reads the
 current palette and `token("text-sm")` returns a scaled size such as `"14px"`.
-`theme()` returns `{ id, scheme, fontLevel, fontScale, cssVars }`. Read these
-functions in a reactive expression; before `init`, `theme()` returns `null`
-and `token()` returns `undefined`.
+`theme()` returns `{ id, scheme, fontLevel, fontScale, bottomInset, cssVars }`
+(`bottomInset` is the non-negative pixel clearance needed at the bottom of
+scrollable content when floating mobile navigation overlays the page, `0`
+otherwise; `token("bottom-inset")` and `--morph-bottom-inset` expose `<N>px`).
+Read these functions in a reactive expression; before `init`, `theme()` returns
+`null` and `token()` returns `undefined`.
 
 ##### HTML WebView appearance and theme
 
@@ -867,7 +870,7 @@ In addition, the host pre-load script mirrors the active appearance onto `:root`
 (`<html>`) automatically:
 
 - **Attributes and native form scheme**: `data-scheme="light|dark"`, `data-theme="<id>"`, `data-font-level="<1..5>"`, and `style.colorScheme = "light" | "dark"` (so scrollbars, inputs, and `<select>` controls match the Console's light or dark theme even when the OS or browser differs).
-- **Scoped CSS custom properties**: `--morph-font-scale` and `--morph-<token>` for every active token in [`theme.json`](../web/console-nsh/theme.json) (for example `--morph-background`, `--morph-foreground`, `--morph-card`, `--morph-primary`, `--morph-muted`, `--morph-line`, `--morph-text-sm`). Because every variable is prefixed with `--morph-`, a plugin's own `--bg`, `--card`, or `--line` variables are never overwritten.
+- **Scoped CSS custom properties**: `--morph-font-scale`, `--morph-bottom-inset` (`<N>px` bottom scroll clearance for floating mobile navigation, `0px` when none), and `--morph-<token>` for every active token in [`theme.json`](../web/console-nsh/theme.json) (for example `--morph-background`, `--morph-foreground`, `--morph-card`, `--morph-primary`, `--morph-muted`, `--morph-line`, `--morph-text-sm`). Because every variable is prefixed with `--morph-`, a plugin's own `--bg`, `--card`, or `--line` variables are never overwritten.
 
 An HTML page can either keep its own palette while honoring the Console's light/dark mode:
 
@@ -1052,8 +1055,8 @@ The page and Console communicate exclusively via JSON string messages:
 
 | Console → Page (`window` `message` event, `event.data` as JSON string) | When sent / payload details |
 | --- | --- |
-| `{"type":"init","actions":[names],"appearance"?:{…},"capabilities"?:[names],"state":…,"ui_state":…,"chat":true,"can_open_session":true,"voice"?:{…},"context"?:{…},"context_error"?:{…}}` | Sent once after `ready`. `appearance` provides the Console's active theme and font scale (`{id, scheme: "light"\|"dark", fontLevel: 1..5, fontScale, cssVars: {theme, light, dark}}`) to both native and HTML WebView pages. `can_open_session` reports whether the host supports `open_session` (including standalone workbench and Settings preview hosts where `chat: false`). `capabilities` and `voice` appear when capabilities are declared; `context` or `context_error` appears only with `"workspace"`. |
-| `{"type":"appearance","appearance":{id,scheme,fontLevel,fontScale,cssVars}}` | Sent whenever the user changes the Console theme or font size while the page stays open, without reloading the page. In HTML WebView pages, the host pre-load script also sets `data-scheme="light\|dark"`, `data-theme="<id>"`, `data-font-level="<1..5>"`, `color-scheme`, and `--morph-<token>` CSS custom properties on `:root` (`<html>`), so CSS can use `:root[data-scheme="dark"]` or `var(--morph-background)` directly or ignore them. |
+| `{"type":"init","actions":[names],"appearance"?:{…},"capabilities"?:[names],"state":…,"ui_state":…,"chat":true,"can_open_session":true,"voice"?:{…},"context"?:{…},"context_error"?:{…}}` | Sent once after `ready`. `appearance` provides the Console's active theme, font scale, and bottom inset (`{id, scheme: "light"\|"dark", fontLevel: 1..5, fontScale, bottomInset, cssVars: {theme, light, dark}}`) to both native and HTML WebView pages. `can_open_session` reports whether the host supports `open_session` (including standalone workbench and Settings preview hosts where `chat: false`). `capabilities` and `voice` appear when capabilities are declared; `context` or `context_error` appears only with `"workspace"`. |
+| `{"type":"appearance","appearance":{id,scheme,fontLevel,fontScale,bottomInset,cssVars}}` | Sent whenever the user changes the Console theme or font size, or when floating host navigation bottom clearance changes, while the page stays open, without reloading the page. In HTML WebView pages, the host pre-load script also sets `data-scheme="light\|dark"`, `data-theme="<id>"`, `data-font-level="<1..5>"`, `color-scheme`, `--morph-font-scale`, `--morph-bottom-inset`, and `--morph-<token>` CSS custom properties on `:root` (`<html>`), so CSS can use `:root[data-scheme="dark"]`, `var(--morph-background)`, or `var(--morph-bottom-inset, 0px)` directly or ignore them. |
 | `{"type":"state","state":…}` | Sent after `refresh` and whenever `state.json` changes. |
 | `{"type":"sessions","sessions":{key:"running"\|"waiting"\|"done"\|"error"\|"idle"}}` | Sent after `watch` and whenever a watched existing session changes state (`"running"`, `"waiting"`, `"done"`, `"error"`, or `"idle"`); nonexistent keys are omitted. |
 | `{"type":"action","action":…,"ok":true,"task_id":…,"session":…,"req_id"?:…}` | Action succeeded: `command` finished (`task_id` empty), or chat task queued in `session`. |
