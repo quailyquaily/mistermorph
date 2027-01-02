@@ -110,3 +110,13 @@ Decisions: JS `md5UUID` for the card ID (consistent with `recipientMessageId`); 
 Installs: none.
 
 Not checked: live Mixin client rendering of the `APP_CARD` and live Blaze behaviour (verified against the local mock and `internal/mixinapi` envelope checks).
+
+## factory · review · 2027-01-02 18:25
+head: dace52a37b444b042ca950f7104eee931a2fee32
+verdict: pass
+notes:
+- [P2] docs/channels/mixin.md:116: doc says attachment traffic is fully end-to-end encrypted, but channel.js:1239-1253 uploads the original file before encrypting the attachment message; distinguish file upload from message encryption (upload behaviour is pre-existing in base).
+- [P3] internal/plugins/builtin/channel-mixin/channel.js:1056: empty message_id returns without the READ ack the plan requires; with no id there is no ack target, so impact is limited.
+- [P3] internal/plugins/builtin/channel-mixin/channel.js:465: public-key regex allows arbitrary trailing "=" (a valid 32-byte key plus "===" is accepted in mock simulation); strict Base64 validation should reject it. No plaintext downgrade found.
+
+Reviewer (Codex) verified: PLAIN_* intercept ordering (no decode/metadata/attachment reads first), strict sender check with user_id match and both bot markers, directed APP_CARD fields and deterministic id, no-ACK + inFlight release + Blaze close/reconnect + same card id on redelivery (including queued same-conversation jobs), plainChats removed, no PLAIN_ fallback for zero recipients / no valid sessions / FAILED reseal. Branch merges cleanly with origin/master (1a842078c). Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (pluginchannel 161.8s, mixinapi 1.1s). Installs: none beyond repo-pinned Go toolchain/deps. Not checked: live Mixin APP_CARD rendering and live Blaze redelivery.
