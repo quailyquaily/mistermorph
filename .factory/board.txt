@@ -1,28 +1,30 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 2 with the agent | 401 done | 123 sent back
-Drawn Jan 2, 20:05 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 3 with the agent | 401 done | 123 sent back
+Drawn Jan 2, 20:12 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (2)                                     avg stay 2h
-    FT423   25m  Redesign Image Studio Canvas with real image previews and
+NEW (3)                                     avg stay 1h
+    FT423   31m  Redesign Image Studio Canvas with real image previews and
                  standalone generate/edit workflows
-    FT424   25m  Allow attachment-only sends in AI composer and leave file-only
+    FT424   31m  Allow attachment-only sends in AI composer and leave file-only
                  incoming shares blank
+    FT425    1m  Extend mobile standalone plugin Canvas full-height behind
+                 floating bottom nav with bottom inset clearance
 
-REVIEW (0)                                  avg stay 30m
+REVIEW (0)                                  avg stay 8m
     Nothing here
 
-READY (3) [!]                               avg stay 5h
+READY (3) [!]                               avg stay 3h
   * FT420    7h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
                  transitive)
                  > Check, then ship
   * FT421    1h  Restore Mixin encrypted-only policy and guide plain senders
                  with APP_CARD
                  > Check, then ship
-  * FT422    1m  Add missing full-bleed plugin logos, fix circular/cut-corner
+  * FT422    6m  Add missing full-bleed plugin logos, fix circular/cut-corner
                  logos, and tighten verbose plugin config copy
                  > Check, then ship
 
