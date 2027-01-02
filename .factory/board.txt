@@ -1,37 +1,38 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 3 with the agent | 401 done | 123 sent back
-Drawn Jan 2, 19:40 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 2 with the agent | 401 done | 123 sent back
+Drawn Jan 2, 20:05 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (3)                                     avg stay 1h
-    FT422    1m  Add missing full-bleed plugin logos, fix circular/cut-corner
-                 logos, and tighten verbose plugin config copy
-    FT423    1m  Redesign Image Studio Canvas with real image previews and
+NEW (2)                                     avg stay 2h
+    FT423   25m  Redesign Image Studio Canvas with real image previews and
                  standalone generate/edit workflows
-    FT424    1m  Allow attachment-only sends in AI composer and leave file-only
+    FT424   25m  Allow attachment-only sends in AI composer and leave file-only
                  incoming shares blank
 
-REVIEW (0)                                  avg stay 8m
+REVIEW (0)                                  avg stay 30m
     Nothing here
 
-READY (2) [!]                               avg stay 3h
+READY (3) [!]                               avg stay 5h
   * FT420    7h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
                  transitive)
                  > Check, then ship
   * FT421    1h  Restore Mixin encrypted-only policy and guide plain senders
                  with APP_CARD
                  > Check, then ship
+  * FT422    1m  Add missing full-bleed plugin logos, fix circular/cut-corner
+                 logos, and tighten verbose plugin config copy
+                 > Check, then ship
 
 DONE (401)
     FT419   18h  WeCom 4/4 — Switch Console to built-in channel-wecom and retire
                  the Go transport (round 3)
-    FT416   23h  WeCom 1/4 — Simplify owner pairing in the authenticated Console
-    FT417   23h  WeCom 2/4 — Implement the JavaScript channel transport against
+    FT416    1d  WeCom 1/4 — Simplify owner pairing in the authenticated Console
+    FT417    1d  WeCom 2/4 — Implement the JavaScript channel transport against
                  protocol fixtures
-    FT418   23h  WeCom 3/4 — Separate host authorization and reliable delivery
+    FT418    1d  WeCom 3/4 — Separate host authorization and reliable delivery
                  from the Go socket
     ... 397 more in .factory/done/
 
