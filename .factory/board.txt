@@ -1,32 +1,34 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 4 with the agent | 401 done | 123 sent back
-Drawn Jan 2, 20:19 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 5 with the agent | 401 done | 123 sent back
+Drawn Jan 2, 20:25 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (4)                                     avg stay 1h
-    FT423   39m  Redesign Image Studio Canvas with real image previews and
+NEW (5)                                     avg stay 1h
+    FT423   44m  Redesign Image Studio Canvas with real image previews and
                  standalone generate/edit workflows
-    FT424   39m  Allow attachment-only sends in AI composer and leave file-only
+    FT424   44m  Allow attachment-only sends in AI composer and leave file-only
                  incoming shares blank
-    FT425    7m  Extend mobile standalone plugin Canvas full-height behind
+    FT425   12m  Extend mobile standalone plugin Canvas full-height behind
                  floating bottom nav with bottom inset clearance
-    FT426    1m  Upgrade morph/ui controls to match Console UI (Input, Select,
+    FT426    5m  Upgrade morph/ui controls to match Console UI (Input, Select,
                  SagRule Tabs, Button) and adopt across native plugins
+    FT427    1m  Simplify MobileBottomNav to fixed icon-only capsule and remove
+                 scroll-driven resize animation
 
 REVIEW (0)                                  avg stay 8m
     Nothing here
 
 READY (3) [!]                               avg stay 3h
-  * FT420    7h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
+  * FT420    8h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
                  transitive)
                  > Check, then ship
   * FT421    1h  Restore Mixin encrypted-only policy and guide plain senders
                  with APP_CARD
                  > Check, then ship
-  * FT422   14m  Add missing full-bleed plugin logos, fix circular/cut-corner
+  * FT422   19m  Add missing full-bleed plugin logos, fix circular/cut-corner
                  logos, and tighten verbose plugin config copy
                  > Check, then ship
 
