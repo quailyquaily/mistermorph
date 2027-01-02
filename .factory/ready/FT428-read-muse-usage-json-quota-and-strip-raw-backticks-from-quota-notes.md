@@ -141,3 +141,12 @@ Installs: none.
 Tests: factory test (gofmt clean, go vet, go test ./...) PASS on re-run after verify (exit 0; one transient pluginchannel TempDir race on first cold run, passed on re-run). nsh check PASS. web/console-nsh/scripts/test.sh PASS (278 files, 0 failed) per coder run.
 
 Not checked: live end-to-end against a real signed-in muse binary on this host — verified against the captured live schemaVersion:1 fixture and hermetic fake-CLI subprocesses. Console UI was not visually looked at.
+
+## factory · review · 2027-01-03 01:35
+head: 3be2bc600f1bc704a7d9a42a1bc51b2916797bbe
+verdict: pass
+notes:
+- [P2] internal/coderusage/muse_read.go:265: A nonzero exit with valid JSON containing `api_key` or `no_allowance` can clear saved quota. Nonzero exits without sign-in evidence must remain ordinary errors.
+- [P3] internal/coderusage/muse_read.go:137: A positive weekly `windowDurationMins` overrides the required fixed 10080 minutes.
+- [P3] internal/coderusage/muse_read.go:195: Rounding makes 89.96% trigger warning and 99.96% trigger rejection. Status thresholds should use raw percentages.
+- [P3] agent/coder_tool.go:282: Command resolution alone permits refresh after early session failures without a reported turn. The other three entry points require `turnRan`.
