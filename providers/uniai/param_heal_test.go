@@ -599,7 +599,7 @@ func TestClientChatParamHealingMax3BoundAndForceJSONPrecedence(t *testing.T) {
 
 		client, err := New(Config{
 			Provider:        "openai",
-			Endpoint:        server.URL,
+			Endpoint:        server.URL + "/max3-strips",
 			APIKey:          "test-key",
 			Model:           "gpt-5.2",
 			ReasoningEffort: "high",

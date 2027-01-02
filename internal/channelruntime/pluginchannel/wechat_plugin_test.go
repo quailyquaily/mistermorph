@@ -334,6 +334,7 @@ type wxRunOptions struct {
 	// dataDir and stateDir carry a first run's state into a second; empty makes new ones.
 	dataDir, stateDir string
 	config            map[string]any
+	beforeReply       func(context.Context, string)
 }
 
 // startWeChat runs the built-in plugin against the mock, with a model that does what the user's
@@ -362,7 +363,7 @@ func startWeChat(t *testing.T, mock *wxMock, opts wxRunOptions) *wxRun {
 	}
 	run.paths = runtimepaths.FromReader(mapReader{"file_state_dir": run.stateDir, "file_cache_dir": run.cacheDir})
 
-	model := llmClientFunc(func(_ context.Context, req llm.Request) (llm.Result, error) {
+	model := llmClientFunc(func(ctx context.Context, req llm.Request) (llm.Result, error) {
 		var all strings.Builder
 		userText, toolResult := "", ""
 		for _, m := range req.Messages {
@@ -377,6 +378,9 @@ func startWeChat(t *testing.T, mock *wxMock, opts wxRunOptions) *wxRun {
 		run.mu.Lock()
 		run.prompts = append(run.prompts, all.String())
 		run.mu.Unlock()
+		if opts.beforeReply != nil {
+			opts.beforeReply(ctx, userText)
+		}
 		final := func(text string) (llm.Result, error) {
 			out, _ := json.Marshal(map[string]any{"type": "final", "output": text})
 			return llm.Result{Text: string(out)}, nil
@@ -767,7 +771,23 @@ func TestWeChatPluginQRLoginEndsAndRefusedRedirects(t *testing.T) {
 // the stored cursor after a restart.
 func TestWeChatPluginPollsUpdatesAndRepliesWithContextToken(t *testing.T) {
 	mock := newWXMock(t)
-	run := startWeChat(t, mock, wxRunOptions{})
+	run := startWeChat(t, mock, wxRunOptions{
+		beforeReply: func(ctx context.Context, userText string) {
+			// Hold the first LLM turn briefly until the concurrent typing goroutine finishes its
+			// getconfig -> sendtyping exchange instead of cancelling typingCtx in <1ms.
+			if !strings.Contains(userText, "hello there") {
+				return
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for len(mock.callsTo("/ilink/bot/sendtyping")) == 0 && time.Now().Before(deadline) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+		},
+	})
 
 	mock.push("buf-1",
 		// Not for the agent: a group's message, the bot's own, and one from nobody.

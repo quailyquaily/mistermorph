@@ -15,9 +15,10 @@ import (
 const socketHolderModule = `
 export default {
   async run(host) {},
-  // Opens a socket and reads it until the call is cancelled.
+  // Opens a socket, signals once openWebSocket has returned, and reads until the call is cancelled.
   async hold(host, req) {
     const ws = await host.openWebSocket(req.url);
+    await ws.send("ready");
     return await ws.nextFrame();
   },
 };`
@@ -37,6 +38,10 @@ func TestJSHostCloseWaitsForASocketACancelledCallIsClosing(t *testing.T) {
 			return
 		}
 		defer conn.Close()
+		// Wait until the client finishes openWebSocket and registers the session before signalling.
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
 		up <- struct{}{}
 		// Nothing is read meanwhile, so a close frame has no answer yet.
 		time.Sleep(unanswered)
