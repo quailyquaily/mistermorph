@@ -84,3 +84,13 @@ Decisions: ChatComposer uses the same ready predicate (fileItems expose status) 
 Tests: factory test (gofmt clean, `go vet ./...`, `go test ./...`) passed in full; `nsh check` passed; `web/console-nsh/scripts/test.sh` 276/278 files passed, including chat-share-target, chat-attachments, chat-send-while-running. The 2 remaining failures reproduce unchanged on origin/master (`tests/chat-detail-panel.test.tsx`, `tests/chat-escape-stop.test.tsx`, both from master commit 71627d9d9) and were left untouched. Manager re-ran gofmt/vet plus the touched Go packages (`internal/daemonruntime`, `integration`, `internal/channelruntime/taskruntime`, `cmd/mistermorph/consolecmd`) — all passed.
 
 Not checked: interactive visual rendering in a live desktop/mobile window was not eyeballed (verified via headless nsh test assertions). No non-pinned installs. No paths written outside the worktree and TMPDIR other than installs/shared caches.
+
+## factory · review · 2027-01-02 22:40
+head: 018fc78ce75e9587b0346692db59fcb61db017f6
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/consolecmd/local_runtime_bus.go:233: a topic pre-created untitled via POST /topics, then sent an attachment-only first message, gets no filename-seeded title; an untitled topic's first attachment message should also seed its title from the first filename.
+- [P2] internal/channelruntime/taskruntime/runtime.go:1633: empty-data image parts, unknown part types, or a prompt block containing "file_references":[] pass the empty-task content gate; empty task should require actual media content or a valid file reference. The normal Console submit path already validates files, so impact is limited.
+- [P3] cmd/mistermorph/consolecmd/local_runtime_topic_title.go:180: TopicTitleTasks filters out empty-body tasks, so the new attachment-name branch is unreachable there; manually regenerating a title for an attachment-only topic still reports no conversation content.
+- [P3] web/console-nsh/tests/chat-detail-panel.test.tsx:909: wait for second chat-context-notice times out; confirmed reproducing on origin/master.
+- [P3] web/console-nsh/tests/chat-escape-stop.test.tsx:354: wait for chat-composer-suggestions times out; confirmed reproducing on origin/master.
