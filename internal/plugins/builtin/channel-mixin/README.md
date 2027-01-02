@@ -4,9 +4,8 @@ Built-in JavaScript channel plugin implementing a Mixin Messenger bot on `moejs`
 
 - Blaze over `Mixin-Blaze-1` with gzipped JSON in binary frames: `LIST_PENDING_MESSAGES` when the connection opens (and again every 25 s as a liveness check, since the host has no WebSocket ping), `ACKNOWLEDGE_MESSAGE_RECEIPT` once the agent took a message, reconnects
 - Every request signed with a per-request EdDSA JWT made with the bot's session key
-- `PLAIN_*` and `ENCRYPTED_*` messages: `TEXT`, `POST`, `IMAGE`, `STICKER`, `DATA`, `AUDIO` and `VIDEO` are read (a sticker as a picture, fetched with `GET /stickers/<sticker_id>`); other kinds are reported as unsupported (the sender is told so)
-- End-to-end encrypted replies: one copy for each recipient, sealed for each of their device sessions (`POST /sessions/fetch`), sealed again once when Mixin answers `FAILED` with the recipient's current sessions; a recipient without sessions is sent `PLAIN_*`
-- A conversation is answered the way its last message came: encrypted or unencrypted
+- Encrypted-only inbound (`ENCRYPTED_*`): `TEXT`, `POST`, `IMAGE`, `STICKER`, `DATA`, `AUDIO` and `VIDEO` are read (a sticker as a picture, fetched with `GET /stickers/<sticker_id>`); other `ENCRYPTED_*` kinds are reported as unsupported (a human sender is told so). Inbound `PLAIN_*` message bodies are never decoded or delivered to the agent: human senders receive a directed `APP_CARD` (`mixin://apps/<app_id>`) asking them to open the bot and send their message again, while bot `PLAIN_*` senders are ignored (and failed sender lookups or card sends stay unacknowledged so Blaze redelivers them)
+- End-to-end encrypted outbound (`ENCRYPTED_*` only for text and media): one copy for each recipient, sealed for each of their device sessions (`POST /sessions/fetch`), sealed again once when Mixin answers `FAILED` with the recipient's current sessions; recipients without valid device sessions error instead of downgrading to `PLAIN_*` (only `APP_CARD` and `APP_BUTTON_GROUP` use `POST /messages`)
 - Direct conversations and groups (`strict`, `smart` and `talkative` addressing modes); in `strict` a group message is answered when it mentions `@<bot Mixin ID>` or quotes a message of the bot
 - Conversation allowlist; `/id` is answered in any conversation, so its ID can be found and allowed
 - Approvals for guarded tool calls: the request as text and an `APP_BUTTON_GROUP` with **Approve** / **Deny** buttons (`input:/approve <id>`, `input:/deny <id>`); a press by anybody but the person who asked for the task, or in another conversation, is refused and leaves the request open
@@ -44,9 +43,8 @@ The plugin's own variable is `MIXIN_KEYSTORE_JSON`, not `MISTER_MORPH_MIXIN_KEYS
 
 ## Changes from the Go runtime
 
-- A `PLAIN_*` message is answered, unencrypted. The Go runtime answered it with a card that asked for a client that encrypts.
 - Group messages follow `group_trigger_mode`. The Go runtime answered every group message it received.
 - Approvals have buttons; the text commands `/approve <id>` and `/deny <id>` still work. As before, only the person who asked for the task decides them.
-- Stickers are read, as pictures. The Go runtime reported them as unsupported.
-- The ID of each recipient's copy of a group message is derived with MD5 (a version 3 style UUID of the message ID and the recipient ID), not SHA-1.
+- Stickers (`ENCRYPTED_STICKER`) are read, as pictures. The Go runtime reported them as unsupported.
+- Deterministic UUIDs for each recipient's copy of a group message and for the `APP_CARD` sent to a `PLAIN_*` sender are derived with MD5 (version 3 style UUIDs), not SHA-1.
 - Inbound images are still limited to 5 MiB.

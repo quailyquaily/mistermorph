@@ -1,6 +1,6 @@
 # Mixin Messenger
 
-Mister Morph ships a built-in JavaScript (`moejs`) channel plugin for Mixin Messenger (`channel-mixin`, channel ID `mixin`). It runs a Mixin bot in private conversations and groups: messages arrive over the Mixin Blaze WebSocket and replies go out through the Mixin Messenger API, end-to-end encrypted where the other side encrypts.
+Mister Morph ships a built-in JavaScript (`moejs`) channel plugin for Mixin Messenger (`channel-mixin`, channel ID `mixin`). It runs a Mixin bot in private conversations and groups: messages arrive over the Mixin Blaze WebSocket and replies go out through the Mixin Messenger API, end-to-end encrypted.
 
 The channel handles messages only. It does not read assets, transfer funds, or use the wallet fields in a Mixin keystore.
 
@@ -113,7 +113,9 @@ Private conversations can use commands without the mention.
 
 ## 5. Encryption
 
-`ENCRYPTED_*` messages are opened with the bot's session key. A reply in a conversation whose last message came encrypted is sent as one copy for each of the other participants, sealed for each of their device sessions. When Mixin answers that a recipient's sessions changed, the message is sealed again for the current ones. A conversation whose last message came unencrypted (`PLAIN_*`), and a recipient who has no sessions, is answered unencrypted. Button groups are never encrypted; Mixin does not encrypt them.
+Normal message and attachment traffic is strictly end-to-end encrypted (`ENCRYPTED_*`). Inbound `ENCRYPTED_*` messages are opened with the bot's session key, and outbound text and media messages are sent as one `ENCRYPTED_*` copy per recipient via `POST /encrypted_messages`, sealed for each of the recipient's device sessions (`POST /sessions/fetch`). When Mixin reports that a recipient's sessions changed (`FAILED`), the message is sealed again once for the updated sessions. If a recipient has no valid encrypted device sessions, sending fails with an error rather than downgrading to `PLAIN_*`.
+
+In Mixin Messenger, a human user who has not opened the bot's profile page yet to initialize an encrypted session sends `PLAIN_*` messages. Morph never decodes `PLAIN_*` message bodies or delivers them to the agent. Instead, it verifies the sender via `GET /users/<user_id>`, ignores bot senders, and replies to human senders (even in conversations outside `allowed_conversation_ids`) with a directed `APP_CARD` pointing to `mixin://apps/<app_id>` ("Open this bot and send your message again."). If the sender lookup or card send fails, the message is left unacknowledged so Blaze redelivers it. Only `APP_CARD` and `APP_BUTTON_GROUP` messages use `POST /messages`, since Mixin does not encrypt `APP_*` categories.
 
 ## 6. Files and approvals
 
@@ -151,8 +153,8 @@ Mixin users are stored as `mixin:<user_uuid>`, with their public Mixin ID and th
 
 ## Changes from the Go runtime
 
-- Unencrypted (`PLAIN_*`) messages are answered. The Go runtime answered them with a card asking for a client that encrypts.
 - Group messages follow `group_trigger_mode`; the Go runtime had no trigger mode.
 - Approvals have buttons.
-- Stickers are read, as pictures. The Go runtime answered that it could not read them.
+- Encrypted stickers (`ENCRYPTED_STICKER`) are read, as pictures. The Go runtime answered that it could not read them.
+- Deterministic UUIDs for per-recipient group copies and `PLAIN_*` guidance `APP_CARD` replies use MD5 rather than SHA-1.
 - The sender's avatar is no longer copied to the contact's profile image.

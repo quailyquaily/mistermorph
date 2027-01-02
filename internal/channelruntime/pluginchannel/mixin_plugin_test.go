@@ -26,7 +26,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
@@ -47,7 +49,7 @@ const (
 	mixinBotID       = "773e5e77-4107-45c2-b648-8fc722ed77f5"
 	mixinBotSession  = "a34c07a9-755d-4b54-94c5-e45e9a2dd43e"
 	mixinBotIdentity = "7000101"
-	// Alice has two devices, Bob a client that does not encrypt, Carol one device.
+	// Alice has two devices, Bob has no encrypted device sessions yet, Carol one device.
 	mixinAlice = "11111111-1111-4111-8111-111111111111"
 	mixinBob   = "22222222-2222-4222-8222-222222222222"
 	mixinCarol = "33333333-3333-4333-8333-333333333333"
@@ -72,11 +74,14 @@ func mixinDevice(t testing.TB, userID string, n byte) mixinapi.Credentials {
 }
 
 type mixinUser struct {
-	identity string
-	name     string
-	isBot    bool
-	// devices are the user's sessions; none is a client that does not encrypt.
-	devices []mixinapi.Credentials
+	identity       string
+	name           string
+	isBot          bool
+	legacyBot      bool
+	overrideUserID string
+	// devices are the user's encrypted sessions; none means the user has not opened the bot yet.
+	devices     []mixinapi.Credentials
+	rawSessions []mixinapi.Session
 }
 
 type mixinConversation struct {
@@ -107,28 +112,35 @@ type mixinMock struct {
 	botKey   ed25519.PublicKey
 	botCurve string
 
-	mu            sync.Mutex
-	users         map[string]*mixinUser
-	conversations map[string]mixinConversation
-	requests      []string
-	authFailures  []string
-	tokens        map[string]bool
-	posted        []mixinPosted
-	failedSeals   int
-	failSends     int
-	created       []string
-	pending       []map[string]any
-	acked         map[string]string
-	listPending   int
-	connections   int
-	subprotocols  [][]string
-	textFrames    int
-	uploads       map[string][]byte
-	uploadHeaders map[string]http.Header
-	views         map[string][]byte
-	stickers      map[string]string // asset_type by sticker_id; the picture is in views
-	viewReads     []string
-	seq           int
+	mu               sync.Mutex
+	botNameSet       bool
+	botName          string
+	botAvatar        string
+	botAppID         string
+	users            map[string]*mixinUser
+	conversations    map[string]mixinConversation
+	requests         []string
+	authFailures     []string
+	tokens           map[string]bool
+	posted           []mixinPosted
+	messageAttempts  []mixinPosted
+	failedSeals      int
+	failSends        int
+	failAllSends     bool
+	failAllReadUsers bool
+	created          []string
+	pending          []map[string]any
+	acked            map[string]string
+	listPending      int
+	connections      int
+	subprotocols     [][]string
+	textFrames       int
+	uploads          map[string][]byte
+	uploadHeaders    map[string]http.Header
+	views            map[string][]byte
+	stickers         map[string]string // asset_type by sticker_id; the picture is in views
+	viewReads        []string
+	seq              int
 
 	wsMu   sync.Mutex
 	wsConn *websocket.Conn
@@ -244,8 +256,14 @@ func (m *mixinMock) checkToken(r *http.Request, body []byte) error {
 
 func (m *mixinMock) userView(userID string) map[string]any {
 	user := m.users[userID]
-	out := map[string]any{"type": "user", "user_id": userID, "identity_number": user.identity, "full_name": user.name}
-	if user.isBot {
+	reportedID := userID
+	if user.overrideUserID != "" {
+		reportedID = user.overrideUserID
+	}
+	out := map[string]any{"type": "user", "user_id": reportedID, "identity_number": user.identity, "full_name": user.name}
+	if user.legacyBot {
+		out["app_id"] = userID
+	} else if user.isBot {
 		out["app"] = map[string]any{"app_id": userID}
 	}
 	return out
@@ -254,6 +272,9 @@ func (m *mixinMock) userView(userID string) map[string]any {
 func (m *mixinMock) sessionsOf(userID string) []mixinapi.Session {
 	var out []mixinapi.Session
 	if user := m.users[userID]; user != nil {
+		if len(user.rawSessions) > 0 {
+			return append(out, user.rawSessions...)
+		}
 		for _, device := range user.devices {
 			key, _ := device.SessionPublicKey()
 			out = append(out, mixinapi.Session{UserID: userID, SessionID: device.SessionID, PublicKey: key})
@@ -313,8 +334,25 @@ func (m *mixinMock) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && path == "/me":
-		data(map[string]any{"type": "user", "user_id": mixinBotID, "identity_number": mixinBotIdentity, "full_name": "Morph Bot", "app": map[string]any{"app_id": mixinBotID}})
+		name := "Morph Bot"
+		if m.botNameSet {
+			name = m.botName
+		}
+		appID := mixinBotID
+		if m.botAppID != "" {
+			appID = m.botAppID
+		}
+		me := map[string]any{"type": "user", "user_id": mixinBotID, "identity_number": mixinBotIdentity, "full_name": name, "app": map[string]any{"app_id": appID}}
+		if m.botAvatar != "" {
+			me["avatar_url"] = m.botAvatar
+		}
+		data(me)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/users/"):
+		if m.failAllReadUsers {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"status": 500, "code": 500, "description": "Internal Server Error."}})
+			return
+		}
 		userID := strings.TrimPrefix(path, "/users/")
 		if m.users[userID] == nil {
 			notFound()
@@ -362,23 +400,37 @@ func (m *mixinMock) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		data(sessions)
 	case r.Method == http.MethodPost && path == "/messages":
-		if m.failSends > 0 {
-			m.failSends--
-			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"status": 500, "code": 500, "description": "Internal Server Error."}})
-			return
-		}
 		var messages []mixinapi.MessageRequest
 		_ = json.Unmarshal(body, &messages)
+		var decoded []mixinPosted
 		for _, message := range messages {
 			raw, err := base64.RawURLEncoding.DecodeString(message.DataBase64)
 			if err != nil {
 				m.authFailures = append(m.authFailures, "POST /messages data is not unpadded URL-safe base64: "+message.DataBase64)
 			}
-			m.posted = append(m.posted, mixinPosted{Path: path, Conversation: message.ConversationID, Recipient: message.RecipientID, MessageID: message.MessageID, Category: message.Category, Quote: message.QuoteMessageID, Text: string(raw)})
+			item := mixinPosted{Path: path, Conversation: message.ConversationID, Recipient: message.RecipientID, MessageID: message.MessageID, Category: message.Category, Quote: message.QuoteMessageID, Text: string(raw)}
+			m.messageAttempts = append(m.messageAttempts, item)
+			decoded = append(decoded, item)
 		}
+		if m.failAllSends || m.failSends > 0 {
+			if m.failSends > 0 {
+				m.failSends--
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"status": 500, "code": 500, "description": "Internal Server Error."}})
+			return
+		}
+		m.posted = append(m.posted, decoded...)
 		data([]any{})
 	case r.Method == http.MethodPost && path == "/encrypted_messages":
+		if m.failAllSends || m.failSends > 0 {
+			if m.failSends > 0 {
+				m.failSends--
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"status": 500, "code": 500, "description": "Internal Server Error."}})
+			return
+		}
 		var messages []struct {
 			mixinapi.MessageRequest
 			Checksum          string `json:"checksum"`
@@ -733,8 +785,13 @@ func mixinTestPNG(t testing.TB) []byte {
 // and the mock's addresses, and waits until it is online.
 func startMixin(t *testing.T, config map[string]any) *mixinHarness {
 	t.Helper()
+	return startMixinWithMock(t, newMixinMock(t), config)
+}
+
+func startMixinWithMock(t *testing.T, mock *mixinMock, config map[string]any) *mixinHarness {
+	t.Helper()
 	plugin := loadMixinPlugin(t)
-	h := &mixinHarness{t: t, mock: newMixinMock(t), cacheDir: t.TempDir(), stateDir: t.TempDir(), dataDir: plugin.DataDir, logs: &syncBuffer{}}
+	h := &mixinHarness{t: t, mock: mock, cacheDir: t.TempDir(), stateDir: t.TempDir(), dataDir: plugin.DataDir, logs: &syncBuffer{}}
 	h.llm = &mixinTestLLM{
 		report:  filepath.Join(h.cacheDir, "report.txt"),
 		picture: filepath.Join(h.cacheDir, "picture.png"),
@@ -920,13 +977,16 @@ func TestMixinPluginEndToEnd(t *testing.T) {
 		t.Fatalf("sessions were fetched %d times", len(fetches))
 	}
 
-	// A client that does not encrypt is answered unencrypted.
+	// A human PLAIN_* sender is never delivered to the agent; instead, they receive a directed APP_CARD.
 	second := m.plain(dmBob, mixinBob, "TEXT", []byte("plain hello tag:two"), nil)
-	plainAnswer := h.reply(dmBob, "mixin reply tag:two")
-	if plainAnswer.Path != "/messages" || plainAnswer.Category != "PLAIN_TEXT" || plainAnswer.Recipient != mixinBob {
-		t.Fatalf("answer to a plain message = %+v", plainAnswer)
+	plainCard := h.reply(dmBob, "mixin://apps/"+mixinBotID)
+	if plainCard.Path != "/messages" || plainCard.Category != "APP_CARD" || plainCard.Recipient != mixinBob {
+		t.Fatalf("answer to a plain message = %+v", plainCard)
 	}
 	h.acked(second)
+	if h.llm.sawCount("tag:two") != 0 {
+		t.Fatal("a plain message reached the model")
+	}
 
 	// A group: in strict mode only a mention or a reply to the bot is answered.
 	ignored := m.sealed(mixinGroup, mixinAlice, "TEXT", []byte("chatter tag:three"), nil)
@@ -1148,12 +1208,18 @@ func TestMixinPluginProactiveSends(t *testing.T) {
 		t.Fatalf("send to a group: %v", err)
 	}
 	h.wait("a copy for each member of the group", func() bool { return len(m.postedTo(mixinGroup, "to the group")) == 2 })
-	if err := livesend.Send(ctx, "mixin", "mixin:"+mixinBob, "to bob"); err != nil {
+	if err := livesend.Send(ctx, "mixin", "mixin:"+mixinAlice, "to alice by bare uuid"); err != nil {
 		t.Fatalf("send to a user by bare UUID: %v", err)
 	}
-	// Bob's client does not encrypt: he has no sessions, and the message goes as it is.
-	if got := h.reply(m.direct(mixinBob), "to bob"); got.Path != "/messages" || got.Category != "PLAIN_TEXT" || got.Recipient != mixinBob {
-		t.Fatalf("message to a client without sessions = %+v", got)
+	if got := h.reply(m.direct(mixinAlice), "to alice by bare uuid"); got.Path != "/encrypted_messages" || got.Category != "ENCRYPTED_TEXT" || got.Recipient != mixinAlice {
+		t.Fatalf("message to a user by bare UUID = %+v", got)
+	}
+	// Bob has no encrypted device sessions: proactive send fails instead of downgrading to PLAIN_*.
+	if err := livesend.Send(ctx, "mixin", "mixin:"+mixinBob, "to bob"); err == nil || !strings.Contains(err.Error(), "no mixin sessions found for recipient "+mixinBob) {
+		t.Fatalf("send to a user without sessions = %v, want no mixin sessions error", err)
+	}
+	if got := m.postedTo(m.direct(mixinBob), ""); len(got) != 0 {
+		t.Fatalf("downgraded message to user without sessions: %+v", got)
 	}
 	if err := livesend.Send(ctx, "mixin", "mixin:conversation:"+mixinGroup, "named group"); err != nil {
 		t.Fatalf("send to a named conversation: %v", err)
@@ -1200,10 +1266,10 @@ func TestMixinPluginProactiveSends(t *testing.T) {
 	m.mu.Lock()
 	m.failSends = 2
 	m.mu.Unlock()
-	if err := livesend.Send(ctx, "mixin", "mixin:user:"+mixinBob, "after two failures"); err != nil {
+	if err := livesend.Send(ctx, "mixin", "mixin:user:"+mixinCarol, "after two failures"); err != nil {
 		t.Fatalf("send after failures: %v", err)
 	}
-	if len(m.postedTo(m.direct(mixinBob), "after two failures")) != 1 {
+	if len(m.postedTo(dmCarol, "after two failures")) != 1 {
 		t.Fatal("the message was not sent once")
 	}
 }
@@ -1399,17 +1465,17 @@ func TestMixinPluginInvalidKeystoreFailsFast(t *testing.T) {
 	})
 }
 
-// A sticker is a picture: Mixin is asked where the sticker's picture is, and the agent is given
-// it as it is given an image, whether the message came encrypted or not.
+// A sticker is a picture: Mixin is asked where an ENCRYPTED_STICKER's picture is, and the agent is
+// given it as it is given an image; PLAIN_STICKER is intercepted with an APP_CARD without fetching.
 func TestMixinPluginStickers(t *testing.T) {
 	h := startMixin(t, nil)
 	m := h.mock
 	dmAlice, dmBob := m.direct(mixinAlice), m.direct(mixinBob)
-	const sealedSticker, plainSticker, lottie = "0d000000-0000-4000-8000-000000000001", "0d000000-0000-4000-8000-000000000002", "0d000000-0000-4000-8000-000000000003"
+	const sealedSticker, legacySticker, plainSticker, lottie = "0d000000-0000-4000-8000-000000000001", "0d000000-0000-4000-8000-000000000002", "0d000000-0000-4000-8000-000000000004", "0d000000-0000-4000-8000-000000000003"
 	const attached = "0c000000-0000-4000-8000-000000000009"
 	m.mu.Lock()
-	m.stickers[sealedSticker], m.stickers[plainSticker], m.stickers[lottie] = "PNG", "WEBP", "JSON"
-	for _, id := range []string{sealedSticker, plainSticker, lottie, attached} {
+	m.stickers[sealedSticker], m.stickers[legacySticker], m.stickers[plainSticker], m.stickers[lottie] = "PNG", "WEBP", "WEBP", "JSON"
+	for _, id := range []string{sealedSticker, legacySticker, plainSticker, lottie, attached} {
 		m.views[id] = mixinTestPNG(t)
 	}
 	m.mu.Unlock()
@@ -1444,18 +1510,25 @@ func TestMixinPluginStickers(t *testing.T) {
 		t.Fatalf("the model was not given the sticker: %q, cache %v", h.llm.seen, cached("*"))
 	}
 
-	// PLAIN_STICKER, with the legacy fields beside the ID.
-	payload, _ = json.Marshal(map[string]any{"sticker_id": plainSticker, "name": "wave", "album_id": "0e000000-0000-4000-8000-000000000001"})
-	second := m.plain(dmBob, mixinBob, "STICKER", payload, nil)
-	if answer := h.reply(dmBob, "mixin reply (images="); answer.Category != "PLAIN_TEXT" {
-		t.Fatalf("answer to a plain sticker = %+v", answer)
-	}
+	// ENCRYPTED_STICKER with legacy fields beside sticker_id is still read as a picture.
+	payload, _ = json.Marshal(map[string]any{"sticker_id": legacySticker, "name": "wave", "album_id": "0e000000-0000-4000-8000-000000000001"})
+	second := m.sealed(dmAlice, mixinAlice, "STICKER", payload, nil)
+	h.wait("the legacy encrypted sticker", func() bool { return h.llm.sawCount("mixin_sticker.webp") == 1 })
 	h.acked(second)
-	if reads := m.requestsOf("GET /stickers/" + plainSticker); len(reads) != 1 || downloads(plainSticker) != 1 {
-		t.Fatalf("plain sticker reads = %v, downloads = %d", reads, downloads(plainSticker))
+	if reads := m.requestsOf("GET /stickers/" + legacySticker); len(reads) != 1 || downloads(legacySticker) != 1 || len(cached("*mixin_sticker.webp")) != 1 {
+		t.Fatalf("legacy sticker reads = %v, downloads = %d, cache = %v", reads, downloads(legacySticker), cached("*"))
 	}
-	if h.llm.sawCount("mixin_sticker.webp") != 1 || len(cached("*mixin_sticker.webp")) != 1 {
-		t.Fatalf("the model was not given the plain sticker: %q, cache %v", h.llm.seen, cached("*"))
+
+	// PLAIN_STICKER is intercepted before reading sticker metadata or calling the model.
+	payload, _ = json.Marshal(map[string]any{"sticker_id": plainSticker, "name": "wave", "album_id": "0e000000-0000-4000-8000-000000000001"})
+	plainID := m.plain(dmBob, mixinBob, "STICKER", payload, nil)
+	card := h.reply(dmBob, "mixin://apps/"+mixinBotID)
+	if card.Path != "/messages" || card.Category != "APP_CARD" || card.Recipient != mixinBob {
+		t.Fatalf("answer to a plain sticker = %+v", card)
+	}
+	h.acked(plainID)
+	if reads := m.requestsOf("GET /stickers/" + plainSticker); len(reads) != 0 || downloads(plainSticker) != 0 {
+		t.Fatalf("plain sticker should not be fetched: reads = %v, downloads = %d", reads, downloads(plainSticker))
 	}
 
 	// A sticker that comes as an attachment is read as an image is.
@@ -1559,5 +1632,392 @@ func TestMixinPluginRunsFromLegacyKeystoreFile(t *testing.T) {
 	h.acked(outside)
 	if h.llm.sawCount("tag:two") != 0 {
 		t.Fatal("the legacy allowlist was not applied")
+	}
+}
+
+func TestMixinPluginPlainHumanMessagesGetDirectedAppCard(t *testing.T) {
+	const customAppID = "88888888-8888-4888-8888-888888888888"
+	const botIconURL = "https://example.test/bot.png"
+	m := newMixinMock(t)
+	m.botAppID = customAppID
+	m.botAvatar = botIconURL
+	// Only mixinGroup is in allowed_conversation_ids, so dmBob tests that PLAIN_* interception
+	// happens before allowlist filtering, while mixinGroup tests directed recipient_id in a group.
+	h := startMixinWithMock(t, m, map[string]any{"allowed_conversation_ids": mixinGroup})
+	dmBob := m.direct(mixinBob)
+
+	cases := []struct {
+		name         string
+		conversation string
+		category     string
+	}{
+		{name: "PLAIN_TEXT disallowed dm", conversation: dmBob, category: "PLAIN_TEXT"},
+		{name: "PLAIN_POST", conversation: dmBob, category: "PLAIN_POST"},
+		{name: "PLAIN_IMAGE", conversation: dmBob, category: "PLAIN_IMAGE"},
+		{name: "PLAIN_AUDIO", conversation: dmBob, category: "PLAIN_AUDIO"},
+		{name: "PLAIN_DATA", conversation: dmBob, category: "PLAIN_DATA"},
+		{name: "PLAIN_VIDEO", conversation: dmBob, category: "PLAIN_VIDEO"},
+		{name: "PLAIN_STICKER", conversation: dmBob, category: "PLAIN_STICKER"},
+		{name: "whitespace lowercase plain_text", conversation: dmBob, category: " plain_text "},
+		{name: "PLAIN_TEXT in group targets sender only", conversation: mixinGroup, category: "PLAIN_TEXT"},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m.mu.Lock()
+			beforePosted := len(m.posted)
+			m.mu.Unlock()
+
+			msgID := m.push(tc.conversation, mixinBob, tc.category, "%%%not-valid-base64%%%", nil)
+			h.acked(msgID)
+
+			m.mu.Lock()
+			newPosts := append([]mixinPosted(nil), m.posted[beforePosted:]...)
+			m.mu.Unlock()
+			if len(newPosts) != 1 {
+				t.Fatalf("posted %d messages for %s, want 1: %+v", len(newPosts), tc.name, newPosts)
+			}
+			reply := newPosts[0]
+			if reply.Path != "/messages" || reply.Category != "APP_CARD" || reply.Conversation != tc.conversation || reply.Recipient != mixinBob {
+				t.Fatalf("APP_CARD envelope = %+v", reply)
+			}
+			parsedID, err := uuid.Parse(reply.MessageID)
+			if err != nil || parsedID == uuid.Nil || reply.MessageID == msgID {
+				t.Fatalf("APP_CARD message_id = %q, err = %v", reply.MessageID, err)
+			}
+			var card map[string]string
+			if err := json.Unmarshal([]byte(reply.Text), &card); err != nil {
+				t.Fatalf("unmarshal APP_CARD %q: %v", reply.Text, err)
+			}
+			if card["app_id"] != customAppID ||
+				card["title"] != "Morph Bot" ||
+				card["icon_url"] != botIconURL ||
+				card["description"] != "Open this bot and send your message again." ||
+				card["action"] != "mixin://apps/"+customAppID {
+				t.Fatalf("card[%d] = %+v", i, card)
+			}
+
+			// Redelivering the exact same message_id produces the exact same deterministic APP_CARD message_id.
+			if i == 0 {
+				m.mu.Lock()
+				delete(m.acked, msgID)
+				beforeRedeliver := len(m.posted)
+				view := map[string]any{
+					"type": "message", "conversation_id": tc.conversation, "user_id": mixinBob, "message_id": msgID,
+					"category": tc.category, "data_base64": "%%%not-valid-base64%%%", "status": "SENT", "source": "CREATE_MESSAGE",
+				}
+				m.pending = append(m.pending, view)
+				m.mu.Unlock()
+				m.writeFrame(map[string]any{"id": msgID, "action": "CREATE_MESSAGE", "data": view})
+				h.acked(msgID)
+
+				m.mu.Lock()
+				redelivered := append([]mixinPosted(nil), m.posted[beforeRedeliver:]...)
+				m.mu.Unlock()
+				if len(redelivered) != 1 || redelivered[0].MessageID != reply.MessageID {
+					t.Fatalf("redelivered APP_CARD = %+v, want message_id %q", redelivered, reply.MessageID)
+				}
+			}
+		})
+	}
+
+	if len(h.llm.seen) != 0 {
+		t.Fatalf("plain messages reached LLM: %v", h.llm.seen)
+	}
+	if convReads := m.requestsOf("GET /conversations/"); len(convReads) != 0 {
+		t.Fatalf("plain messages loaded conversations: %v", convReads)
+	}
+	if attReads := m.requestsOf("GET /attachments/"); len(attReads) != 0 {
+		t.Fatalf("plain messages loaded attachments: %v", attReads)
+	}
+	if stickerReads := m.requestsOf("GET /stickers/"); len(stickerReads) != 0 {
+		t.Fatalf("plain messages loaded stickers: %v", stickerReads)
+	}
+}
+
+func TestMixinPluginPlainIgnoresBotsSelfAndReceipts(t *testing.T) {
+	const peerBot = "44444444-4444-4444-8444-444444444444"
+	const legacyPeerBot = "55555555-5555-4555-8555-555555555555"
+	m := newMixinMock(t)
+	m.users[peerBot] = &mixinUser{identity: "7000901", name: "Peer Bot", isBot: true}
+	m.users[legacyPeerBot] = &mixinUser{identity: "7000902", name: "Legacy Bot", legacyBot: true}
+	h := startMixinWithMock(t, m, nil)
+	dmBob := m.direct(mixinBob)
+
+	botMsg := m.plain(dmBob, peerBot, "TEXT", []byte("bot plain"), nil)
+	legacyBotMsg := m.plain(dmBob, legacyPeerBot, "TEXT", []byte("legacy bot plain"), nil)
+	selfMsg := m.plain(dmBob, mixinBotID, "TEXT", []byte("self plain"), nil)
+	receiptMsg := m.plain(dmBob, mixinBob, "TEXT", []byte("receipt plain"), map[string]any{"source": "ACKNOWLEDGE_MESSAGE_RECEIPT"})
+	missingSenderMsg := m.plain(dmBob, "", "TEXT", []byte("missing sender"), nil)
+	invalidSenderMsg := m.plain(dmBob, "not-a-uuid", "TEXT", []byte("invalid sender"), nil)
+	missingConvMsg := m.plain("", mixinBob, "TEXT", []byte("missing conversation"), nil)
+	appCardMsg := m.push(dmBob, mixinBob, "APP_CARD", "e30", nil)
+
+	for _, id := range []string{botMsg, legacyBotMsg, selfMsg, receiptMsg, missingSenderMsg, invalidSenderMsg, missingConvMsg, appCardMsg} {
+		h.acked(id)
+	}
+
+	// Push an encrypted message afterward and wait for its reply so we know all prior frames finished.
+	dmAlice := m.direct(mixinAlice)
+	fence := m.sealed(dmAlice, mixinAlice, "TEXT", []byte("fence tag:one"), nil)
+	h.reply(dmAlice, "mixin reply tag:one")
+	h.acked(fence)
+
+	m.mu.Lock()
+	var plainPosts []mixinPosted
+	for _, p := range m.posted {
+		if p.Path == "/messages" {
+			plainPosts = append(plainPosts, p)
+		}
+	}
+	m.mu.Unlock()
+	if len(plainPosts) != 0 {
+		t.Fatalf("unexpected POST /messages for ignored frames: %+v", plainPosts)
+	}
+	if len(m.requestsOf("GET /users/"+peerBot)) != 1 || len(m.requestsOf("GET /users/"+legacyPeerBot)) != 1 {
+		t.Fatalf("expected one strict profile read per bot sender: requests=%v", m.requests)
+	}
+	if len(m.requestsOf("GET /users/"+mixinBob)) != 0 || len(m.requestsOf("GET /users/"+mixinBotID)) != 0 {
+		t.Fatalf("unexpected profile reads for self/receipt/non-plain frames: %v", m.requests)
+	}
+	if len(h.llm.seen) != 1 {
+		t.Fatalf("LLM saw %d messages, want 1 (only encrypted fence): %v", len(h.llm.seen), h.llm.seen)
+	}
+}
+
+func TestMixinPluginPlainRetriesWithoutAckOnFailure(t *testing.T) {
+	t.Run("transient user read failure does not guess sender kind", func(t *testing.T) {
+		const peerBot = "44444444-4444-4444-8444-444444444444"
+		m := newMixinMock(t)
+		m.users[peerBot] = &mixinUser{identity: "7000901", name: "Peer Bot", isBot: true}
+		h := startMixinWithMock(t, m, nil)
+		dmBob := m.direct(mixinBob)
+
+		// First: a bot sends PLAIN_TEXT while GET /users is failing. It must not fall back to
+		// isBot=false or ACK; once GET /users recovers on reconnect, it sees isBot=true and sends no card.
+		m.mu.Lock()
+		m.failAllReadUsers = true
+		startConns := m.connections
+		m.mu.Unlock()
+		botPlainID := m.plain(dmBob, peerBot, "TEXT", []byte("bot plain during outage"), nil)
+		h.wait("Blaze reconnect after bot profile read failure", func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.connections >= startConns+1
+		})
+		if ack := m.ackOf(botPlainID); ack != "" {
+			t.Fatalf("bot plain message was acknowledged while profile read failed: %q", ack)
+		}
+		m.mu.Lock()
+		m.failAllReadUsers = false
+		m.mu.Unlock()
+		h.acked(botPlainID)
+		m.mu.Lock()
+		botCards := len(m.posted)
+		m.mu.Unlock()
+		if botCards != 0 {
+			t.Fatalf("bot sender received APP_CARD after transient profile error: %+v", m.posted)
+		}
+
+		// Second: a human sends PLAIN_TEXT while GET /users is failing. It stays unacknowledged
+		// across reconnect until GET /users recovers, then sends the APP_CARD and ACKs.
+		m.mu.Lock()
+		m.failAllReadUsers = true
+		beforeConns := m.connections
+		m.mu.Unlock()
+		humanPlainID := m.plain(dmBob, mixinBob, "TEXT", []byte("human plain during outage"), nil)
+		h.wait("Blaze reconnect after human profile read failure", func() bool {
+			reads := len(m.requestsOf("GET /users/" + mixinBob))
+			m.mu.Lock()
+			conns := m.connections
+			m.mu.Unlock()
+			return reads >= 1 && conns >= beforeConns+1
+		})
+		if ack := m.ackOf(humanPlainID); ack != "" {
+			t.Fatalf("plain message was acknowledged despite profile failure: %q", ack)
+		}
+		m.mu.Lock()
+		m.failAllReadUsers = false
+		m.mu.Unlock()
+		card := h.reply(dmBob, "mixin://apps/"+mixinBotID)
+		if card.Category != "APP_CARD" || card.Recipient != mixinBob {
+			t.Fatalf("APP_CARD after profile recovery = %+v", card)
+		}
+		h.acked(humanPlainID)
+	})
+
+	t.Run("missing or mismatched profile user_id stays unacknowledged until valid", func(t *testing.T) {
+		const lateUser = "66666666-6666-4666-8666-666666666666"
+		m := newMixinMock(t)
+		h := startMixinWithMock(t, m, nil)
+		dmLate := m.direct(lateUser)
+
+		// Stage 1: user is missing (404).
+		msgID := m.plain(dmLate, lateUser, "TEXT", []byte("before profile exists"), nil)
+		h.wait("Blaze reconnect after missing profile", func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.connections >= 2
+		})
+		if ack := m.ackOf(msgID); ack != "" {
+			t.Fatalf("acknowledged missing-profile plain message: %q", ack)
+		}
+
+		// Stage 2: profile returns wrong user_id.
+		m.mu.Lock()
+		m.users[lateUser] = &mixinUser{identity: "7000906", name: "Late User", overrideUserID: mixinBotID}
+		connsAfterMissing := m.connections
+		m.mu.Unlock()
+		h.wait("Blaze reconnect after mismatched profile user_id", func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.connections >= connsAfterMissing+1
+		})
+		m.mu.Lock()
+		postedWhileBad := len(m.posted)
+		m.mu.Unlock()
+		if ack := m.ackOf(msgID); ack != "" || postedWhileBad != 0 {
+			t.Fatalf("mismatched profile ack=%q posted=%d", ack, postedWhileBad)
+		}
+
+		// Stage 3: profile returns matching user_id -> redelivery sends APP_CARD and ACKs.
+		m.mu.Lock()
+		m.users[lateUser].overrideUserID = ""
+		m.mu.Unlock()
+		card := h.reply(dmLate, "mixin://apps/"+mixinBotID)
+		if card.Category != "APP_CARD" || card.Recipient != lateUser {
+			t.Fatalf("APP_CARD after profile recovery = %+v", card)
+		}
+		h.acked(msgID)
+	})
+
+	for _, tc := range []struct {
+		label     string
+		botName   string
+		wantTitle string
+	}{
+		{label: "empty bot name defaults to Morph", botName: "", wantTitle: "Morph"},
+		{label: "long unicode bot name truncates to 36 code points", botName: strings.Repeat("猫", 50), wantTitle: strings.Repeat("猫", 36)},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			m := newMixinMock(t)
+			m.botNameSet = true
+			m.botName = tc.botName
+			h := startMixinWithMock(t, m, nil)
+			dmBob := m.direct(mixinBob)
+
+			// Keep POST /messages failing across all 4 SEND_ATTEMPTS of mixinSend so postPlain throws
+			// and Blaze reconnects without acknowledging; only release the gate after verifying no ACK.
+			m.mu.Lock()
+			m.failAllSends = true
+			m.mu.Unlock()
+			msgID := m.plain(dmBob, mixinBob, "TEXT", []byte("retry card send"), nil)
+			h.wait("4 failed POST /messages attempts and Blaze reconnect", func() bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				return len(m.messageAttempts) >= 4 && m.connections >= 2
+			})
+			if ack := m.ackOf(msgID); ack != "" {
+				t.Fatalf("plain message was acknowledged when APP_CARD send failed: %q", ack)
+			}
+			m.mu.Lock()
+			m.failAllSends = false
+			m.mu.Unlock()
+
+			card := h.reply(dmBob, "mixin://apps/"+mixinBotID)
+			h.acked(msgID)
+
+			m.mu.Lock()
+			attempts := append([]mixinPosted(nil), m.messageAttempts...)
+			m.mu.Unlock()
+			if len(attempts) < 5 {
+				t.Fatalf("attempts = %d, want >= 5 (4 failed + 1 redelivered)", len(attempts))
+			}
+			for idx, attempt := range attempts {
+				if attempt.MessageID != card.MessageID {
+					t.Fatalf("attempt[%d] message_id = %q, want %q", idx, attempt.MessageID, card.MessageID)
+				}
+			}
+			var payload map[string]string
+			if err := json.Unmarshal([]byte(card.Text), &payload); err != nil {
+				t.Fatalf("card JSON: %v", err)
+			}
+			title := payload["title"]
+			if title != tc.wantTitle || !utf8.ValidString(title) || utf8.RuneCountInString(title) < 1 || utf8.RuneCountInString(title) > 36 {
+				t.Fatalf("card title = %q (%d runes), want %q", title, utf8.RuneCountInString(title), tc.wantTitle)
+			}
+		})
+	}
+}
+
+func TestMixinPluginRejectsOutboundWithoutValidEncryptedSessions(t *testing.T) {
+	const malformedUser = "99999999-9999-4999-8999-111111111111"
+	m := newMixinMock(t)
+	validKey, err := mixinDevice(t, malformedUser, 0xe1).SessionPublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.users[malformedUser] = &mixinUser{
+		identity: "7000999",
+		name:     "Malformed",
+		rawSessions: []mixinapi.Session{
+			{UserID: malformedUser, SessionID: "e1000000-0000-4000-8000-111111111111", PublicKey: ""},
+			{UserID: malformedUser, SessionID: "e2000000-0000-4000-8000-111111111111", PublicKey: "AAAA"},
+			{UserID: malformedUser, SessionID: "e3000000-0000-4000-8000-111111111111", PublicKey: "!@#$" + validKey},
+		},
+	}
+	h := startMixinWithMock(t, m, nil)
+	ctx := context.Background()
+
+	// Proactive send to a recipient whose sessions all have malformed public_key values errors.
+	err = livesend.Send(ctx, "mixin", "mixin:user:"+malformedUser, "should fail")
+	if err == nil || !strings.Contains(err.Error(), "no mixin sessions found for recipient "+malformedUser) {
+		t.Fatalf("send to malformed-session user = %v, want no mixin sessions error", err)
+	}
+
+	// Proactive file upload/send to a recipient with zero sessions errors instead of posting PLAIN_DATA.
+	note := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(note, []byte("top secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = livesend.SendFile(ctx, "mixin", "mixin:user:"+mixinBob, note, "secret.txt", "caption")
+	if err == nil || !strings.Contains(err.Error(), "no mixin sessions found for recipient "+mixinBob) {
+		t.Fatalf("send file to no-session user = %v, want no mixin sessions error", err)
+	}
+
+	// Reply to an inbound ENCRYPTED_TEXT when the sender's device sessions disappear before the
+	// reply is sealed also fails instead of downgrading to PLAIN_TEXT on /messages.
+	dmCarol := m.direct(mixinCarol)
+	inbound := m.sealed(dmCarol, mixinCarol, "TEXT", []byte("vanishing session tag:one"), nil)
+	m.mu.Lock()
+	m.users[mixinCarol].devices = nil
+	m.mu.Unlock()
+	h.acked(inbound)
+	h.wait("reply session fetch for Carol", func() bool {
+		return len(m.requestsOf("POST /sessions/fetch")) >= 3
+	})
+
+	// And when cached sessions go stale (FAILED with empty sessions on reseal), sending also errors
+	// instead of downgrading to PLAIN_* on the retry attempt.
+	dmAlice := m.direct(mixinAlice)
+	if err := livesend.Send(ctx, "mixin", "mixin:user:"+mixinAlice, "warm cache"); err != nil {
+		t.Fatalf("warm cache send: %v", err)
+	}
+	h.reply(dmAlice, "warm cache")
+	m.mu.Lock()
+	m.users[mixinAlice].devices = nil
+	m.mu.Unlock()
+	err = livesend.Send(ctx, "mixin", "mixin:user:"+mixinAlice, "after devices removed")
+	if err == nil || !strings.Contains(err.Error(), "no mixin sessions found for recipient "+mixinAlice) {
+		t.Fatalf("send after FAILED with zero sessions = %v, want no mixin sessions error", err)
+	}
+
+	m.mu.Lock()
+	posted := append([]mixinPosted(nil), m.posted...)
+	m.mu.Unlock()
+	for _, p := range posted {
+		if p.Path == "/messages" || strings.HasPrefix(p.Category, "PLAIN_") {
+			t.Fatalf("unexpected plaintext post: %+v", p)
+		}
 	}
 }

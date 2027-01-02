@@ -28,7 +28,7 @@ const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 const X25519_BASEPOINT = "CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 // Who the bot is, from GET /me.
-const bot = { userId: "", identityNumber: "", name: "" };
+const bot = { userId: "", appId: "", identityNumber: "", name: "", avatarUrl: "" };
 // The keystore in use, parsed once for each value of the setting.
 const keystore = { raw: null, value: null };
 // Profiles of senders, by user UUID, and user UUIDs by Mixin ID.
@@ -39,8 +39,6 @@ const conversations = new Map();
 const conversationGenerations = new Map();
 // Device sessions of recipients, by user UUID.
 const sessions = new Map();
-// Conversations whose last message came unencrypted: they are answered unencrypted.
-const plainChats = new Set();
 // Who each direct conversation is with, learnt from the messages that came in it: who to write
 // to when Mixin cannot be asked about the conversation.
 const directWith = new Map();
@@ -464,7 +462,7 @@ function keepSessions(list, onlyUser) {
     const userId = uuidOf(session && session.user_id) || onlyUser || "";
     const sessionId = uuidOf(session && session.session_id);
     const publicKey = session && session.public_key ? String(session.public_key).trim() : "";
-    if (!userId || !sessionId || fromBase64(publicKey).length !== 32) continue;
+    if (!userId || !sessionId || !/^[A-Za-z0-9+/_-]+=*$/.test(publicKey) || fromBase64(publicKey).length !== 32) continue;
     if (!byUser.has(userId)) byUser.set(userId, []);
     byUser.get(userId).push({ session_id: sessionId, public_key: publicKey });
   }
@@ -491,12 +489,17 @@ async function recipientSessions(host, recipientIds) {
 
 function readUser(data) {
   const user = data || {};
+  const nestedAppId = user.app && user.app.app_id !== undefined && user.app.app_id !== null ? String(user.app.app_id).trim() : "";
+  const topAppId = user.app_id !== undefined && user.app_id !== null ? String(user.app_id).trim() : "";
+  const appId = nestedAppId || topAppId;
   return {
     userId: uuidOf(user.user_id),
     identityNumber: user.identity_number ? String(user.identity_number).trim() : "",
     name: user.full_name ? String(user.full_name).trim() : "",
+    avatarUrl: user.avatar_url ? String(user.avatar_url).trim() : "",
+    appId,
     // Another bot has an app.
-    isBot: Boolean((user.app && user.app.app_id) || user.app_id),
+    isBot: Boolean(appId),
   };
 }
 
@@ -690,14 +693,9 @@ async function postPlain(host, messages) {
   for (const batch of batches(messages)) await mixinSend(host, "/messages", batch);
 }
 
-function plainCategory(category) {
-  return category.replace(/^ENCRYPTED_/, "PLAIN_");
-}
-
 // Sends messages that each name their recipient, sealed for the recipient's sessions. Mixin
 // answers FAILED for a message whose sessions are not the recipient's any more, with the ones
-// they have now: those are sealed again, once. A recipient without sessions (a client that does
-// not encrypt) is sent the message as it is.
+// they have now: those are sealed again, once.
 async function postEncrypted(host, messages) {
   let pending = messages;
   for (let attempt = 0; pending.length > 0; attempt++) {
@@ -705,12 +703,10 @@ async function postEncrypted(host, messages) {
     for (const message of pending) if (!recipients.includes(message.recipient_id)) recipients.push(message.recipient_id);
     const byUser = await recipientSessions(host, recipients);
     const sealed = [];
-    const open = [];
     for (const message of pending) {
       const list = byUser.get(message.recipient_id) || [];
       if (list.length === 0) {
-        open.push({ ...message, category: plainCategory(message.category) });
-        continue;
+        throw new Error(`no mixin sessions found for recipient ${message.recipient_id}`);
       }
       sealed.push({
         ...message,
@@ -719,7 +715,6 @@ async function postEncrypted(host, messages) {
         recipient_sessions: list.map((session) => ({ session_id: session.session_id })),
       });
     }
-    if (open.length > 0) await postPlain(host, open);
     const failed = [];
     for (const batch of batches(sealed)) {
       const responses = await mixinSend(host, "/encrypted_messages", batch);
@@ -743,8 +738,8 @@ async function postEncrypted(host, messages) {
 }
 
 // Sends one message to a conversation: encrypted, a copy for each of the others in it, unless the
-// conversation writes unencrypted or the category is one Mixin never encrypts (APP_*).
-// `data` is the message's content as bytes. Returns the message's ID.
+// category is one Mixin never encrypts (APP_*). `data` is the message's content as bytes. Returns
+// the message's ID.
 async function sendMessage(host, dest, kind, data, quoteId) {
   const messageId = randomUUID(host);
   const base = {
@@ -754,13 +749,13 @@ async function sendMessage(host, dest, kind, data, quoteId) {
     data_base64: toBase64URL(data),
   };
   if (quoteId) base.quote_message_id = quoteId;
-  const neverSealed = kind.startsWith("APP_");
-  if (neverSealed || plainChats.has(dest.conversationId) || dest.recipients.length === 0) {
-    if (!neverSealed) base.category = `PLAIN_${kind}`;
-    // An unencrypted message goes to the conversation as one; in a direct one it names the person.
+  if (kind.startsWith("APP_")) {
     if (dest.recipients.length === 1) base.recipient_id = dest.recipients[0];
     await postPlain(host, [base]);
   } else {
+    if (dest.recipients.length === 0) {
+      throw new Error(`no mixin recipients found for conversation ${dest.conversationId}`);
+    }
     await postEncrypted(
       host,
       dest.recipients.map((recipientId) => ({
@@ -777,6 +772,11 @@ async function sendMessage(host, dest, kind, data, quoteId) {
 
 function sendTextTo(host, dest, text, quoteId) {
   return sendMessage(host, dest, "TEXT", utf8Encode(String(text || "")), uuidOf(quoteId));
+}
+
+function truncateCodePoints(text, max) {
+  const chars = Array.from(String(text || "").trim());
+  return chars.length <= max ? chars.join("") : chars.slice(0, max).join("");
 }
 
 function splitText(text, limit) {
@@ -846,7 +846,7 @@ function attachmentName(payload, fallback, mimeType) {
   return name;
 }
 
-// What a message says and carries, by its category without PLAIN_ or ENCRYPTED_. `data` is its
+// What a message says and carries, by its category without ENCRYPTED_. `data` is its
 // content as bytes. A kind that cannot be read is `unsupported`.
 function readContent(kind, data) {
   if (kind === "TEXT" || kind === "POST") return { text: utf8Decode(data).trim(), media: [] };
@@ -919,6 +919,50 @@ async function acknowledge(host, messageId) {
   }
 }
 
+// Guides a human PLAIN_* sender with an APP_CARD that opens the bot to initialize an encrypted
+// session, without reading the message's body, conversation or attachments. Throws when the
+// sender's profile cannot be verified or the card cannot be sent, so Blaze leaves the message
+// unacknowledged and redelivers it.
+async function handlePlainMessage(host, view, category, conversationId, senderId, messageId) {
+  if (!category.startsWith("PLAIN_")) return false;
+  const cleanMessageId = uuidOf(messageId);
+  if (
+    !conversationId ||
+    !senderId ||
+    !cleanMessageId ||
+    senderId === bot.userId ||
+    String(view.source || "").trim() === "ACKNOWLEDGE_MESSAGE_RECEIPT"
+  ) {
+    return true;
+  }
+  // Never use userProfile()'s fallback cache: a transient error must not turn a bot into a human.
+  const sender = readUser(await mixinApi(host, "GET", `/users/${senderId}`));
+  if (sender.userId !== senderId) {
+    throw new Error("mixin sender profile does not match sender");
+  }
+  if (sender.isBot) return true;
+  const appId = bot.appId || bot.userId;
+  const title = truncateCodePoints(bot.name, 36) || "Morph";
+  const card = {
+    app_id: appId,
+    title,
+    icon_url: bot.avatarUrl || "",
+    description: "Open this bot and send your message again.",
+    action: `mixin://apps/${appId}`,
+  };
+  const replyId = md5UUID(host, `mixin:plain-app-card:${bot.userId}:${cleanMessageId}`);
+  await postPlain(host, [
+    {
+      conversation_id: conversationId,
+      recipient_id: senderId,
+      message_id: replyId,
+      category: "APP_CARD",
+      data_base64: toBase64URL(utf8Encode(JSON.stringify(card))),
+    },
+  ]);
+  return true;
+}
+
 // One message of a conversation, in its turn.
 async function handleMessage(host, view) {
   const conversationId = uuidOf(view.conversation_id);
@@ -931,30 +975,24 @@ async function handleMessage(host, view) {
     if (conversationId) forgetConversation(conversationId);
     return;
   }
+  if (await handlePlainMessage(host, view, category, conversationId, senderId, messageId)) return;
   if (!conversationId || !senderId || senderId === bot.userId) return;
-  const plain = category.startsWith("PLAIN_");
-  if (!plain && !category.startsWith("ENCRYPTED_")) return;
+  if (!category.startsWith("ENCRYPTED_")) return;
 
   let data;
-  if (plain) {
-    data = fromBase64(view.data_base64 || view.data);
-  } else {
-    try {
-      data = fromBase64(openEnvelope(host, view.data_base64 || view.data));
-    } catch (err) {
-      console.warn(`mixin message ${messageId} in ${conversationId} could not be decrypted:`, errorText(err));
-      return;
-    }
+  try {
+    data = fromBase64(openEnvelope(host, view.data_base64 || view.data));
+  } catch (err) {
+    console.warn(`mixin message ${messageId} in ${conversationId} could not be decrypted:`, errorText(err));
+    return;
   }
-  const kind = category.replace(/^(PLAIN|ENCRYPTED)_/, "");
+  const kind = category.slice("ENCRYPTED_".length);
   const content = readContent(kind, data);
 
   // /id says what a conversation's ID is, so that it can be allowed: it is answered anywhere.
   const isIdCommand = /^\/id(@\S+)?$/i.test(stripMentions(content.text, bot.identityNumber));
   if (!conversationAllowed(host, conversationId) && !isIdCommand) return;
 
-  if (plain) plainChats.add(conversationId);
-  else plainChats.delete(conversationId);
   if (uniqueConversationId(host, bot.userId, senderId) === conversationId) directWith.set(conversationId, senderId);
 
   const user = await userProfile(host, senderId);
@@ -1019,12 +1057,25 @@ function dispatch(host, envelope) {
   // A message that is still being handled was listed again by a new connection.
   if (inFlight.has(messageId)) return;
   inFlight.add(messageId);
+  const conn = connection;
   enqueue(uuidOf(view.conversation_id) || messageId, async () => {
+    if (conn && conn.closed) {
+      inFlight.delete(messageId);
+      return;
+    }
     try {
       await handleMessage(host, view);
-    } finally {
-      await acknowledge(host, messageId);
+    } catch (err) {
+      inFlight.delete(messageId);
+      console.warn(`mixin message ${messageId} failed; reconnecting without acknowledging:`, errorText(err));
+      if (conn && !conn.closed) {
+        conn.closed = true;
+        if (connection === conn) connection = null;
+        await conn.ws.close(1000, "reconnect").catch(() => {});
+      }
+      return;
     }
+    await acknowledge(host, messageId);
   });
 }
 
@@ -1099,8 +1150,10 @@ const channel = {
       throw err;
     }
     bot.userId = me.userId || creds.clientId;
+    bot.appId = me.appId || creds.clientId || bot.userId;
     bot.identityNumber = me.identityNumber;
     bot.name = me.name;
+    bot.avatarUrl = me.avatarUrl || "";
     await loadSent(host);
 
     const blazeUrl = configText(host, "blaze_url") || DEFAULT_BLAZE_URL;
