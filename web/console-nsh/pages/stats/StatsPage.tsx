@@ -116,8 +116,8 @@ export function StatsPage() {
       actions={
         // One toolbar pill, as the chat page has at its top right.
         <ToolbarPill testID="stats-toolbar">
-          {/* What the models cost: the Models page. */}
-          <ToolbarPillButton icon="PhCube" label={t("models_open")} onPress={() => void navigate(endpointRoutePath(endpointState.selectedRef, "/models"))} testID="stats-open-models" />
+          {/* What the models cost: the built-in Models plugin Canvas. */}
+          <ToolbarPillButton icon="PhCube" label={t("models_open")} onPress={() => void navigate(endpointRoutePath(endpointState.selectedRef, "/plugins/models"))} testID="stats-open-models" />
           <CoderQuotaButton />
         </ToolbarPill>
       } error={err()} memory={memory} testID="stats-page">

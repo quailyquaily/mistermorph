@@ -200,8 +200,12 @@ type Plugin struct {
 	ToolsProblem string
 	// Service is the managed background JS service module a native manifest declares
 	// (service_spec.go); ServiceProblem says why a malformed `service` block was left out.
-	Service         *ServiceSpec
-	ServiceProblem  string
+	Service        *ServiceSpec
+	ServiceProblem string
+	// Reader is the embedded JS web-reader module a native manifest declares (reader_spec.go);
+	// ReaderProblem says why a malformed `reader` block was left out.
+	Reader          *ReaderSpec
+	ReaderProblem   string
 	store           *Store
 	localDir        bool
 	configHookEnv   map[string]string
@@ -269,6 +273,8 @@ type manifest struct {
 	Tools json.RawMessage `json:"tools"`
 	// Service is read from a native manifest only.
 	Service json.RawMessage `json:"service"`
+	// Reader is read from a native manifest only.
+	Reader json.RawMessage `json:"reader"`
 	// Capabilities is read from a native manifest only.
 	Capabilities json.RawMessage `json:"capabilities"`
 	// Env is read from a native manifest only.
@@ -726,6 +732,15 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 			p.ServiceProblem = err.Error()
 		} else {
 			p.Service = svcSpec
+		}
+	}
+	if m.native && len(m.Reader) > 0 && strings.TrimSpace(string(m.Reader)) != "null" {
+		readerSpec, sources, err := parseManifestReader(root, m.file, m.Reader, files, hasFiles)
+		p.sources = append(p.sources, sources...)
+		if err != nil {
+			p.ReaderProblem = err.Error()
+		} else {
+			p.Reader = readerSpec
 		}
 	}
 	p.readAgents(m)

@@ -117,12 +117,13 @@ func TestManifestSchemaMatchesTheLoader(t *testing.T) {
 		{"hook handler", sortedKeysOf(schemaAt(t, schema, "$defs", "hookGroups", "items", "properties", "hooks", "items", "properties")), []string{"async", "command", "entry", "export", "input", "server", "timeout", "tool", "type"}},
 		{"hook handler type", schemaEnum(t, schema, "$defs", "hookGroups", "items", "properties", "hooks", "items", "properties", "type"), []string{"command", HookTypeJS, HookTypeMCPTool}},
 		{"config type", schemaEnum(t, schema, "$defs", "configField", "properties", "type"), []string{ConfigTypeString, ConfigTypeText, ConfigTypeNumber, ConfigTypeBoolean, ConfigTypeSelect, ConfigTypePath, ConfigTypeSecret}},
-		{"capability", schemaEnum(t, schema, "properties", "capabilities", "items"), []string{CapabilityOrchestration, CapabilityVoice, CapabilityWorkspace}},
+		{"capability", schemaEnum(t, schema, "properties", "capabilities", "items"), []string{CapabilityImage, CapabilityModels, CapabilityOrchestration, CapabilityVoice, CapabilityWorkspace}},
 		{"mcp server", sortedKeysOf(schemaAt(t, schema, "$defs", "mcpServer", "properties")), []string{"type", "command", "args", "env", "url", "headers", "description", "on_demand", "allowed_tools"}},
 		{"memory", sortedKeysOf(schemaAt(t, schema, "$defs", "memory", "properties")), jsonFields(reflect.TypeOf(MemorySpec{}))},
 		{"memory audience", schemaEnum(t, schema, "$defs", "memory", "properties", "audiences", "items"), sortedKeysOf(boolsAsAny(memoryAudienceKinds))},
 		{"tools", sortedKeysOf(schemaAt(t, schema, "$defs", "tools", "properties")), jsonFields(reflect.TypeOf(ToolsSpec{}))},
 		{"service", sortedKeysOf(schemaAt(t, schema, "$defs", "service", "properties")), jsonFields(reflect.TypeOf(ServiceSpec{}))},
+		{"reader", sortedKeysOf(schemaAt(t, schema, "$defs", "reader", "properties")), jsonFields(reflect.TypeOf(ReaderSpec{}))},
 		{"channel capability", schemaEnum(t, schema, "$defs", "channel", "properties", "capabilities", "items"), sortedKeysOf(boolsAsAny(validChannelCapabilities))},
 		{"channel login", sortedKeysOf(schemaAt(t, schema, "$defs", "channel", "properties", "login", "properties")), jsonFields(reflect.TypeOf(ChannelLoginSpec{}))},
 		{"channel login mode", schemaEnum(t, schema, "$defs", "channel", "properties", "login", "properties", "mode"), []string{ChannelLoginModeQR, ChannelLoginModeCode}},
@@ -221,6 +222,8 @@ func TestManifestSchemaTakesTheRepositorysPlugins(t *testing.T) {
 		"a tools block that is not a module": `{"tools":{"entry":"tools.py"}}`,
 		"a service without an entry":         `{"service":{}}`,
 		"a service that is not a module":     `{"service":{"entry":"service.sh"}}`,
+		"a reader without an entry":          `{"reader":{}}`,
+		"a reader that is not a module":      `{"reader":{"entry":"reader.py"}}`,
 		"a canvas action with command+entry": `{"canvas":{"entry":"index.html","actions":[{"name":"pin","command":"echo 1","entry":"pin.js"}]}}`,
 		"a canvas action export sans entry":  `{"canvas":{"entry":"index.html","actions":[{"name":"pin","export":"onPin"}]}}`,
 		"an svg logo":                        `{"logo":"logo.svg"}`,
@@ -274,6 +277,7 @@ func TestManifestExampleLoads(t *testing.T) {
 		"memory.js":                  "export function search(host, req) { return []; }\n",
 		"tools.js":                   "export const tools = [{ name: \"find_note\", description: \"Finds a note.\" }];\nexport function execute(host, req) { return []; }\n",
 		"service.js":                 "export async function run(host, signal) {}\n",
+		"reader.js":                  "export function extractHTML(host, req) { return null; }\n",
 	}
 	for path, body := range files {
 		writeFile(t, filepath.Join(root, filepath.FromSlash(path)), body)
@@ -300,7 +304,7 @@ func TestManifestExampleLoads(t *testing.T) {
 		t.Errorf("tool hook = %+v", tool)
 	}
 	if len(p.Skills) != 1 || len(p.Hooks) != 2 || len(p.Agents) != 1 || len(p.MCPServers) != 1 || len(p.Jobs) != 1 ||
-		p.Canvas == nil || p.Channel == nil || p.Memory == nil || p.Tools == nil || p.Service == nil || len(p.Capabilities) != 2 || len(p.Env) != 1 {
+		p.Canvas == nil || p.Channel == nil || p.Memory == nil || p.Tools == nil || p.Service == nil || p.Reader == nil || len(p.Capabilities) != 2 || len(p.Env) != 1 {
 		t.Errorf("the example loaded as %+v", p)
 	}
 	if login := p.Channel.Login; login == nil || login.Mode != ChannelLoginModeCode || login.AccountKey != "account" || login.SecretKey != "api_key" || login.Title == "" || login.Description == "" {

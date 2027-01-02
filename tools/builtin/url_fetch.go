@@ -25,9 +25,51 @@ import (
 const (
 	defaultURLFetchMaxBytesInline   int64 = 512 * 1024
 	defaultURLFetchMaxBytesDownload int64 = 100 * 1024 * 1024
-	defuddleReaderBaseURL                 = "https://defuddle.md/"
-	jinaReaderBaseURL                     = "https://r.jina.ai/"
 )
+
+// URLFetchPrepRequest describes an outbound url_fetch request passed to an optional URLFetchReader.
+type URLFetchPrepRequest struct {
+	URL          string `json:"url"`
+	Method       string `json:"method"`
+	HasHeaders   bool   `json:"has_headers"`
+	HasUserAgent bool   `json:"has_user_agent"`
+	HasBody      bool   `json:"has_body"`
+	IsDownload   bool   `json:"is_download"`
+}
+
+// URLFetchPrep holds optional pre-fetch overrides returned by an URLFetchReader.
+type URLFetchPrep struct {
+	UserAgent        string   `json:"user_agent,omitempty"`
+	ReaderCandidates []string `json:"reader_candidates,omitempty"`
+}
+
+// URLFetchExtractRequest describes a fetched HTML document passed to an optional URLFetchReader.
+type URLFetchExtractRequest struct {
+	URL         string `json:"url"`
+	Status      int    `json:"status"`
+	ContentType string `json:"content_type"`
+	HTML        string `json:"html"`
+	MaxBytes    int    `json:"max_bytes"`
+}
+
+// URLFetchExtraction holds structured Markdown and article metadata extracted by an URLFetchReader.
+type URLFetchExtraction struct {
+	Extracted   bool   `json:"extracted"`
+	SourceType  string `json:"source_type,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Channel     string `json:"channel,omitempty"`
+	PublishedAt string `json:"published_at,omitempty"`
+	Description string `json:"description,omitempty"`
+	CoverImage  string `json:"cover_image,omitempty"`
+	Markdown    string `json:"markdown,omitempty"`
+}
+
+// URLFetchReader allows plugins (such as the built-in web-reader plugin) to customize site-specific
+// reader proxies and HTML-to-Markdown extraction while url_fetch enforces network guard, proxy, and redaction.
+type URLFetchReader interface {
+	PrepareFetch(ctx context.Context, req URLFetchPrepRequest) (URLFetchPrep, error)
+	ExtractHTML(ctx context.Context, req URLFetchExtractRequest) (URLFetchExtraction, bool, error)
+}
 
 var defaultURLFetchRedactor = guard.NewRedactor(guard.RedactionConfig{})
 
@@ -46,6 +88,7 @@ type URLFetchTool struct {
 	AllowScheme      map[string]bool
 	Auth             *URLFetchAuth
 	FileCacheDir     string
+	Reader           URLFetchReader
 
 	// requiredProxy overrides the route read from the environment (tests); see
 	// url_fetch_required_proxy.go.
@@ -356,8 +399,24 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 	if !hasUserAgent && strings.TrimSpace(t.UserAgent) != "" {
 		req.Header.Set("User-Agent", t.UserAgent)
 	}
-	if method == http.MethodGet && authProfileID == "" && !hasUserAgent && isWeChatArticleURL(u) {
-		req.Header.Set("User-Agent", weChatArticleUserAgent)
+	var readerCandidates []string
+	if authProfileID == "" && t.Reader != nil {
+		prep, prepErr := t.Reader.PrepareFetch(reqCtx, URLFetchPrepRequest{
+			URL:          u.String(),
+			Method:       method,
+			HasHeaders:   headersProvided,
+			HasUserAgent: hasUserAgent,
+			HasBody:      bodyProvided,
+			IsDownload:   downloadPath != "",
+		})
+		if prepErr == nil {
+			if !hasUserAgent && strings.TrimSpace(prep.UserAgent) != "" {
+				req.Header.Set("User-Agent", strings.TrimSpace(prep.UserAgent))
+			}
+			if method == http.MethodGet && downloadPath == "" && !bodyProvided && !headersProvided {
+				readerCandidates = prep.ReaderCandidates
+			}
+		}
 	}
 	// If caller did not provide headers at all, infer Content-Type from body type.
 	if !headersProvided && !hasContentType && inferredContentType != "" {
@@ -457,30 +516,33 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 		}
 	}
 
-	useReaders := method == http.MethodGet &&
-		authProfileID == "" &&
-		downloadPath == "" &&
-		!bodyProvided &&
-		!headersProvided &&
-		isReaderAllowlistedURL(u)
-
 	type fetchAttempt struct {
 		reader  bool
 		request *http.Request
 	}
 	attempts := []fetchAttempt{{request: req}}
-	if useReaders {
-		target := *u
-		target.Fragment = ""
-		attempts = make([]fetchAttempt, 0, 3)
-		for _, readerBaseURL := range []string{defuddleReaderBaseURL, jinaReaderBaseURL} {
-			readerURL := readerBaseURL + target.String()
+	if len(readerCandidates) > 0 {
+		attempts = make([]fetchAttempt, 0, len(readerCandidates)+1)
+		for _, candidateURL := range readerCandidates {
+			candidateURL = strings.TrimSpace(candidateURL)
+			if candidateURL == "" {
+				continue
+			}
+			parsedCandidate, parseErr := url.Parse(candidateURL)
+			if parseErr != nil || parsedCandidate.Host == "" || !t.AllowScheme[strings.ToLower(parsedCandidate.Scheme)] {
+				continue
+			}
 			if hasNetPol {
-				if reason := netPol.URLDenyReason(readerURL); reason != "" {
+				if reason := netPol.URLDenyReason(parsedCandidate.String()); reason != "" {
 					continue
 				}
 			}
-			readerReq, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, readerURL, nil)
+			if required != nil {
+				if err := required.check(parsedCandidate); err != nil {
+					continue
+				}
+			}
+			readerReq, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, parsedCandidate.String(), nil)
 			if reqErr != nil {
 				continue
 			}
@@ -602,13 +664,49 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 	}
 	fmt.Fprintf(&b, "truncated: %t\n", truncated)
 	if isHTML {
-		var article weChatArticle
-		var isArticle bool
-		if isWeChatArticleURL(u) {
-			article, isArticle = extractWeChatArticle(body, u, clampInt(maxBytes))
+		var (
+			custom    URLFetchExtraction
+			extracted bool
+		)
+		if t.Reader != nil {
+			res, ok, extErr := t.Reader.ExtractHTML(reqCtx, URLFetchExtractRequest{
+				URL:         u.String(),
+				Status:      resp.StatusCode,
+				ContentType: ct,
+				HTML:        string(bytes.ToValidUTF8(body, []byte(""))),
+				MaxBytes:    clampInt(maxBytes),
+			})
+			if extErr == nil && ok && res.Extracted && strings.TrimSpace(res.Markdown) != "" {
+				custom = res
+				extracted = true
+			}
 		}
-		if isArticle {
-			appendWeChatArticleOutput(&b, article)
+		if extracted {
+			b.WriteString("extracted: true\n")
+			if st := strings.TrimSpace(custom.SourceType); st != "" {
+				fmt.Fprintf(&b, "source_type: %s\n", st)
+			}
+			if title := strings.TrimSpace(custom.Title); title != "" {
+				fmt.Fprintf(&b, "title: %s\n", title)
+			}
+			if ch := strings.TrimSpace(custom.Channel); ch != "" {
+				fmt.Fprintf(&b, "channel: %s\n", ch)
+			}
+			if pub := strings.TrimSpace(custom.PublishedAt); pub != "" {
+				fmt.Fprintf(&b, "published_at: %s\n", pub)
+			}
+			if desc := strings.TrimSpace(custom.Description); desc != "" {
+				fmt.Fprintf(&b, "description: %s\n", desc)
+			}
+			if cover := sanitizeOutputURL(strings.TrimSpace(custom.CoverImage)); cover != "" {
+				fmt.Fprintf(&b, "cover_image: %s\n", cover)
+			}
+			b.WriteString("body_markdown:\n")
+			md := custom.Markdown
+			if limit := clampInt(maxBytes); limit > 0 && len(md) > limit {
+				md = strings.TrimSpace(string(bytes.ToValidUTF8([]byte(md[:limit]), nil)))
+			}
+			b.WriteString(md)
 		} else {
 			title, text, links := extractHTMLText(body, clampInt(maxBytes), u)
 			if strings.TrimSpace(text) != "" {
@@ -655,75 +753,6 @@ func emptyRequestBody(v any) bool {
 	}
 	text, ok := v.(string)
 	return ok && text == ""
-}
-
-func isReaderAllowlistedURL(u *url.URL) bool {
-	if u == nil || u.User != nil || !strings.EqualFold(strings.TrimSpace(u.Scheme), "https") {
-		return false
-	}
-	if port := strings.TrimSpace(u.Port()); port != "" && port != "443" {
-		return false
-	}
-
-	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
-	path := strings.ToLower(u.Path)
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-
-	switch {
-	case host == "x.com" || host == "www.x.com" || host == "twitter.com" || host == "www.twitter.com":
-		return len(parts) >= 3 && parts[0] != "" && parts[1] == "status" && parts[2] != ""
-	case host == "t.co":
-		return strings.Trim(path, "/") != ""
-	case hostMatchesDomain(host, "reddit.com"):
-		for i := 0; i+1 < len(parts); i++ {
-			if parts[i] == "comments" && parts[i+1] != "" {
-				return true
-			}
-		}
-		return false
-	case host == "redd.it":
-		return strings.Trim(path, "/") != ""
-	case host == "chatgpt.com":
-		return strings.HasPrefix(path, "/share/") && strings.TrimPrefix(path, "/share/") != ""
-	case host == "claude.ai":
-		return strings.HasPrefix(path, "/share/") && strings.TrimPrefix(path, "/share/") != ""
-	case host == "g.co":
-		return strings.HasPrefix(path, "/gemini/share/") && strings.TrimPrefix(path, "/gemini/share/") != ""
-	case host == "grok.com":
-		return strings.HasPrefix(path, "/share/") && strings.TrimPrefix(path, "/share/") != ""
-	case hostMatchesDomain(host, "linkedin.com"):
-		return (strings.HasPrefix(path, "/posts/") && strings.TrimPrefix(path, "/posts/") != "") ||
-			(strings.HasPrefix(path, "/feed/update/") && strings.TrimPrefix(path, "/feed/update/") != "")
-	case hostMatchesDomain(host, "threads.net") || hostMatchesDomain(host, "threads.com"):
-		return len(parts) >= 3 && strings.HasPrefix(parts[0], "@") && parts[1] == "post" && parts[2] != ""
-	case hostMatchesDomain(host, "youtube.com"):
-		if path == "/watch" {
-			return strings.TrimSpace(u.Query().Get("v")) != ""
-		}
-		return (strings.HasPrefix(path, "/shorts/") && strings.TrimPrefix(path, "/shorts/") != "") ||
-			(strings.HasPrefix(path, "/live/") && strings.TrimPrefix(path, "/live/") != "")
-	case host == "youtu.be":
-		return strings.Trim(path, "/") != ""
-	case hostMatchesDomain(host, "bilibili.com"):
-		return strings.HasPrefix(path, "/video/bv") && strings.TrimPrefix(path, "/video/bv") != ""
-	case host == "medium.com":
-		return len(parts) >= 2
-	case strings.HasSuffix(host, ".medium.com"):
-		return strings.Trim(path, "/") != ""
-	case host == "substack.com":
-		return (len(parts) >= 3 && strings.HasPrefix(parts[0], "@") && parts[1] == "note") ||
-			(len(parts) >= 3 && parts[0] == "home" && parts[1] == "post" && strings.HasPrefix(parts[2], "p-"))
-	case strings.HasSuffix(host, ".substack.com"):
-		return len(parts) >= 2 && parts[0] == "p"
-	default:
-		return false
-	}
-}
-
-func hostMatchesDomain(host string, domain string) bool {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
-	return host != "" && domain != "" && (host == domain || strings.HasSuffix(host, "."+domain))
 }
 
 func formatInjectedSecret(format string, secret string) (string, error) {

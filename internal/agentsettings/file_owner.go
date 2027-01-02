@@ -1326,12 +1326,6 @@ func applyAgentSettingsUpdateDocument(doc *yaml.Node, current FileSettings, valu
 		if enabled := toolEnabledUpdateValue(values.Tools.PowerShell); enabled != nil {
 			configbootstrap.SetMappingBoolPath(toolsNode, "powershell", "enabled", *enabled)
 		}
-		if enabled := toolEnabledUpdateValue(values.Tools.ImageGenerate); enabled != nil {
-			configbootstrap.SetMappingBoolPath(toolsNode, "image_generate", "enabled", *enabled)
-		}
-		if enabled := toolEnabledUpdateValue(values.Tools.ImageEdit); enabled != nil {
-			configbootstrap.SetMappingBoolPath(toolsNode, "image_edit", "enabled", *enabled)
-		}
 		if values.Tools.AgentNameSet != nil {
 			set, err := normalizeAgentNameSetUpdate(*values.Tools.AgentNameSet)
 			if err != nil {
@@ -3054,8 +3048,6 @@ func readAgentSettingsFromReader(r interface {
 			WebSearch:        ToolEnabledPayload{Enabled: r.GetBool("tools.web_search.enabled")},
 			Bash:             ToolEnabledPayload{Enabled: r.GetBool("tools.bash.enabled")},
 			PowerShell:       ToolEnabledPayload{Enabled: r.GetBool("tools.powershell.enabled")},
-			ImageGenerate:    ToolEnabledPayload{Enabled: r.GetBool("tools.image_generate.enabled")},
-			ImageEdit:        ToolEnabledPayload{Enabled: r.GetBool("tools.image_edit.enabled")},
 			AgentNameSet:     agent.NormalizeWorkerNameSet(r.GetString(agentNameSetConfigPath)),
 			AgentRoleSet:     strings.TrimSpace(r.GetString(rolesets.WorkerConfigKey)),
 		},

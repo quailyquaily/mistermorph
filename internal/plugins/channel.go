@@ -93,26 +93,14 @@ var validChannelCapabilities = map[string]bool{
 	ChannelCapWebhook:   true,
 }
 
-// reservedBuiltInChannelIDs are the channels the host runs itself. No plugin a person installs
-// may declare one. "wecom" is declared by the built-in channel-wecom plugin alone, which is the
-// WeCom host's transport (hostManagedChannelIDs).
+// reservedBuiltInChannelIDs are the channels the host runs itself. No plugin may declare one.
 var reservedBuiltInChannelIDs = map[string]bool{
 	"console":   true,
-	"wecom":     true,
 	"agentlink": true,
 }
 
-// hostManagedChannelIDs are the reserved channels a built-in plugin provides the transport of.
-// Such a channel is run by its own host (internal/wecom for "wecom"), which decides who is
-// served; the generic plugin channel runtime never runs it.
-var hostManagedChannelIDs = map[string]bool{
-	"wecom": true,
-}
-
 var reservedBuiltInProtocols = map[string]bool{
-	"wecom":      true,
-	"wecom_user": true,
-	"mm":         true,
+	"mm": true,
 }
 
 // ValidChannelID reports whether id is a valid non-reserved plugin channel identifier.
@@ -134,11 +122,7 @@ type ChannelSpec struct {
 	MaxFileBytes        int64    `json:"max_file_bytes,omitempty"`
 	StreamMinIntervalMS int      `json:"stream_min_interval_ms,omitempty"`
 	GroupTriggerDefault string   `json:"group_trigger_default,omitempty"`
-	// HostManaged says the channel is run by a host of its own (WeCom's), which the plugin is only
-	// the transport of: the generic plugin channel runtime refuses it, it has no settings of its
-	// own, and Settings shows the host's entry for it and no other.
-	HostManaged  bool     `json:"-"`
-	Capabilities []string `json:"capabilities,omitempty"`
+	Capabilities        []string `json:"capabilities,omitempty"`
 	// Login says the channel is signed in to interactively (channel_login.go); nil when it is not.
 	Login *ChannelLoginSpec `json:"login,omitempty"`
 }
@@ -246,10 +230,7 @@ func (c *ChannelSpec) HasCapability(cap string) bool {
 
 // title is the plugin's title, which the channel is shown under; without one, its ID is. config
 // are the plugin's settings, which the channel's `login` names its fields from.
-//
-// builtin says the plugin is one of the program's own, which alone may declare a channel the host
-// manages (hostManagedChannelIDs) and its contact prefixes.
-func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title string, config []ConfigField, builtin bool) (*ChannelSpec, []string, error) {
+func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title string, config []ConfigField, _ bool) (*ChannelSpec, []string, error) {
 	var in struct {
 		ID                  string          `json:"id"`
 		Entry               string          `json:"entry"`
@@ -269,8 +250,7 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title 
 	if !channelIDRE.MatchString(id) {
 		return nil, nil, fmt.Errorf("%s: channel.id %q must be 1-32 lower-case letters, digits or '_'", manifestFile, in.ID)
 	}
-	hostManaged := builtin && hostManagedChannelIDs[id]
-	if reservedBuiltInChannelIDs[id] && !hostManaged {
+	if reservedBuiltInChannelIDs[id] {
 		return nil, nil, fmt.Errorf("%s: channel.id %q is reserved by a built-in channel", manifestFile, id)
 	}
 
@@ -328,8 +308,7 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title 
 		if !channelProtocolRE.MatchString(clean) {
 			return nil, nil, fmt.Errorf("%s: channel contact prefix %q must be 1-32 lower-case letters, digits or '_'", manifestFile, p)
 		}
-		// A host-managed channel's own prefixes are its ID and <id>_user, and no other reserved one.
-		if reservedBuiltInProtocols[clean] && !(hostManaged && (clean == id || clean == id+"_user")) {
+		if reservedBuiltInProtocols[clean] {
 			return nil, nil, fmt.Errorf("%s: channel contact prefix %q is reserved by a built-in channel", manifestFile, clean)
 		}
 		if !seenProto[clean] {
@@ -382,7 +361,6 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title 
 	}
 	return &ChannelSpec{
 		Login:               login,
-		HostManaged:         hostManaged,
 		ID:                  id,
 		Title:               title,
 		Entry:               entryRel,

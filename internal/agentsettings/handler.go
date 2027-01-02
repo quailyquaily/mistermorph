@@ -111,8 +111,6 @@ type ToolsSettingsPayload struct {
 	WebSearch        ToolEnabledPayload `json:"web_search"`
 	Bash             ToolEnabledPayload `json:"bash"`
 	PowerShell       ToolEnabledPayload `json:"powershell"`
-	ImageGenerate    ToolEnabledPayload `json:"image_generate"`
-	ImageEdit        ToolEnabledPayload `json:"image_edit"`
 	// AgentNameSet is tools.agent_name_set: the set new spawn and coder workers are named
 	// from, shared by both tools. A missing or unknown stored value reads as the default.
 	AgentNameSet string `json:"agent_name_set"`
@@ -137,8 +135,6 @@ type ToolsSettingsUpdate struct {
 	WebSearch        *ToolEnabledUpdate `json:"web_search,omitempty"`
 	Bash             *ToolEnabledUpdate `json:"bash,omitempty"`
 	PowerShell       *ToolEnabledUpdate `json:"powershell,omitempty"`
-	ImageGenerate    *ToolEnabledUpdate `json:"image_generate,omitempty"`
-	ImageEdit        *ToolEnabledUpdate `json:"image_edit,omitempty"`
 	AgentNameSet     *string            `json:"agent_name_set,omitempty"`
 	// AgentRoleSet names a role set, or "" to go back to the name set (whose key keeps its value).
 	AgentRoleSet *string `json:"agent_role_set,omitempty"`

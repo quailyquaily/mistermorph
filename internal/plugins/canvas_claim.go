@@ -36,6 +36,12 @@ const (
 	// CapabilityOrchestration lets a plugin create, message, read and stop Console conversations
 	// through the host orchestration API.
 	CapabilityOrchestration = "orchestration"
+	// CapabilityModels lets a plugin read the active priced model catalog (pricing, context windows,
+	// and latest-generation metadata) through `host.models.catalog()`.
+	CapabilityModels = "models"
+	// CapabilityImage lets a plugin generate and edit images through the runtime's configured LLM
+	// image route and inspect studio gallery history via `host.image`.
+	CapabilityImage = "image"
 )
 
 var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -216,7 +222,7 @@ func parseCapabilityList(raw any, field string) ([]string, error) {
 		if !ok || capName == "" {
 			return nil, fmt.Errorf("%s[%d]: capability must be a non-empty string", field, i)
 		}
-		if capName != CapabilityVoice && capName != CapabilityWorkspace && capName != CapabilityOrchestration {
+		if capName != CapabilityVoice && capName != CapabilityWorkspace && capName != CapabilityOrchestration && capName != CapabilityModels && capName != CapabilityImage {
 			return nil, fmt.Errorf("%s[%d]: unknown capability %q", field, i, capName)
 		}
 		if seenCaps[capName] {

@@ -16,7 +16,6 @@ var protectedStateFiles = []string{
 	statepaths.AgentDBFilename,
 	statepaths.JobsDBFilename,
 	"config.yaml.imported",
-	"wecom.json",
 }
 
 // sqliteSidecarSuffixes name the files SQLite keeps beside a database: the write-ahead log (recent

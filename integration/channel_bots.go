@@ -22,6 +22,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/mixinapi"
 	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
+	"github.com/quailyquaily/mistermorph/internal/pluginimage"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
@@ -995,8 +996,9 @@ func (rt *Runtime) prepareChannelDependencies(ctx context.Context, snap runtimeS
 func (rt *Runtime) sharedDependencies(snap runtimeSnapshot) depsutil.CommonDependencies {
 	planEnabled := rt.features.PlanTool && snap.Registry.ToolsPlanCreateEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinPlanCreate)
 	todoEnabled := snap.Registry.ToolsJobManageEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinJobManage)
-	imageGenerateEnabled := snap.Registry.ToolsImageGenerateEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinImageGenerate)
-	imageEditEnabled := snap.Registry.ToolsImageEditEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinImageEdit)
+	studio := pluginimage.ResolveStudioSettings(snap.Paths.StateDir)
+	imageGenerateEnabled := studio.PluginEnabled && studio.GenerateEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinImageGenerate)
+	imageEditEnabled := studio.PluginEnabled && studio.EditEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinImageEdit)
 	usageClientWrap := integrationUsageClientWrap(snap.Paths, snap.Logger)
 	return depsutil.CommonDependencies{
 		Logger: func() (*slog.Logger, error) {
@@ -1020,7 +1022,7 @@ func (rt *Runtime) sharedDependencies(snap runtimeSnapshot) depsutil.CommonDepen
 			return rt.buildLLMClient(route, snap.Logger, usageClientWrap)
 		},
 		CreateImageClient: func() (llm.ImageClient, error) {
-			imageValues, err := llmutil.ImageRouteValues(snap.LLMValues, snap.LLMValues)
+			imageValues, err := llmutil.ImageRouteValuesWithProfile(snap.LLMValues, snap.LLMValues, studio.Profile)
 			if err != nil {
 				return nil, err
 			}
@@ -1062,7 +1064,7 @@ func (rt *Runtime) sharedDependencies(snap runtimeSnapshot) depsutil.CommonDepen
 				StateDir:    snap.Paths.StateDir,
 				ContactsDir: snap.Paths.ContactsDir,
 			},
-			Image:      imageToolsRegisterConfigFromSnapshot(snap, snap.LLMValues, imageGenerateEnabled, imageEditEnabled),
+			Image:      imageToolsRegisterConfigFromSnapshot(snap, snap.LLMValues, studio.Profile, imageGenerateEnabled, imageEditEnabled),
 			ToolSearch: snap.Registry.ToolSearch,
 			CodeMode:   snap.Registry.CodeMode,
 		},

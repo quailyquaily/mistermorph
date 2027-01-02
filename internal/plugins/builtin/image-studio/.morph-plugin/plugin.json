@@ -1,0 +1,91 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "schema_version": 2,
+  "name": "image-studio",
+  "id": "com.mistermorph.image-studio",
+  "title": "Image Studio",
+  "version": "0.1.0",
+  "description": "Image generation and editing tools (image_generate, image_edit) backed by the runtime LLM image route/profile, with a native Console gallery tracking image lineage and revised prompts.",
+  "capabilities": ["image"],
+  "tools": {
+    "entry": "tools.js",
+    "description": "Generates and edits local images via the configured LLM image route (image_generate, image_edit).",
+    "on_demand": true
+  },
+  "config": [
+    {
+      "key": "generate_enabled",
+      "label": "Enable image_generate",
+      "type": "boolean",
+      "default": true,
+      "description": "Allow generating new images when a task expresses image intent or references $image_generate."
+    },
+    {
+      "key": "edit_enabled",
+      "label": "Enable image_edit",
+      "type": "boolean",
+      "default": true,
+      "description": "Allow editing local or active session images when a task expresses edit intent or references $image_edit."
+    },
+    {
+      "key": "profile",
+      "label": "LLM Profile Override",
+      "type": "string",
+      "placeholder": "Leave empty to use llm.routes.image",
+      "description": "Optional profile name from llm.profiles. When empty, uses llm.routes.image (or the default LLM profile)."
+    }
+  ],
+  "canvas": {
+    "entry": "canvas/Page.tsx",
+    "type": "native",
+    "surface": "both",
+    "instructions": "When handling `generate_in_chat` with `{prompt}`: call `$image_generate` with `prompt` and summarize the generated image path. When handling `edit_in_chat` with `{prompt, input_path}`: call `$image_edit` with `prompt` and `input_path`, and summarize the edited image path.",
+    "actions": [
+      {
+        "name": "refresh",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "clear_history",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "schema": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "generate_in_chat",
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "required": ["prompt"],
+          "properties": {
+            "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "edit_in_chat",
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "required": ["prompt", "input_path"],
+          "properties": {
+            "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+            "input_path": { "type": "string", "minLength": 1, "maxLength": 1024 }
+          },
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

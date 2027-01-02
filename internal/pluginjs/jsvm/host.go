@@ -276,6 +276,16 @@ const channelPreludeSource = `
         read: (arg, limit) => unwrap(N.topicsOp(callId, "read", JSON.stringify(typeof arg === "string" ? (limit === undefined ? { session_id: arg } : { session_id: arg, limit: Number(limit) }) : (arg || {})))),
         stop: (arg) => unwrap(N.topicsOp(callId, "stop", JSON.stringify(typeof arg === "string" ? { session_id: arg } : (arg || {})))),
       }),
+      models: Object.freeze({
+        catalog: () => unwrap(N.modelsCatalog(callId)),
+      }),
+      image: Object.freeze({
+        status: () => unwrap(N.imageOp(callId, "status", "{}")),
+        generate: (req) => unwrap(N.imageOp(callId, "generate", JSON.stringify(req || {}))),
+        edit: (req) => unwrap(N.imageOp(callId, "edit", JSON.stringify(req || {}))),
+        history: (req) => unwrap(N.imageOp(callId, "history", JSON.stringify(req || {}))),
+        clearHistory: () => unwrap(N.imageOp(callId, "clear_history", "{}")),
+      }),
       crypto: makeCrypto(callId),
       setStatus: (status) => {
         if (callId > 0 && N.callCanceled(callId)) return;
@@ -516,6 +526,8 @@ type Options struct {
 	OnQuestionClick   func(context.Context, QuestionClickEvent) (QuestionClickResult, error)
 	OnStatus          func(StatusReport)
 	OrchestrationFunc func(context.Context, string, json.RawMessage) (any, int, error)
+	ModelsCatalogFunc func(context.Context) (any, int, error)
+	ImageOpFunc       func(context.Context, string, json.RawMessage) (any, int, error)
 	// InitContext bounds module compilation and loading without tying the Host's lifetime to a
 	// short-lived caller context; defaults to Start's parent context when nil.
 	InitContext context.Context
@@ -906,6 +918,8 @@ func (h *Host) initVM() error {
 		"wsNext":           rt.Function("wsNext", 2, h.nativeWSNext),
 		"storageOp":        rt.Function("storageOp", 4, h.nativeStorageOp),
 		"topicsOp":         rt.Function("topicsOp", 3, h.nativeTopicsOp),
+		"modelsCatalog":    rt.Function("modelsCatalog", 1, h.nativeModelsCatalog),
+		"imageOp":          rt.Function("imageOp", 3, h.nativeImageOp),
 		"canvasReadState":  rt.Function("canvasReadState", 1, h.nativeCanvasReadState),
 		"canvasWriteState": rt.Function("canvasWriteState", 2, h.nativeCanvasWriteState),
 		"serviceAborted":   rt.Function("serviceAborted", 0, h.nativeServiceAborted),
@@ -1808,6 +1822,42 @@ type topicsDenied struct{}
 
 func (topicsDenied) Error() string     { return "topic orchestration is not enabled for this plugin" }
 func (topicsDenied) ErrorCode() string { return "capability_not_declared" }
+
+func (h *Host) nativeModelsCatalog(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	return h.asyncJSONPromiseForCall(h.uint64Arg(args, 0), func(ctx context.Context) (any, int, error) {
+		if h.opts.ModelsCatalogFunc == nil {
+			return nil, http.StatusForbidden, modelsDenied{}
+		}
+		return h.opts.ModelsCatalogFunc(ctx)
+	}), nil
+}
+
+type modelsDenied struct{}
+
+func (modelsDenied) Error() string     { return "models catalog capability is not declared by this plugin" }
+func (modelsDenied) ErrorCode() string { return "capability_not_declared" }
+
+func (h *Host) nativeImageOp(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	op, err := h.stringArg(args, 1)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	raw, err := h.stringArg(args, 2)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	return h.asyncJSONPromiseForCall(h.uint64Arg(args, 0), func(ctx context.Context) (any, int, error) {
+		if h.opts.ImageOpFunc == nil {
+			return nil, http.StatusForbidden, imageDenied{}
+		}
+		return h.opts.ImageOpFunc(ctx, op, json.RawMessage(raw))
+	}), nil
+}
+
+type imageDenied struct{}
+
+func (imageDenied) Error() string     { return "image capability is not declared by this plugin" }
+func (imageDenied) ErrorCode() string { return "capability_not_declared" }
 
 func (h *Host) nativeActiveCallID(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 	return h.rt.FromGo(float64(h.currentCallID.Load()))

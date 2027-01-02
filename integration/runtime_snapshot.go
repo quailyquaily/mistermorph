@@ -69,8 +69,6 @@ type registrySnapshot struct {
 	ToolsPlanCreateEnabled     bool
 	ToolsPlanCreateMaxSteps    int
 	ToolsJobManageEnabled      bool
-	ToolsImageGenerateEnabled  bool
-	ToolsImageEditEnabled      bool
 	TaskPersistenceTargets     []string
 	// ToolSearch and CodeMode are run options rather than registered tools, so BuiltinToolNames
 	// does not select them; tools.tool_search.enabled and tools.codemode.enabled turn them off.

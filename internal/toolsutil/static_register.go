@@ -14,6 +14,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/pluginreader"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
@@ -112,6 +113,7 @@ type StaticTodoListConfig struct {
 type StaticCommonConfig struct {
 	UserAgent                   string
 	PathRoots                   pathroots.PathRoots
+	PluginsStateDir             string
 	AuthenticatedHTTPConfigured bool
 	Awareness                   bool
 }
@@ -246,10 +248,16 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 	// process, with the channel-telegram plugin's token or the legacy telegram.bot_token.
 	telegramToken, telegramBaseURL := telegramlegacy.Credentials(context.Background(), reader)
 
+	pluginsStateDir := ""
+	if strings.TrimSpace(paths.PluginsDir) != "" {
+		pluginsStateDir = strings.TrimSpace(paths.StateDir)
+	}
+
 	return StaticRegistryConfig{
 		Common: StaticCommonConfig{
 			UserAgent:                   strings.TrimSpace(reader.GetString("user_agent")),
 			PathRoots:                   pathroots.New("", paths.CacheDir, paths.StateDir),
+			PluginsStateDir:             pluginsStateDir,
 			AuthenticatedHTTPConfigured: authenticatedHTTPConfigured,
 		},
 		ReadFile: StaticReadFileConfig{
@@ -481,7 +489,7 @@ func RegisterStaticTools(reg *tools.Registry, cfg StaticRegistryConfig, selected
 	}
 
 	if isSelected(BuiltinURLFetch) && isEnabled(BuiltinURLFetch, cfg.URLFetch.Enabled) {
-		_ = reg.Replace(builtin.NewURLFetchToolWithAuthLimits(
+		uf := builtin.NewURLFetchToolWithAuthLimits(
 			true,
 			cfg.URLFetch.Timeout,
 			cfg.URLFetch.MaxBytes,
@@ -489,16 +497,24 @@ func RegisterStaticTools(reg *tools.Registry, cfg StaticRegistryConfig, selected
 			strings.TrimSpace(cfg.Common.UserAgent),
 			strings.TrimSpace(cfg.Common.PathRoots.FileCacheDir),
 			cfg.URLFetch.Auth,
-		))
+		)
+		if mgr := pluginreader.For(cfg.Common.PluginsStateDir); mgr != nil {
+			uf.Reader = mgr
+		}
+		_ = reg.Replace(uf)
 	}
 
 	if isSelected(BuiltinWebSearch) && isEnabled(BuiltinWebSearch, cfg.WebSearch.Enabled) {
-		_ = reg.Replace(builtin.NewWebSearchTool(
+		ws := builtin.NewWebSearchTool(
 			true,
 			cfg.WebSearch.Timeout,
 			cfg.WebSearch.MaxResults,
 			strings.TrimSpace(cfg.Common.UserAgent),
-		))
+		)
+		if mgr := pluginreader.For(cfg.Common.PluginsStateDir); mgr != nil {
+			ws.Extension = mgr
+		}
+		_ = reg.Replace(ws)
 	}
 
 	// contacts_list reads the contacts in agent.db, as reading the contacts files with read_file did.

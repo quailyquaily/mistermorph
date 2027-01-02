@@ -22,6 +22,15 @@ import (
 var webSearchNext atomic.Uint64
 var webSearchProviders = [...]string{"exa", "parallel", "firecrawl", "keenable"}
 
+// WebSearchHit is one normalized search result item.
+type WebSearchHit = webSearchResult
+
+// WebSearchExtension allows an enabled plugin (such as web-search-ext) to serve web_search
+// requests with configured API-keyed providers before falling back to public search endpoints.
+type WebSearchExtension interface {
+	Search(ctx context.Context, client *http.Client, query string, limit int) (engine string, results []WebSearchHit, handled bool, fallbackToPublic bool, err error)
+}
+
 type WebSearchTool struct {
 	Enabled        bool
 	Timeout        time.Duration
@@ -29,6 +38,8 @@ type WebSearchTool struct {
 	UserAgent      string
 	MaxBodyBytes   int64
 	AllowRedirects bool
+	HTTPClient     *http.Client
+	Extension      WebSearchExtension
 }
 
 func (t *WebSearchTool) ParallelSafe() bool { return true }
@@ -115,6 +126,11 @@ func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any) (str
 	limit = min(20, max(1, limit))
 
 	httpClient := &http.Client{Timeout: t.Timeout}
+	if t.HTTPClient != nil {
+		copied := *t.HTTPClient
+		copied.Timeout = t.Timeout
+		httpClient = &copied
+	}
 	if !t.AllowRedirects {
 		httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -124,9 +140,22 @@ func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any) (str
 	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	defer cancel()
 
+	var failures []error
+	if t.Extension != nil {
+		engine, extResults, handled, fallback, extErr := t.Extension.Search(ctx, httpClient, q, limit)
+		if handled {
+			if extErr == nil {
+				return searchOutput(engine, q, extResults)
+			}
+			if !fallback {
+				return "", fmt.Errorf("web_search (%s) failed: %w", engine, extErr)
+			}
+			failures = append(failures, fmt.Errorf("%s: %w", engine, extErr))
+		}
+	}
+
 	start := int((webSearchNext.Add(1) - 1) % uint64(len(webSearchProviders)))
 	deadline, _ := ctx.Deadline()
-	var failures []error
 	empty := ""
 	for i := 0; i <= len(webSearchProviders); i++ {
 		if err := ctx.Err(); err != nil {

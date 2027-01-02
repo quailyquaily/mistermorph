@@ -109,8 +109,6 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("timeout", DefaultTaskTimeout)
 	v.SetDefault("tools.plan_create.enabled", false)
 	v.SetDefault("tools.plan_create.max_steps", 6)
-	v.SetDefault("tools.image_generate.enabled", true)
-	v.SetDefault("tools.image_edit.enabled", true)
 
 	v.SetDefault("file_state_dir", "~/.morph")
 	v.SetDefault("file_cache_dir", DefaultFileCacheDir)
@@ -229,9 +227,6 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("mixin.max_concurrency", DefaultChannelMaxConcurrency)
 	v.SetDefault("mixin.serve_listen", "")
 
-	v.SetDefault("wecom.bot_id", "")
-	v.SetDefault("wecom.bot_secret", "")
-	v.SetDefault("wecom.confirmed_chat", false)
 	v.SetDefault("wechat.bot_token", "")
 	v.SetDefault("wechat.bot_id", "")
 	v.SetDefault("wechat.base_url", "")

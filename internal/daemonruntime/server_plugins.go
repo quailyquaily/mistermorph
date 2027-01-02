@@ -11,14 +11,19 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/pluginimage"
+	"github.com/quailyquaily/mistermorph/internal/pluginreader"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
+	"github.com/quailyquaily/mistermorph/internal/pricingutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
+	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
+	"github.com/quailyquaily/mistermorph/llm"
 )
 
 func resolveRuntimePluginPaths(opts RoutesOptions) runtimepaths.Paths {
@@ -39,7 +44,13 @@ func syncRuntimePluginServices(ctx context.Context, logger *slog.Logger, paths r
 	if strings.TrimSpace(paths.PluginsDir) == "" {
 		pluginservice.For(stateDir).Close()
 		plugintools.For(stateDir).Close()
+		if mgr := pluginreader.For(stateDir); mgr != nil {
+			mgr.Close()
+		}
 		return
+	}
+	if mgr := pluginreader.For(stateDir); mgr != nil {
+		mgr.Close()
 	}
 	pluginservice.For(stateDir).Reconcile(ctx, logger)
 }
@@ -55,6 +66,9 @@ func acquireRuntimePluginServices(ctx context.Context, logger *slog.Logger, opts
 	}
 	return pluginservice.For(stateDir).Acquire(ctx, strings.TrimSpace(paths.PluginsDir) != "", logger, func() {
 		plugintools.For(stateDir).Close()
+		if mgr := pluginreader.For(stateDir); mgr != nil {
+			mgr.Close()
+		}
 	})
 }
 
@@ -142,6 +156,30 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)
 		},
+		ModelsCatalog: func(_ context.Context) (any, error) {
+			pricingFile := ""
+			if liveReader != nil {
+				pricingFile = liveReader.GetString("llm.pricing_file")
+			}
+			catalog, _, err := pricingutil.LoadCatalog(pricingFile, runtimeConfigPath(liveReader))
+			if err != nil {
+				return nil, err
+			}
+			return llm.BuildPricedCatalog(catalog), nil
+		},
+		ImageOp: pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.RouteStatus {
+			if liveReader == nil {
+				return pluginimage.RouteStatus{}
+			}
+			snap := agentsettings.NewReaderSnapshot(liveReader)
+			imgCfg := toolsutil.LoadImageToolsRegisterConfigFromReader(snap)
+			return pluginimage.RouteStatus{
+				Configured: imgCfg.Configured && strings.TrimSpace(imgCfg.Model) != "",
+				Profile:    imgCfg.Profile,
+				Provider:   imgCfg.Provider,
+				Model:      imgCfg.Model,
+			}
+		}),
 		OnChange: func() {
 			syncRuntimePluginServices(context.Background(), slog.Default(), currentPaths())
 		},

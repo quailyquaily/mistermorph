@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -16,6 +17,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/gitexec"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/secref"
+	"github.com/quailyquaily/mistermorph/llm"
+	uniaiapi "github.com/quailyquaily/uniai"
 )
 
 // DirName is the plugins folder under the state folder.
@@ -56,6 +59,9 @@ type Store struct {
 	osStore      secref.OSStore
 	secretSource secref.Source
 	customSecret bool
+
+	modelsCatalog func(context.Context) (any, error)
+	imageOp       func(context.Context, *Plugin, string, json.RawMessage) (any, int, error)
 }
 
 // NewStore is the store under stateDir.
@@ -70,6 +76,45 @@ func (s *Store) WithSecretStore(osStore secref.OSStore, source secref.Source) *S
 	s.secretSource = source
 	s.customSecret = true
 	return s
+}
+
+// WithModelsCatalog sets the runtime callback supplying `host.models.catalog()` for plugins
+// declaring the "models" capability (for example, resolving a custom `llm.pricing_file`).
+func (s *Store) WithModelsCatalog(fn func(context.Context) (any, error)) *Store {
+	s.modelsCatalog = fn
+	return s
+}
+
+// WithImageOp sets the runtime callback supplying `host.image.*` operations for Canvas actions
+// and hooks of plugins declaring the "image" capability.
+func (s *Store) WithImageOp(fn func(context.Context, *Plugin, string, json.RawMessage) (any, int, error)) *Store {
+	s.imageOp = fn
+	return s
+}
+
+func (s *Store) imageOpFor(p *Plugin) func(context.Context, string, json.RawMessage) (any, int, error) {
+	if p == nil || !p.HasCapability(CapabilityImage) {
+		return nil
+	}
+	return func(ctx context.Context, op string, raw json.RawMessage) (any, int, error) {
+		if s != nil && s.imageOp != nil {
+			return s.imageOp(ctx, p, op, raw)
+		}
+		return nil, 503, errors.New("image host capability is unavailable in this runtime")
+	}
+}
+
+func (s *Store) modelsCatalogFor(p *Plugin) func(context.Context) (any, int, error) {
+	if p == nil || !p.HasCapability(CapabilityModels) {
+		return nil
+	}
+	return func(ctx context.Context) (any, int, error) {
+		if s != nil && s.modelsCatalog != nil {
+			res, err := s.modelsCatalog(ctx)
+			return res, 0, err
+		}
+		return llm.BuildPricedCatalog(uniaiapi.DefaultPricingCatalog()), 0, nil
+	}
 }
 
 func (s *Store) initDefaultSecrets() {

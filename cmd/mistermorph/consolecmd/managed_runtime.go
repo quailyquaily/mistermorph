@@ -8,9 +8,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/larklegacy"
 	"github.com/quailyquaily/mistermorph/internal/mixinlegacy"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
-	"github.com/quailyquaily/mistermorph/internal/wecom"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync"
 
@@ -57,7 +55,6 @@ func parsePluginManagedRuntimeKind(kind string) (string, bool) {
 
 type managedRuntimeSupervisor struct {
 	transitionMu    sync.Mutex
-	wecom           *wecom.Runtime
 	mu              sync.Mutex
 	kinds           []string
 	configReader    *viper.Viper
@@ -102,12 +99,9 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 			continue
 		}
 		switch kind {
-		case "discord", "x", telegramlegacy.ChannelID, blueskylegacy.ChannelID, "whatsapp", slacklegacy.ChannelID, larklegacy.ChannelID, linelegacy.ChannelID, wechatlegacy.ChannelID, mixinlegacy.ChannelID:
+		case "discord", "x", "wecom", telegramlegacy.ChannelID, blueskylegacy.ChannelID, "whatsapp", slacklegacy.ChannelID, larklegacy.ChannelID, linelegacy.ChannelID, wechatlegacy.ChannelID, mixinlegacy.ChannelID:
 			// These were runtimes of their own once: the name of old starts the plugin.
 			kind = managedRuntimePluginPrefix + kind
-		case "wecom":
-			// WeCom is the built-in channel-wecom plugin too, but never the generic plugin
-			// runtime's: its own host runs the plugin as a transport (prepareWeCom).
 		default:
 			if _, ok := parsePluginManagedRuntimeKind(kind); !ok {
 				return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
@@ -217,10 +211,6 @@ func (s *managedRuntimeSupervisor) prepareReloadLocked(ctx context.Context, read
 		}
 	}()
 	for _, kind := range kinds {
-		if kind == "wecom" {
-			prepared.kinds = append(prepared.kinds, kind)
-			continue
-		}
 		if field, hint, missing := managedRuntimeMissingCredential(kind, reader); missing {
 			s.logger().Warn("managed_runtime_channel_disabled", "channel", kind, "missing", field, "hint", hint)
 			continue
@@ -305,23 +295,12 @@ func (s *managedRuntimeSupervisor) applyPrepared(prepared *managedRuntimePrepare
 	if replacedPending != nil {
 		replacedPending.cleanup()
 	}
-	if localRuntime != nil {
-		localRuntime.wecomRuntime.Store(nil)
-	}
 	stopManagedRuntimeExecution(active, localRuntime, oldKinds)
 
 	s.mu.Lock()
 	s.configReader = prepared.reader
 	s.kinds = append([]string(nil), prepared.kinds...)
-	wecomEnabled := slices.Contains(prepared.kinds, "wecom")
-	s.wecom = prepareWeCom(prepared.reader, wecomEnabled, s.logger())
 	children := append([]managedPreparedRuntime(nil), prepared.children...)
-	if channel := s.wecom; channel != nil && wecomEnabled {
-		if localRuntime != nil {
-			localRuntime.wecomRuntime.Store(channel)
-		}
-		children = append(children, managedPreparedRuntime{kind: "wecom", run: channel.Run})
-	}
 	if len(children) == 0 {
 		s.mu.Unlock()
 		return nil
@@ -484,11 +463,6 @@ func resolveManagedPluginChannel(reader *viper.Viper, channelID string) (*plugin
 		p, loadErr := store.Load(rec)
 		if loadErr != nil || p.Channel == nil || p.Channel.ID != channelID {
 			continue
-		}
-		if p.Channel.HostManaged {
-			// The plugin is only the socket of a channel with a host of its own (WeCom's), which
-			// alone decides who the owner is. It is never run as a plugin channel.
-			return nil, nil, nil, "plugin:" + channelID, fmt.Sprintf("use %q, not %q, in console.managed_runtimes", channelID, "plugin:"+channelID), nil
 		}
 		if !rec.Enabled {
 			return nil, nil, nil, "plugin disabled", fmt.Sprintf("enable plugin %q in Settings > Plugins", rec.Name), nil

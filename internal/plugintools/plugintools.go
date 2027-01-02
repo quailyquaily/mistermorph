@@ -198,6 +198,11 @@ func (m *Manager) Active(ctx context.Context, log *slog.Logger) []*Provider {
 		if p.Tools == nil {
 			continue
 		}
+		// Built-in image-studio tools (image_generate, image_edit) are registered with canonical
+		// unprefixed names on image intent/retention by internal/pluginimage.
+		if p.Builtin && p.Name == "image-studio" {
+			continue
+		}
 		wanted = append(wanted, p)
 		wantSet[p.Name] = true
 	}

@@ -52,6 +52,22 @@ export interface Host {
   readonly crypto: HostCrypto;
 
   /**
+   * Image generation, editing, route status, and studio gallery lineage backed by the runtime's
+   * configured LLM image route (`llm.routes.image` / `llm.profiles`). Resolves only when the
+   * calling plugin declares `"capabilities": ["image"]` in `.morph-plugin/plugin.json`; otherwise
+   * every method rejects with `capability_not_declared` (status 403).
+   */
+  readonly image: ImageHost;
+
+  /**
+   * Read-only priced LLM model catalog (per-million token prices, context tiers, context windows,
+   * and latest-generation flags). Resolves only when the calling plugin declares
+   * `"capabilities": ["models"]` in `.morph-plugin/plugin.json`; otherwise `catalog()` rejects with
+   * `capability_not_declared` (status 403).
+   */
+  readonly models: ModelsHost;
+
+  /**
    * Multi-topic Console conversation orchestration. Resolves only when the calling plugin declares
    * `"capabilities": ["orchestration"]` in `.morph-plugin/plugin.json`; otherwise every method
    * rejects with `capability_not_declared` (status 403).
@@ -350,4 +366,101 @@ export interface TopicStopRequest {
 
 export interface TopicStopResult {
   stopped: boolean;
+}
+
+export interface ModelsHost {
+  /** Reads the active priced LLM model catalog (including custom `llm.pricing_file` overrides). */
+  catalog(): Promise<ModelsCatalog>;
+}
+
+export interface PricedModelRates {
+  input: number;
+  output: number;
+  cached_input?: number;
+  cache_write?: number;
+}
+
+export interface PricedModelTier extends PricedModelRates {
+  max_input_tokens?: number;
+}
+
+export interface PricedModel extends PricedModelRates {
+  provider: string;
+  model: string;
+  tiers?: PricedModelTier[];
+  context_window_tokens?: number;
+  max_output_tokens?: number;
+  latest: boolean;
+}
+
+export interface ModelsCatalog {
+  models: PricedModel[];
+  latest_checked_at?: string;
+}
+
+export interface ImageHost {
+  /** Inspects whether an LLM image route/profile is configured and ready. */
+  status(): Promise<ImageRouteStatus>;
+  /** Generates an image via the active LLM image route and writes it inside `file_cache_dir` or `workspace_dir`. */
+  generate(req: ImageGenerateRequest): Promise<ImageOperationResult>;
+  /** Edits a local or active session image via the active LLM image route. */
+  edit(req: ImageEditRequest): Promise<ImageOperationResult>;
+  /** Lists recent generated and edited images recorded in the studio gallery. */
+  history(req?: { limit?: number }): Promise<ImageHistoryResult>;
+  /** Clears the studio gallery history list (leaves generated image files on disk untouched). */
+  clearHistory(): Promise<{ cleared: boolean }>;
+}
+
+export interface ImageRouteStatus {
+  configured: boolean;
+  profile?: string;
+  provider?: string;
+  model?: string;
+}
+
+export interface ImageGenerateRequest {
+  prompt: string;
+  output_path?: string;
+}
+
+export interface ImageEditRequest {
+  prompt: string;
+  input_path?: string;
+  use_active_image?: boolean;
+  output_path?: string;
+}
+
+export interface ImageOutputMeta {
+  path: string;
+  mime_type: string;
+  bytes: number;
+  revised_prompt?: string;
+}
+
+export interface ImageOperationResult {
+  image: ImageOutputMeta;
+  model?: string;
+  provider?: string;
+  active_image_id?: string;
+  usage?: Record<string, unknown>;
+}
+
+export interface ImageGalleryEntry {
+  id: string;
+  path: string;
+  mime_type: string;
+  bytes: number;
+  source: "image_generate" | "image_edit" | string;
+  parent_ids?: string[];
+  prompt?: string;
+  revised_prompt?: string;
+  provider?: string;
+  model?: string;
+  session_id?: string;
+  created_at: string;
+}
+
+export interface ImageHistoryResult {
+  status: ImageRouteStatus;
+  items: ImageGalleryEntry[];
 }

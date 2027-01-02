@@ -99,8 +99,6 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 			ToolsPlanCreateEnabled:     v.GetBool("tools.plan_create.enabled"),
 			ToolsPlanCreateMaxSteps:    v.GetInt("tools.plan_create.max_steps"),
 			ToolsJobManageEnabled:      jobconfig.ToolEnabled(v),
-			ToolsImageGenerateEnabled:  v.GetBool("tools.image_generate.enabled"),
-			ToolsImageEditEnabled:      v.GetBool("tools.image_edit.enabled"),
 			TaskPersistenceTargets:     append([]string(nil), v.GetStringSlice("tasks.persistence_targets")...),
 			ToolSearch:                 runtimeTools.ToolSearch,
 			CodeMode:                   runtimeTools.CodeMode,

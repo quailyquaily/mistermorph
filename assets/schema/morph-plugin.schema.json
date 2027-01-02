@@ -70,11 +70,13 @@
       "items": {
         "type": "string",
         "enum": [
+          "image",
+          "models",
           "orchestration",
           "voice",
           "workspace"
         ],
-        "description": "orchestration: the plugin may create, message, read and stop Console conversations through `morph plugins topic` and `host.topics`. voice: the plugin's Console page may run voice turns (microphone, transcription, speech) through the host. workspace: the page and its action commands are told the workspace of the conversation they are open beside."
+        "description": "image: the plugin may generate and edit local images via the runtime's configured LLM image route (`llm.routes.image` / `llm.profiles`) and read gallery lineage through `host.image`. models: the plugin may read the priced LLM model catalog (per-million token prices, context windows, and latest-generation metadata) through `host.models.catalog()`. orchestration: the plugin may create, message, read and stop Console conversations through `morph plugins topic` and `host.topics`. voice: the plugin's Console page may run voice turns (microphone, transcription, speech) through the host. workspace: the page and its action commands are told the workspace of the conversation they are open beside."
       }
     },
     "hooks": {
@@ -144,6 +146,9 @@
     },
     "service": {
       "$ref": "#/$defs/service"
+    },
+    "reader": {
+      "$ref": "#/$defs/reader"
     }
   },
   "$defs": {
@@ -902,6 +907,20 @@
         "entry": {
           "type": "string",
           "description": "The module, a relative .js or .mjs file in the plugin's folder. It must export run(host, signal).",
+          "pattern": "^[^/\\\\].*\\.m?js$"
+        }
+      }
+    },
+    "reader": {
+      "type": "object",
+      "description": "A site-specific web reader and HTML-to-Markdown extractor run in-process by url_fetch in the embedded moejs runtime, under url_fetch's network guard, required proxy, and output redactor.",
+      "required": [
+        "entry"
+      ],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "description": "The module, a relative .js or .mjs file in the plugin's folder. It may export prepareFetch(host, req) and/or extractHTML(host, req).",
           "pattern": "^[^/\\\\].*\\.m?js$"
         }
       }

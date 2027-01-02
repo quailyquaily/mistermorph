@@ -1,0 +1,28 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "schema_version": 2,
+  "name": "web-reader",
+  "id": "com.mistermorph.web-reader",
+  "title": "Web Reader",
+  "version": "0.1.0",
+  "description": "Site-specific Markdown reader and article extractor for url_fetch: extracts WeChat public-account articles (#js_content) to clean Markdown with metadata and routes social/share pages through Defuddle and Jina Markdown readers.",
+  "reader": {
+    "entry": "reader.js"
+  },
+  "config": [
+    {
+      "key": "wechat_article_extractor",
+      "label": "Extract WeChat Articles",
+      "type": "boolean",
+      "default": true,
+      "description": "Extract WeChat public-account articles (mp.weixin.qq.com/s) into structured Markdown with title, account name, publish date, cover image, and lazy-loaded images."
+    },
+    {
+      "key": "external_markdown_readers",
+      "label": "Use External Markdown Readers (Defuddle / Jina)",
+      "type": "boolean",
+      "default": true,
+      "description": "Route allowlisted social, video, and AI share links (X/Twitter, Reddit, YouTube, Bilibili, Medium, Substack, LinkedIn, Threads, ChatGPT/Claude/Gemini/Grok shares) through defuddle.md and r.jina.ai before direct fetch."
+    }
+  ]
+}

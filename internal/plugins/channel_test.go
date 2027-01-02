@@ -300,10 +300,12 @@ func writeChannelPlugin(t *testing.T, name, channelID string, prefixes ...string
 // Telegram is a channel a plugin serves, so "telegram" and "tg" are names a manifest may use: the
 // built-in plugin's does. An installed plugin still cannot take the channel, or its contacts.
 func TestTelegramChannelBelongsToTheBuiltinPlugin(t *testing.T) {
-	if !ValidChannelID("telegram") {
-		t.Fatal(`ValidChannelID("telegram") = false: the built-in plugin could not serve it`)
+	for _, id := range []string{"telegram", "wecom"} {
+		if !ValidChannelID(id) {
+			t.Fatalf("ValidChannelID(%q) = false: the built-in plugin could not serve it", id)
+		}
 	}
-	for _, id := range []string{"wecom", "console"} {
+	for _, id := range []string{"console", "agentlink"} {
 		if ValidChannelID(id) {
 			t.Fatalf("ValidChannelID(%q) = true, want it reserved", id)
 		}

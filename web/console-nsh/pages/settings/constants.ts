@@ -51,8 +51,6 @@ export const TOOL_ITEMS: ToolItem[] = [
   { id: "web_search", icon: "PhMagnifyingGlass", titleKey: "settings_tool_web_search", noteKey: "settings_tool_note_web_search" },
   { id: "bash", icon: "PhTerminalWindow", titleKey: "settings_tool_bash", noteKey: "settings_tool_note_bash" },
   { id: "powershell", icon: "PhTerminalWindow", titleKey: "settings_tool_powershell", noteKey: "settings_tool_note_powershell" },
-  { id: "image_generate", icon: "PhMagicWand", titleKey: "settings_tool_image_generate", noteKey: "settings_tool_note_image_generate" },
-  { id: "image_edit", icon: "PhPaintBrush", titleKey: "settings_tool_image_edit", noteKey: "settings_tool_note_image_edit" },
 ];
 
 // The Tools page lists tools in these groups, in this order.
@@ -62,7 +60,6 @@ export const TOOL_GROUPS = [
   { id: "workflow", titleKey: "settings_tool_group_workflow", items: ["plan_create", "job_manage", "codemode", "tool_search"] },
   { id: "delegation", titleKey: "settings_tool_group_delegation", items: ["spawn", "coder"] },
   { id: "messaging", titleKey: "settings_tool_group_messaging", items: ["contacts_send", "agent_send"] },
-  { id: "images", titleKey: "settings_tool_group_images", items: ["image_generate", "image_edit"] },
 ].map((group) => ({
   ...group,
   tools: group.items.map((id) => TOOL_ITEMS.find((item) => item.id === id)).filter(Boolean) as ToolItem[],
@@ -128,15 +125,10 @@ export const TOOL_CONSOLE_ITEMS: ReadonlyToolItem[] = [
   { id: "plugin_install", icon: "PhPuzzlePiece", noteKey: "settings_console_tool_note_plugin_install" },
 ];
 
-export const MANAGED_RUNTIME_ITEMS = [
-  { id: "wecom", titleKey: "settings_wecom_title", noteKey: "settings_wecom_note" },
-];
+export const MANAGED_RUNTIME_ITEMS: { id: string; titleKey: string; noteKey: string }[] = [];
 
-// The channels on the Channels page. A channel counts as configured when every credential it needs
-// is set, in config or by an environment variable.
-export const CHANNEL_ITEMS = [
-  { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
-];
+// The channels on the Channels page. Every channel is provided by a built-in or installed plugin.
+export const CHANNEL_ITEMS: { id: string; titleKey: string; required: string[] }[] = [];
 
 export const CHANNEL_GROUP_TRIGGER_VALUES = ["smart", "strict", "talkative"];
 export const LOCAL_CONSOLE_ENDPOINT_REF = "ep_console_local";

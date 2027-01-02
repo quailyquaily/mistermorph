@@ -182,6 +182,20 @@ func RuntimeValuesWithClientConfig(values RuntimeValues, cfg llmconfig.ClientCon
 // llm.routes.image set, that is the route's profile. Otherwise the image model is the one the
 // caller is already using (current), as before image routes existed.
 func ImageRouteValues(values RuntimeValues, current RuntimeValues) (RuntimeValues, error) {
+	return ImageRouteValuesWithProfile(values, current, "")
+}
+
+// ImageRouteValuesWithProfile resolves the image model settings using an explicit profileOverride
+// from llm.profiles when non-empty (such as image-studio's `profile` plugin config), otherwise
+// falling back to llm.routes.image and then current.
+func ImageRouteValuesWithProfile(values RuntimeValues, current RuntimeValues, profileOverride string) (RuntimeValues, error) {
+	if trimmed := strings.TrimSpace(profileOverride); trimmed != "" {
+		profile, err := ResolveProfile(values, trimmed)
+		if err != nil {
+			return RuntimeValues{}, err
+		}
+		return profile.Values, nil
+	}
 	if values.Routes.ParseErr != nil {
 		return RuntimeValues{}, values.Routes.ParseErr
 	}

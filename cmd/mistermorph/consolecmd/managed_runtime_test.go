@@ -523,8 +523,8 @@ func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
 	}
 
 	// Reserved built-in channel IDs cannot be smuggled under plugin:<id>.
-	if _, err := normalizeManagedRuntimeKinds([]string{"plugin:wecom"}); err == nil {
-		t.Fatal("expected plugin:wecom to be rejected")
+	if _, err := normalizeManagedRuntimeKinds([]string{"plugin:console"}); err == nil {
+		t.Fatal("expected plugin:console to be rejected")
 	}
 
 	dir := t.TempDir()
@@ -652,8 +652,8 @@ func TestManagedRuntimeBlueskyIsThePluginChannelWithLegacySettings(t *testing.T)
 // "whatsapp" and keeps its API key in whatsapp.api_token, and both go on working.
 func TestManagedRuntimeWhatsAppIsThePluginWithLegacyKey(t *testing.T) {
 	kinds, err := normalizeManagedRuntimeKinds([]string{"whatsapp", "plugin:whatsapp", "wecom"})
-	if err != nil || len(kinds) != 2 || kinds[0] != "plugin:whatsapp" || kinds[1] != "wecom" {
-		t.Fatalf("normalizeManagedRuntimeKinds() = %v, %v; want [plugin:whatsapp wecom]", kinds, err)
+	if err != nil || len(kinds) != 2 || kinds[0] != "plugin:whatsapp" || kinds[1] != "plugin:wecom" {
+		t.Fatalf("normalizeManagedRuntimeKinds() = %v, %v; want [plugin:whatsapp plugin:wecom]", kinds, err)
 	}
 
 	plugins.BuiltinsForTest(t)

@@ -50,6 +50,11 @@ type HTTPHandlerOptions struct {
 	// for a channel whose older config keys would otherwise stand in for the cleared ones
 	// (ConfigFallback). Its error fails the request. Nil where there is nothing more to clear.
 	AfterLogout func(ctx context.Context, p *Plugin) error
+	// ModelsCatalog supplies the active priced model catalog for plugins declaring the "models"
+	// capability (`host.models.catalog()`); nil falls back to uniai's default pricing catalog.
+	ModelsCatalog func(ctx context.Context) (any, error)
+	// ImageOp handles `host.image.*` calls for Canvas actions of plugins declaring the "image" capability.
+	ImageOp func(ctx context.Context, p *Plugin, op string, raw json.RawMessage) (any, int, error)
 }
 
 // HTTPHandler serves the installed plugins of one state folder.
@@ -74,6 +79,12 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 	store := NewStore(strings.TrimSpace(opts.StateDir))
 	if opts.OSStore != nil || opts.SecretSource != nil {
 		store.WithSecretStore(opts.OSStore, opts.SecretSource)
+	}
+	if opts.ModelsCatalog != nil {
+		store.WithModelsCatalog(opts.ModelsCatalog)
+	}
+	if opts.ImageOp != nil {
+		store.WithImageOp(opts.ImageOp)
 	}
 	return &HTTPHandler{
 		store:            store,
@@ -155,6 +166,8 @@ type View struct {
 	ToolsProblem   string                       `json:"tools_problem,omitempty"`
 	Service        *ServiceSpec                 `json:"service,omitempty"`
 	ServiceProblem string                       `json:"service_problem,omitempty"`
+	Reader         *ReaderSpec                  `json:"reader,omitempty"`
+	ReaderProblem  string                       `json:"reader_problem,omitempty"`
 	ConfigFields   []ConfigField                `json:"config_fields,omitempty"`
 	Config         map[string]any               `json:"config,omitempty"`
 	ConfigSecrets  map[string]SecretFieldStatus `json:"config_secrets,omitempty"`
@@ -193,14 +206,10 @@ func (h *HTTPHandler) view(r Record) View {
 	v.HookProblems = append([]string(nil), p.HookProblems...)
 	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
 	v.Channel, v.ChannelProblem = p.Channel, p.ChannelProblem
-	if p.Channel != nil && p.Channel.HostManaged {
-		// The channel's settings are its host's entry (Settings > Channels > WeCom). Listing it
-		// here too would make a second one.
-		v.Channel = nil
-	}
 	v.Memory, v.MemoryProblem = p.Memory, p.MemoryProblem
 	v.Tools, v.ToolsProblem = p.Tools, p.ToolsProblem
 	v.Service, v.ServiceProblem = p.Service, p.ServiceProblem
+	v.Reader, v.ReaderProblem = p.Reader, p.ReaderProblem
 	v.ConfigFields, v.ConfigProblem = p.Config, p.ConfigProblem
 	if len(p.Config) > 0 {
 		snap := h.store.ConfigSnapshotOf(p)

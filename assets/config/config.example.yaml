@@ -555,12 +555,6 @@ tools:
     enabled: false
     # Default max steps
     max_steps: 6
-  image_generate:
-    # Enable image generation. The tool is registered only when the current task has explicit image intent.
-    enabled: true
-  image_edit:
-    # Enable image editing. The tool is registered only when the current task has explicit image intent or retained image-tool state.
-    enabled: true
   url_fetch:
     # Enable the url_fetch tool (HTTP(S) GET/POST/PUT/DELETE, truncated output).
     enabled: true
@@ -881,9 +875,8 @@ console:
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints
   # - they do not run their own heartbeat
-  # Supported values today: wecom,
-  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin
-  # (e.g. "plugin:telegram", "plugin:lark", "plugin:discord", "plugin:wechat", "plugin:x"). Legacy "slack", "lark", "line", "telegram", "wechat", "whatsapp", "bluesky" and "mixin" select the corresponding plugin.
+  # Supported values today: "plugin:<channel_id>" for a built-in or installed JS channel plugin
+  # (e.g. "plugin:telegram", "plugin:lark", "plugin:discord", "plugin:wechat", "plugin:wecom", "plugin:x"). Legacy "slack", "lark", "line", "telegram", "wechat", "wecom", "whatsapp", "bluesky" and "mixin" select the corresponding plugin.
   managed_runtimes: [] # e.g. ["plugin:telegram", "plugin:slack", "plugin:lark", "plugin:discord", "plugin:x"]
   # Console always includes one built-in local runtime endpoint in-process.
   # Additional external runtime endpoints shown in Console endpoint selector.
@@ -1077,16 +1070,9 @@ mixin:
   # Protected by server.auth_token.
   serve_listen: ""
 
-# WeCom Intelligent Robot (private paired Console channel).
-# Add "wecom" to console.managed_runtimes to connect. The socket is held by the built-in
-# channel-wecom plugin, which has no settings of its own: these keys are the channel's settings.
-wecom:
-  # Dedicated Intelligent Robot Bot ID (or MISTER_MORPH_WECOM_BOT_ID).
-  bot_id: ""
-  # Intelligent Robot Bot Secret; prefer the Console secret store or MISTER_MORPH_WECOM_BOT_SECRET.
-  bot_secret: ""
-  # Private text-only chat mode: confirm each request within 60s, no tools. Changing mode revokes pairing.
-  confirmed_chat: false
+# WeCom Intelligent Robot (`morph plugins channel channel-wecom`, or "plugin:wecom" in console.managed_runtimes).
+# Configured via the built-in `channel-wecom` plugin in Console (Settings > Channels > WeCom),
+# `morph plugins config channel-wecom`, or WECOM_BOT_ID / WECOM_BOT_SECRET.
 
 # WeChat bot mode (`morph wechat`, Tencent iLink protocol, private chats only).
 # WeChat is the built-in `channel-wechat` JS channel plugin: run `morph wechat login` (or connect in

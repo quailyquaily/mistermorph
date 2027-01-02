@@ -99,6 +99,9 @@ func describe(store *plugins.Store, record plugins.Record) string {
 	if plugin.Service != nil {
 		detail += "  service=" + plugin.Service.Entry
 	}
+	if plugin.Reader != nil {
+		detail += "  reader=" + plugin.Reader.Entry
+	}
 	if len(plugin.MCPServers) > 0 {
 		names := make([]string, 0, len(plugin.MCPServers))
 		for _, server := range plugin.MCPServers {
@@ -399,10 +402,16 @@ func printPreview(out io.Writer, p plugins.Preview) {
 	if p.ServiceProblem != "" {
 		fmt.Fprintf(out, "\n  Its service does not read: %s\n", p.ServiceProblem)
 	}
+	if p.Reader != nil {
+		fmt.Fprintf(out, "\n  Adds a URL reader (entry=%s) for url_fetch\n", p.Reader.Entry)
+	}
+	if p.ReaderProblem != "" {
+		fmt.Fprintf(out, "\n  Its reader does not read: %s\n", p.ReaderProblem)
+	}
 	for _, problem := range p.HookProblems {
 		fmt.Fprintf(out, "  %s\n", clifmt.Warn("Not used: "+problem))
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Memory == nil && p.Tools == nil && p.Service == nil && p.Canvas == nil && len(p.Capabilities) == 0 {
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Memory == nil && p.Tools == nil && p.Service == nil && p.Reader == nil && p.Canvas == nil && len(p.Capabilities) == 0 {
 		fmt.Fprintln(out, "\n  It has no skills, no hooks and no roles.")
 	}
 	if len(p.Skipped) > 0 {

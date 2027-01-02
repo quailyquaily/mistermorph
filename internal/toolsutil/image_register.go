@@ -9,9 +9,10 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/imagesession"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/pluginimage"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
-	"github.com/quailyquaily/mistermorph/tools/builtin"
 )
 
 const imageToolRetentionTurns = 16
@@ -22,6 +23,7 @@ type ImageToolsRegisterConfig struct {
 	FileCacheDir    string
 	FileStateDir    string
 	Configured      bool
+	Profile         string
 	Provider        string
 	Model           string
 	Options         llm.ImageProviderOptions
@@ -43,11 +45,18 @@ func LoadImageToolsRegisterConfigFromReader(r runtimeRegisterConfigReader) Image
 	if r == nil {
 		return ImageToolsRegisterConfig{}
 	}
+	fileStateDir := strings.TrimSpace(r.GetString("file_state_dir"))
+	resolvedStateDir := ""
+	if fileStateDir != "" {
+		resolvedStateDir = pathutil.ExpandHomePath(fileStateDir)
+	}
+	studio := pluginimage.ResolveStudioSettings(resolvedStateDir)
 	cfg := ImageToolsRegisterConfig{
-		GenerateEnabled: r.GetBool("tools.image_generate.enabled"),
-		EditEnabled:     r.GetBool("tools.image_edit.enabled"),
+		GenerateEnabled: studio.PluginEnabled && studio.GenerateEnabled,
+		EditEnabled:     studio.PluginEnabled && studio.EditEnabled,
 		FileCacheDir:    strings.TrimSpace(r.GetString("file_cache_dir")),
-		FileStateDir:    strings.TrimSpace(r.GetString("file_state_dir")),
+		FileStateDir:    fileStateDir,
+		Profile:         studio.Profile,
 		Options: llm.ImageProviderOptions{
 			OpenAI:     loadImageOptionsMap(r, "llm.image.options.openai"),
 			Gemini:     loadImageOptionsMap(r, "llm.image.options.gemini"),
@@ -61,10 +70,13 @@ func LoadImageToolsRegisterConfigFromReader(r runtimeRegisterConfigReader) Image
 		CloudflareAccountID: r.GetString("llm.cloudflare.account_id"),
 		CloudflareAPIToken:  r.GetString("llm.cloudflare.api_token"),
 	}
-	// With llm.routes.image set, availability depends on that profile, not on the default model.
+	// With image-studio `profile` or llm.routes.image set, availability depends on that profile.
 	if reader, ok := r.(llmutil.ConfigReader); ok {
 		if values, err := llmutil.RuntimeValuesFromReader(reader); err == nil {
-			if imageValues, err := llmutil.ImageRouteValues(values, values); err == nil {
+			if cfg.Profile == "" {
+				cfg.Profile = strings.TrimSpace(values.Routes.Image.Profile)
+			}
+			if imageValues, err := llmutil.ImageRouteValuesWithProfile(values, values, studio.Profile); err == nil {
 				llmCfg = ImageToolLLMConfigFromValues(imageValues)
 			}
 		}
@@ -163,43 +175,26 @@ func (r *ImageToolRetention) Resolve(mode ImageToolRetentionMode, triggered bool
 }
 
 func RegisterImageTools(reg *tools.Registry, cfg ImageToolsRegisterConfig, client llm.ImageClient, triggered bool) {
-	if reg == nil {
+	if reg == nil || !triggered || (!cfg.GenerateEnabled && !cfg.EditEnabled) || !cfg.Configured ||
+		strings.TrimSpace(cfg.Model) == "" || client == nil || strings.TrimSpace(cfg.FileCacheDir) == "" {
 		return
 	}
-	if !triggered {
-		return
+	stateDir := strings.TrimSpace(cfg.FileStateDir)
+	if stateDir != "" {
+		stateDir = pathutil.ExpandHomePath(stateDir)
 	}
-	if !cfg.GenerateEnabled && !cfg.EditEnabled {
-		return
-	}
-	if !cfg.Configured {
-		return
-	}
-	if strings.TrimSpace(cfg.Model) == "" {
-		return
-	}
-	if client == nil {
-		return
-	}
-	if strings.TrimSpace(cfg.FileCacheDir) == "" {
-		return
-	}
-	toolCfg := builtin.ImageToolConfig{
-		Enabled:  true,
-		Client:   client,
-		Provider: strings.TrimSpace(cfg.Provider),
-		Model:    strings.TrimSpace(cfg.Model),
-		Options:  cloneImageOptions(cfg.Options),
-		Roots:    pathroots.New("", strings.TrimSpace(cfg.FileCacheDir), strings.TrimSpace(cfg.FileStateDir)),
-		Session:  cfg.SessionStore,
-		Scope:    cfg.SessionScope,
-	}
-	if cfg.GenerateEnabled {
-		_ = reg.Replace(builtin.NewImageGenerateTool(toolCfg))
-	}
-	if cfg.EditEnabled {
-		_ = reg.Replace(builtin.NewImageEditTool(toolCfg))
-	}
+	pluginimage.RegisterTools(reg, pluginimage.ToolConfig{
+		GenerateEnabled: cfg.GenerateEnabled,
+		EditEnabled:     cfg.EditEnabled,
+		Client:          client,
+		Profile:         strings.TrimSpace(cfg.Profile),
+		Provider:        strings.TrimSpace(cfg.Provider),
+		Model:           strings.TrimSpace(cfg.Model),
+		Options:         cloneImageOptions(cfg.Options),
+		Roots:           pathroots.New("", strings.TrimSpace(cfg.FileCacheDir), stateDir),
+		Session:         cfg.SessionStore,
+		Scope:           cfg.SessionScope,
+	})
 }
 
 func ImageToolIntentMatches(task string, active bool) bool {

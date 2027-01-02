@@ -78,7 +78,7 @@ func TestBuildListsEveryToolOnTheToolsPage(t *testing.T) {
 	for _, name := range []string{
 		"read_file", "write_file", "edit_file", "bash", "powershell", "url_fetch", "web_search",
 		"plan_create", "job_manage", "job_list", "codemode", "tool_search", "spawn", "coder",
-		"contacts_send", "agent_send", "image_generate", "image_edit", "channel_post",
+		"contacts_send", "agent_send", "channel_post",
 		"memory_save", "memory_search", "memory_forget", "journal_search", "journal_read",
 	} {
 		tool, ok := catalog.Tools[name]

@@ -556,18 +556,24 @@ func (p *Plugin) runJSHandler(ctx context.Context, log *slog.Logger, event strin
 		canvasSeedPath = p.canvasSeedPath()
 	}
 	started := time.Now()
+	var store *Store
+	if strings.TrimSpace(p.StateDir) != "" {
+		store = NewStore(p.StateDir)
+	}
 	host, err := jsvm.Start(ctx, jsvm.Options{
-		PluginName:      p.Name,
-		PluginRoot:      p.Root,
-		DataDir:         p.DataDir,
-		Entry:           handler.Entry,
-		RequiredHook:    exportName,
-		StateFile:       "js_hooks_state.json",
-		CanvasStatePath: canvasStatePath,
-		CanvasSeedPath:  canvasSeedPath,
-		Config:          values,
-		RedactSecrets:   secrets,
-		Logger:          log.With("plugin", p.Name, "event", event, "module", handler.Entry),
+		PluginName:        p.Name,
+		PluginRoot:        p.Root,
+		DataDir:           p.DataDir,
+		Entry:             handler.Entry,
+		RequiredHook:      exportName,
+		StateFile:         "js_hooks_state.json",
+		CanvasStatePath:   canvasStatePath,
+		CanvasSeedPath:    canvasSeedPath,
+		Config:            values,
+		RedactSecrets:     secrets,
+		Logger:            log.With("plugin", p.Name, "event", event, "module", handler.Entry),
+		ModelsCatalogFunc: store.modelsCatalogFor(p),
+		ImageOpFunc:       store.imageOpFor(p),
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {

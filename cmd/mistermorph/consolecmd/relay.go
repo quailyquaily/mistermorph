@@ -16,14 +16,19 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configsettings"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/linelegacy"
+	"github.com/quailyquaily/mistermorph/internal/pluginimage"
+	"github.com/quailyquaily/mistermorph/internal/pluginreader"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
+	"github.com/quailyquaily/mistermorph/internal/pricingutil"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
+	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
+	"github.com/quailyquaily/mistermorph/llm"
 )
 
 func (s *server) configuredRuntimeAuthToken() string {
@@ -61,6 +66,36 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 		StateDir:  s.cfg.stateDir,
 		Active:    func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
 		StartTask: s.startPluginCanvasTask,
+		ModelsCatalog: func(_ context.Context) (any, error) {
+			reader := s.currentRuntimeConfigReader()
+			pricingFile := ""
+			configPath := ""
+			if reader != nil {
+				pricingFile = reader.GetString("llm.pricing_file")
+				configPath = strings.TrimSpace(reader.GetString("config"))
+				if configPath == "" {
+					configPath = strings.TrimSpace(reader.ConfigFileUsed())
+				}
+			}
+			catalog, _, err := pricingutil.LoadCatalog(pricingFile, configPath)
+			if err != nil {
+				return nil, err
+			}
+			return llm.BuildPricedCatalog(catalog), nil
+		},
+		ImageOp: pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.RouteStatus {
+			reader := s.currentRuntimeConfigReader()
+			if reader == nil {
+				return pluginimage.RouteStatus{}
+			}
+			imgCfg := toolsutil.LoadImageToolsRegisterConfigFromReader(reader)
+			return pluginimage.RouteStatus{
+				Configured: imgCfg.Configured && strings.TrimSpace(imgCfg.Model) != "",
+				Profile:    imgCfg.Profile,
+				Provider:   imgCfg.Provider,
+				Model:      imgCfg.Model,
+			}
+		}),
 		LegacyConfigKeys: func(p *plugins.Plugin) []string {
 			if slacklegacy.IsBuiltin(p) {
 				return slacklegacy.FallbackKeys(s.currentRuntimeConfigReader(), plugins.NewStore(s.cfg.stateDir), p)
@@ -96,6 +131,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 		AfterLogout: s.clearLegacyChannelLogin,
 		OnChange: func() {
 			if stateDir := strings.TrimSpace(s.cfg.stateDir); stateDir != "" {
+				if mgr := pluginreader.For(stateDir); mgr != nil {
+					mgr.Close()
+				}
 				if runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" {
 					pluginservice.For(stateDir).Reconcile(context.Background(), s.logger())
 				} else {
@@ -403,10 +441,6 @@ func (s *server) reloadManagedRuntimesForLogin() {
 	}
 	s.settingsWriteMu.Lock()
 	defer s.settingsWriteMu.Unlock()
-	if s.wecomPolicyPending {
-		s.logger().Warn("managed_runtime_login_waiting_for_config_reload")
-		return
-	}
 	if err := s.managed.ReloadConfig(s.currentRuntimeConfigReader()); err != nil {
 		s.logger().Warn("managed_runtime_reload_after_login_failed", "error", err.Error())
 	}

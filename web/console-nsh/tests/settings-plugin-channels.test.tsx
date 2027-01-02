@@ -115,7 +115,7 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
   await app.waitFor("id:settings-save-bar-save");
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => savedManagedRuntimes.includes("plugin:discord"));
-  expect(savedManagedRuntimes).toEqual(["wecom", "plugin:discord"]);
+  expect(savedManagedRuntimes).toEqual(["plugin:discord", "plugin:wecom"]);
   await app.waitFor("id:settings-channel-plugin:discord-running");
 });
 
@@ -393,7 +393,8 @@ test("Settings › Channels without any channel plugin has no Add Plugin button"
     },
   });
 
-  await app.waitFor("id:settings-channel-wecom");
+  await app.waitFor("id:settings-channels");
+  expect(app.shows("id:settings-channel-wecom")).toBe(false);
   expect(app.shows("id:settings-channels-add-plugin")).toBe(false);
   expect(app.shows("text:Add Plugin")).toBe(false);
 });
@@ -879,4 +880,77 @@ test("Mixin is a plugin channel: one tile, the plugin's fields, and a legacy run
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => (saved || []).includes("plugin:mixin"));
   expect(saved).toEqual(["plugin:mixin"]);
+});
+
+test("WeCom is a plugin channel: one tile, the plugin's fields, and a legacy runtime entry saved as plugin:wecom", async () => {
+  let saved: string[] | null = null;
+  const wecom = {
+    name: "channel-wecom",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "0.2.0",
+    description: "WeCom Intelligent Robot JS channel plugin.",
+    skills: [],
+    hooks: [],
+    channel: {
+      id: "wecom",
+      title: "WeCom",
+      entry: "channel.js",
+      contact_protocols: ["wecom", "wecom_user"],
+      capabilities: ["dm", "group", "approvals"],
+    },
+    config_fields: [
+      { key: "bot_id", label: "Bot ID", type: "string", required: true },
+      { key: "bot_secret", label: "Bot Secret", type: "secret", required: true },
+      { key: "owner_user_ids", label: "Owner User IDs", type: "string" },
+      { key: "allowed_chat_ids", label: "Allowed Chat IDs", type: "string" },
+      { key: "endpoint", label: "WebSocket Endpoint", type: "string" },
+    ],
+    config: { bot_id: "aibot_1" },
+    config_secrets: { bot_secret: { configured: true, source: "file" } },
+    config_missing: [],
+  };
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      "GET /settings/console": () => ({ body: channelsConsolePayload(saved || ["wecom"]) }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [wecom] } }),
+      "PUT /settings/console": (req: any) => {
+        const body = req.json || (typeof req.body === "string" ? JSON.parse(req.body) : req.body);
+        saved = Array.isArray(body?.managed_runtimes) ? body.managed_runtimes : [];
+        return { body: { ...channelsConsolePayload(saved || []), apply_mode: "runtime_restart" } };
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-channel-plugin:wecom");
+  await app.waitFor("id:settings-channel-plugin:wecom-running");
+  expect(app.shows("id:settings-channel-wecom")).toBe(false);
+
+  await app.press("id:settings-channel-plugin:wecom");
+  await app.waitFor("id:settings-channel-plugin-wecom");
+  for (const label of ["Bot ID", "Bot Secret", "Owner User IDs", "Allowed Chat IDs", "WebSocket Endpoint"]) {
+    await app.waitFor(`text:${label}`);
+  }
+  expect(app.shows("id:settings-wecom-pair")).toBe(false);
+
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => saved !== null);
+  expect(saved).toEqual([]);
+  await app.waitFor("id:settings-channel-plugin:wecom-running", { state: "gone" });
+
+  await app.press("id:settings-channel-plugin:wecom");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => (saved || []).includes("plugin:wecom"));
+  expect(saved).toEqual(["plugin:wecom"]);
 });

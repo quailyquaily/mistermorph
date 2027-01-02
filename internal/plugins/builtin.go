@@ -31,6 +31,11 @@ var hasBash = sync.OnceValue(func() bool {
 	return err == nil
 })
 
+// EmbeddedBuiltinFS returns the read-only embedded filesystem of compiled-in built-in plugins.
+func EmbeddedBuiltinFS() fs.FS {
+	return builtinFS
+}
+
 // BuiltinSource is the source a built-in plugin's record has.
 const BuiltinSource = "builtin"
 

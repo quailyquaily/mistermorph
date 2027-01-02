@@ -248,8 +248,6 @@ func consoleRuntimeBoundaryReader(stateDir, cacheDir string) *viper.Viper {
 	reader.Set("heartbeat.enabled", false)
 	reader.Set("cron.enabled", false)
 	reader.Set("guard.enabled", false)
-	reader.Set("tools.image_generate.enabled", false)
-	reader.Set("tools.image_edit.enabled", false)
 	reader.Set("server.auth_token", "runtime-boundary-token")
 	return reader
 }

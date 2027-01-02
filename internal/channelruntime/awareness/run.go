@@ -57,7 +57,6 @@ type RunOptions struct {
 	InspectRequest    bool
 	Notifier          Notifier
 	CronNotify        CronNotifyFunc
-	WeComRun          func(context.Context, cronstore.DueTask) error
 	PokeRequests      <-chan PokeRequest
 	CronRequests      <-chan CronRequest
 	CronEnabled       bool
@@ -358,12 +357,6 @@ func runAwarenessLoop(ctx context.Context, d Dependencies, opts RunOptions) (run
 				MaxConcurrency: opts.CronMaxConcurrency,
 				Run: func(ctx context.Context, due cronstore.DueTask) error {
 					task := due.Task
-					if strings.HasPrefix(strings.ToLower(strings.TrimSpace(task.ChatID)), "wecom:") {
-						if opts.WeComRun == nil {
-							return errors.New("wecom reminder target unavailable")
-						}
-						return opts.WeComRun(ctx, due)
-					}
 					if strings.TrimSpace(task.ID) == cronstore.HeartbeatTaskID {
 						taskText, empty, err := awarenessutil.BuildHeartbeatTask(opts.ChecklistPath)
 						if err != nil {

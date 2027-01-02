@@ -48,8 +48,6 @@ func Build() Catalog {
 		builtin.NewJobManageTool(true, "", ""),
 		builtin.NewJobListTool(""),
 		builtin.NewPlanCreateTool(nil, "", nil, 0),
-		builtin.NewImageGenerateTool(builtin.ImageToolConfig{}),
-		builtin.NewImageEditTool(builtin.ImageToolConfig{}),
 		builtin.NewChannelPostTool(),
 	}
 	general = append(general, agent.EngineTools()...)

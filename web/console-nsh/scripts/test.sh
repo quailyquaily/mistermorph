@@ -69,7 +69,6 @@ node scripts/make-paste-fixtures.mjs
 #   lib/core/avatar-identity: the avatars' names, put together from their parts in each language;
 #   lib/pluginCanvasGuard: the script a plugin canvas's web view runs before its page, against a
 #     document made of fakes;
-#   lib/core/models-library: the Models page's arithmetic, what a request costs on each model;
 #   scripts/intl-new: every Intl formatter made with `new`, which the apps' engine needs;
 #   scripts/elevation: every elevation drop shadow goes through components/elevation.ts (no stray shadowColor());
 #   scripts/dev-proxy: the dev proxy's WebSocket forwarding, for hot reload and the task streams;
@@ -77,7 +76,7 @@ node scripts/make-paste-fixtures.mjs
 #   lib/core/request-error: a failed request's type, and where a failed login belongs by it.
 checks="scripts/ui-components-inventory scripts/color-steps scripts/type-scale scripts/testflight-submit
   scripts/play-upload scripts/image-clip lib/qrScannerPage scripts/logo-marks lib/core/solo-overview
-  lib/core/avatar-identity lib/core/models-library scripts/intl-new scripts/elevation scripts/dev-proxy
+  lib/core/avatar-identity scripts/intl-new scripts/elevation scripts/dev-proxy
   lib/core/stream-smoother lib/core/request-error lib/core/session-activity lib/core/relayE2E lib/pluginCanvasGuard
   lib/core/chat-away-recaps"
 background=""

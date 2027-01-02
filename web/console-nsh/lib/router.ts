@@ -59,7 +59,6 @@ export type PageKey =
   | "soloWorkspaces"
   | "context"
   | "stats"
-  | "models"
   | "coders"
   | "logs"
   | "todo"
@@ -152,8 +151,8 @@ const ROUTES: RouteDef[] = [
   // The agent's known workspaces, from the composer's menu in Solo (FT221).
   { pattern: `${ENDPOINT_SCOPE}/solo/workspaces`, page: "soloWorkspaces", meta: { endpointScoped: true } },
   { pattern: `${ENDPOINT_SCOPE}/stats`, page: "stats", meta: { endpointScoped: true } },
-  // What the models cost, from Usage.
-  { pattern: `${ENDPOINT_SCOPE}/models`, page: "models", meta: { endpointScoped: true } },
+  // Models is now the built-in `models` plugin Canvas; its old address redirects there.
+  { pattern: `${ENDPOINT_SCOPE}/models`, redirect: "/plugins/models" },
   // The coding CLIs' subscription quotas, from Usage.
   { pattern: `${ENDPOINT_SCOPE}/coders`, page: "coders", meta: { endpointScoped: true } },
   // Audit is a section of Settings; its old address opens it there, for the same agent.
@@ -193,7 +192,7 @@ const ROUTES: RouteDef[] = [
   { pattern: "/runtime", redirect: "/settings/usage" },
   { pattern: "/dashboard", redirect: "/settings/usage" },
   { pattern: "/stats", redirect: "/stats" },
-  { pattern: "/models", redirect: "/models" },
+  { pattern: "/models", redirect: "/plugins/models" },
   { pattern: "/coders", redirect: "/coders" },
   { pattern: "/audit", redirect: "/settings/audit" },
   { pattern: "/logs", redirect: "/logs" },

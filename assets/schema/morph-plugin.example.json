@@ -22,7 +22,8 @@
     "icon.svg",
     "memory.js",
     "tools.js",
-    "service.js"
+    "service.js",
+    "reader.js"
   ],
   "capabilities": ["workspace", "orchestration"],
 
@@ -72,6 +73,8 @@
   },
 
   "service": { "entry": "service.js" },
+
+  "reader": { "entry": "reader.js" },
 
   "jobs": [
     { "name": "weekly-review", "title": "Weekly review", "description": "Sums up the week's notes.", "cron": "0 9 * * 1", "tz": "Asia/Tokyo", "file": "jobs/weekly-review.md", "enabled": false }

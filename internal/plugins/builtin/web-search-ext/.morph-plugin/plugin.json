@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "schema_version": 2,
+  "name": "web-search-ext",
+  "id": "com.mistermorph.web-search-ext",
+  "title": "Web Search Providers",
+  "version": "0.1.0",
+  "description": "Commercial API-keyed search providers (Tavily, Brave Search, Exa API, Serper) upgrading web_search when configured and providing on-demand domain/freshness filtered search.",
+  "tools": {
+    "entry": "tools.js",
+    "description": "API-keyed web search across Tavily, Brave Search, Exa, and Serper with domain and freshness filters.",
+    "on_demand": true,
+    "tool_search": {
+      "enabled": true
+    }
+  },
+  "config": [
+    {
+      "key": "provider_order",
+      "label": "Provider Priority",
+      "type": "string",
+      "default": "tavily,brave,exa,serper",
+      "placeholder": "tavily,brave,exa,serper",
+      "description": "Comma-separated priority order of configured API-keyed search providers."
+    },
+    {
+      "key": "fallback_to_public",
+      "label": "Fallback to Public Search",
+      "type": "boolean",
+      "default": true,
+      "description": "When enabled, web_search falls back to built-in zero-config search providers if all configured API-keyed providers fail."
+    },
+    {
+      "key": "tavily_api_key",
+      "label": "Tavily API Key",
+      "type": "secret",
+      "env": "TAVILY_API_KEY",
+      "placeholder": "tvly-...",
+      "description": "Optional Tavily Search API key (api.tavily.com)."
+    },
+    {
+      "key": "brave_api_key",
+      "label": "Brave Search API Key",
+      "type": "secret",
+      "env": "BRAVE_SEARCH_API_KEY",
+      "placeholder": "BSA...",
+      "description": "Optional Brave Search API subscription token (api.search.brave.com)."
+    },
+    {
+      "key": "exa_api_key",
+      "label": "Exa API Key",
+      "type": "secret",
+      "env": "EXA_API_KEY",
+      "description": "Optional Exa Search API key (api.exa.ai)."
+    },
+    {
+      "key": "serper_api_key",
+      "label": "Serper API Key",
+      "type": "secret",
+      "env": "SERPER_API_KEY",
+      "description": "Optional Serper Google Search API key (google.serper.dev)."
+    }
+  ]
+}

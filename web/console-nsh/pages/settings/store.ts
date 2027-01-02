@@ -218,8 +218,6 @@ const DEFAULT_TOOLS = {
   web_search: true,
   bash: true,
   powershell: false,
-  image_generate: true,
-  image_edit: true,
 };
 
 // Tools that had another name: an agent of an earlier version reports and takes their switch under
@@ -1220,10 +1218,6 @@ export function createSettingsStore() {
   }
 
   function channelFieldSet(kind: string, field: string): boolean {
-    if (kind === "wecom") {
-      const path = `wecom.${field}`;
-      return !!consoleFieldStates()[path]?.configured || trimText(consoleConfigValues()[path]) !== "";
-    }
     return (
       trimText(channelState(kind)?.[field]) !== "" || consoleSecretField(kind, field)?.configured === true || consoleFieldEnvManaged(kind, field)
     );
@@ -2978,7 +2972,7 @@ export function createSettingsStore() {
     for (const entry of values) {
       if (typeof entry === "string" && isPluginChannelId(entry)) {
         nextPluginRuntimes[entry] = true;
-      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack" || entry === "lark" || entry === "line" || entry === "wechat" || entry === "mixin") {
+      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack" || entry === "lark" || entry === "line" || entry === "wechat" || entry === "wecom" || entry === "mixin") {
         nextPluginRuntimes[`plugin:${entry}`] = true;
       }
     }

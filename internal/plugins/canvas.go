@@ -319,7 +319,7 @@ func (s *Store) canvasView(ctx context.Context, name, target string) (CanvasView
 		view.HTML = canvasDocument(string(page), media...)
 		view.CSP = CanvasContentSecurityPolicy(media...)
 	} else if target == nativeCanvasRuntime {
-		view.Module, err = s.nativeModule(ctx, p.Name, page, false)
+		view.Module, err = s.nativeModuleForPlugin(ctx, p, page, false)
 		if err != nil {
 			return CanvasView{}, &canvasError{status: http.StatusUnprocessableEntity, message: err.Error()}
 		}
@@ -678,16 +678,18 @@ func (s *Store) runCanvasJS(ctx context.Context, p *Plugin, action CanvasAction,
 	}
 
 	host, err := jsvm.Start(runCtx, jsvm.Options{
-		PluginName:      p.Name,
-		PluginRoot:      p.Root,
-		DataDir:         p.DataDir,
-		Entry:           action.Entry,
-		RequiredHook:    action.Export,
-		StateFile:       "js_canvas_state.json",
-		CanvasStatePath: p.canvasStatePath(),
-		CanvasSeedPath:  p.canvasSeedPath(),
-		Config:          values,
-		RedactSecrets:   secrets,
+		PluginName:        p.Name,
+		PluginRoot:        p.Root,
+		DataDir:           p.DataDir,
+		Entry:             action.Entry,
+		RequiredHook:      action.Export,
+		StateFile:         "js_canvas_state.json",
+		CanvasStatePath:   p.canvasStatePath(),
+		CanvasSeedPath:    p.canvasSeedPath(),
+		Config:            values,
+		RedactSecrets:     secrets,
+		ModelsCatalogFunc: s.modelsCatalogFor(p),
+		ImageOpFunc:       s.imageOpFor(p),
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {

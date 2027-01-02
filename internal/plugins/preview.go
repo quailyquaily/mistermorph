@@ -89,6 +89,8 @@ type Preview struct {
 	ToolsProblem   string       `json:"tools_problem,omitempty"`
 	Service        *ServiceSpec `json:"service,omitempty"`
 	ServiceProblem string       `json:"service_problem,omitempty"`
+	Reader         *ReaderSpec  `json:"reader,omitempty"`
+	ReaderProblem  string       `json:"reader_problem,omitempty"`
 	// Installed is set when a plugin of this name is installed already: installing requires Replace.
 	Installed bool `json:"installed,omitempty"`
 	// Builtin is set when the installed plugin of this name comes inside the program and cannot be replaced.
@@ -414,6 +416,8 @@ func PreviewOf(p *Plugin) Preview {
 		ToolsProblem:   p.ToolsProblem,
 		Service:        p.Service,
 		ServiceProblem: p.ServiceProblem,
+		Reader:         p.Reader,
+		ReaderProblem:  p.ReaderProblem,
 	}
 	if len(p.Agents) > 0 {
 		preview.RoleSet = RoleSetID(p.Name)

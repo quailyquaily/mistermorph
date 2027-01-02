@@ -3,14 +3,56 @@
   "name": "channel-wecom",
   "id": "com.mistermorph.channel-wecom",
   "title": "WeCom",
-  "description": "WeCom Intelligent Robot socket for the private WeCom channel. It only moves messages: the Console owns the bot's settings, the owner pairing and every delivery (Settings > Channels > WeCom).",
-  "version": "0.1.0",
+  "description": "WeCom (Enterprise WeChat) Intelligent Robot over the outbound WebSocket for direct messages and group chats.",
+  "version": "0.2.0",
   "channel": {
     "id": "wecom",
     "entry": "channel.js",
     "icon": "icon.svg",
     "contact_prefixes": ["wecom:", "wecom_user:"],
     "max_text_length": 20480,
-    "capabilities": ["dm"]
-  }
+    "group_trigger_default": "strict",
+    "capabilities": ["dm", "group", "approvals"]
+  },
+  "config": [
+    {
+      "key": "bot_id",
+      "label": "Bot ID",
+      "type": "string",
+      "required": true,
+      "env": "WECOM_BOT_ID",
+      "placeholder": "aibot_...",
+      "description": "Bot ID of the WeCom Intelligent Robot."
+    },
+    {
+      "key": "bot_secret",
+      "label": "Bot Secret",
+      "type": "secret",
+      "required": true,
+      "env": "WECOM_BOT_SECRET",
+      "description": "Bot Secret of the WeCom Intelligent Robot."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner User IDs",
+      "type": "string",
+      "placeholder": "zhangsan, lisi",
+      "description": "WeCom user IDs of the people who own this agent, separated by commas or new lines. Their direct messages are the owner's, and heartbeat notifications go to them."
+    },
+    {
+      "key": "allowed_chat_ids",
+      "label": "Allowed Chat IDs",
+      "type": "string",
+      "placeholder": "zhangsan, wr_group123",
+      "description": "Allowed WeCom user IDs or group chat IDs, separated by commas or new lines. Leave empty to allow every chat the bot receives messages in."
+    },
+    {
+      "key": "endpoint",
+      "label": "WebSocket Endpoint",
+      "type": "string",
+      "default": "wss://openws.work.weixin.qq.com",
+      "placeholder": "wss://openws.work.weixin.qq.com",
+      "description": "WebSocket endpoint of the WeCom Intelligent Robot service."
+    }
+  ]
 }

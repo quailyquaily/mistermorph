@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "schema_version": 2,
+  "name": "models",
+  "id": "com.mistermorph.models",
+  "title": "Models",
+  "version": "0.1.0",
+  "description": "Interactive price map and per-request cost estimator for priced LLM chat models across providers, long-context tiers, and cache shares.",
+  "capabilities": ["models"],
+  "canvas": {
+    "entry": "canvas/Page.tsx",
+    "type": "native",
+    "surface": "nav",
+    "actions": [
+      {
+        "name": "refresh",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

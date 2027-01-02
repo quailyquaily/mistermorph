@@ -80,51 +80,38 @@ test("Tools: a switch joins the save bar and Save sends the tools", async () => 
   await app.waitUntil(() => app.texts().some((text) => text.includes('"name": "bash"')));
 });
 
-const WECOM_SET_UP = { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } };
+const WECOM_PLUGIN = {
+  name: "channel-wecom",
+  source: "builtin",
+  builtin: true,
+  enabled: true,
+  version: "0.2.0",
+  description: "WeCom Intelligent Robot JS channel plugin.",
+  skills: [],
+  hooks: [],
+  channel: {
+    id: "wecom",
+    title: "WeCom",
+    entry: "channel.js",
+    contact_protocols: ["wecom", "wecom_user"],
+    capabilities: ["dm", "group", "approvals"],
+  },
+  config_fields: [
+    { key: "bot_id", label: "Bot ID", type: "string", required: true },
+    { key: "bot_secret", label: "Bot Secret", type: "secret", required: true },
+  ],
+  config: { bot_id: "aibot_1" },
+  config_secrets: { bot_secret: { configured: true, source: "file" } },
+  config_missing: [],
+};
 
-test("Channels: tiles by state; a channel's pane edits its draft, and Save sends one request", async () => {
-  let body: any = null;
-  const { app } = await openConsole({
-    location: "/e/default/settings/channels",
-    api: {
-      "GET /settings/console": { body: consoleSettings({ field_states: WECOM_SET_UP }) },
-      "GET /settings/wecom": { body: { connection: "disabled" } },
-      "PUT /settings/console": (request) => {
-        body = request.json;
-        return { body: consoleSettings({ managed_runtimes: [], field_states: WECOM_SET_UP, config_values: { "wecom.confirmed_chat": true } }) };
-      },
-    },
-  });
-  await app.waitFor("id:settings-channel-wecom");
-  // WeCom has its bot: configured, and running in the console.
-  await app.waitFor("text:/^configured$/i");
-  expect(app.shows("id:settings-channel-wecom-running")).toBe(true);
-  await app.press("id:settings-channel-wecom");
-  await app.waitFor("id:settings-channel-pane");
-  await app.waitFor("id:setting-wecom.confirmed_chat-switch");
-  await app.press("id:setting-wecom.confirmed_chat-switch");
-  await app.press("id:settings-channel-run-in-console-switch");
-  await app.waitFor("id:settings-save-bar");
-  // Closing the pane keeps the draft.
-  await app.press("id:settings-channel-close");
-  await app.waitFor("id:settings-channel-pane", { state: "gone" });
-  await app.press("id:settings-save-bar-save");
-  await app.waitUntil(() => body !== null);
-  expect(body.config_changes).toEqual({ "wecom.confirmed_chat": true });
-  expect(body.managed_runtimes).toEqual([]);
-  await app.waitFor("id:settings-save-bar", { state: "gone" });
-});
-
-test("Channels: WeCom's Run in Console switch alone saves, survives reload and can be turned off", async () => {
+test("Channels: WeCom plugin channel's Run in Console switch saves, survives reload and can be turned off", async () => {
   let runtimes = ["plugin:discord"];
   const writes: unknown[] = [];
-  const settings = () => consoleSettings({
-    managed_runtimes: runtimes,
-    field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
-  });
+  const settings = () => consoleSettings({ managed_runtimes: runtimes });
   const api: Record<string, ApiHandler> = {
     "GET /settings/console": () => ({ body: settings() }),
-    "GET /settings/wecom": { body: { connection: "disabled" } },
+    "GET /settings/plugins": { body: { ok: true, active: true, items: [WECOM_PLUGIN] } },
     "PUT /settings/console": (request) => {
       writes.push(request.json);
       runtimes = request.json.managed_runtimes;
@@ -133,9 +120,9 @@ test("Channels: WeCom's Run in Console switch alone saves, survives reload and c
   };
   for (const enable of [true, false]) {
     const { app } = await openConsole({ location: "/e/default/settings/channels", api });
-    await app.waitFor("id:settings-channel-wecom");
-    expect(app.shows("id:settings-channel-wecom-running")).toBe(!enable);
-    await app.press("id:settings-channel-wecom");
+    await app.waitFor("id:settings-channel-plugin:wecom");
+    expect(app.shows("id:settings-channel-plugin:wecom-running")).toBe(!enable);
+    await app.press("id:settings-channel-plugin:wecom");
     await app.waitFor("id:settings-channel-run-in-console-switch");
     expect(app.shows("id:settings-save-bar")).toBe(false);
     await app.press("id:settings-channel-run-in-console-switch");
@@ -143,256 +130,12 @@ test("Channels: WeCom's Run in Console switch alone saves, survives reload and c
     await app.press("id:settings-channel-close");
     await app.press("id:settings-save-bar-save");
     await app.waitFor("id:settings-save-bar", { state: "gone" });
-    expect(app.shows("id:settings-channel-wecom-running")).toBe(enable);
+    expect(app.shows("id:settings-channel-plugin:wecom-running")).toBe(enable);
   }
   expect(writes).toEqual([
-    { config_revision: "rev-1", managed_runtimes: ["wecom", "plugin:discord"] },
+    { config_revision: "rev-1", managed_runtimes: ["plugin:discord", "plugin:wecom"] },
     { config_revision: "rev-1", managed_runtimes: ["plugin:discord"] },
   ]);
-});
-
-test("Channels: WeCom confirmed chat saves and reflects active runtime status", async () => {
-  let saved: any = null;
-  let active = false;
-  const settings = () => consoleSettings({
-    managed_runtimes: ["wecom"],
-    config_values: { "wecom.confirmed_chat": active },
-    field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
-  });
-  const { app } = await openConsole({
-    location: "/e/default/settings/channels",
-    api: {
-      "GET /settings/console": () => ({ body: settings() }),
-      "GET /settings/wecom": () => ({ body: { connection: "unpaired", confirmed_chat: active } }),
-      "PUT /settings/console": (request) => {
-        saved = request.json;
-        active = saved.config_changes["wecom.confirmed_chat"];
-        return { body: settings() };
-      },
-    },
-  });
-  await app.waitFor("id:settings-channel-wecom");
-  await app.press("id:settings-channel-wecom");
-  await app.waitFor("id:setting-wecom.confirmed_chat-switch");
-  expect(app.shows("id:settings-wecom-chat-active")).toBe(false);
-  await app.press("id:setting-wecom.confirmed_chat-switch");
-  await app.waitFor("id:settings-save-bar");
-  expect(app.shows("id:settings-wecom-chat-active")).toBe(false);
-  await app.press("id:settings-save-bar-save");
-  await app.waitUntil(() => saved !== null);
-  expect(saved.config_changes).toEqual({ "wecom.confirmed_chat": true });
-  await app.waitFor("id:settings-wecom-chat-active");
-  await app.waitFor("id:settings-wecom-pair");
-});
-
-test("Channels: closing the WeCom pane keeps its draft and saves enable with restrictive config in one request", async () => {
-  let runtimes = ["plugin:discord"];
-  let confirmedChat = false;
-  let failNextSave = true;
-  const writes: any[] = [];
-  let wecomPolls = 0;
-  const settings = () => consoleSettings({
-    config_revision: "rev-1",
-    managed_runtimes: runtimes,
-    config_values: { "wecom.confirmed_chat": confirmedChat },
-    field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
-  });
-  const { app } = await openConsole({
-    location: "/e/default/settings/channels",
-    api: {
-      "GET /settings/console": () => ({ body: settings() }),
-      "GET /settings/wecom": () => {
-        wecomPolls += 1;
-        return { body: { connection: "disabled", confirmed_chat: confirmedChat } };
-      },
-      "PUT /settings/console": (request) => {
-        writes.push(request.json);
-        if (failNextSave) {
-          failNextSave = false;
-          return { status: 503, body: { error: "WeCom secret store unavailable" } };
-        }
-        runtimes = request.json.managed_runtimes ?? runtimes;
-        confirmedChat = request.json.config_changes?.["wecom.confirmed_chat"] ?? confirmedChat;
-        return { body: settings() };
-      },
-    },
-  });
-  await app.waitFor("id:settings-channel-wecom");
-  expect(wecomPolls).toBe(0);
-  expect(app.shows("id:settings-channel-wecom-running")).toBe(false);
-
-  await app.press("id:settings-channel-wecom");
-  await app.waitFor("id:setting-wecom.confirmed_chat-switch");
-  await app.waitUntil(() => wecomPolls >= 1);
-  await app.press("id:setting-wecom.confirmed_chat-switch");
-  await app.press("id:settings-channel-run-in-console-switch");
-  await app.waitFor("id:settings-save-bar");
-
-  // Closing the pane keeps the wecom.* draft registered and stops status polling.
-  await app.press("id:settings-channel-close");
-  await app.waitFor("id:settings-channel-pane", { state: "gone" });
-  expect(app.shows("id:settings-save-bar")).toBe(true);
-
-  // A 503 on the single merged request commits neither managed_runtimes nor config_changes.
-  await app.press("id:settings-save-bar-save");
-  await app.waitUntil(() => writes.length === 1);
-  expect(writes[0]).toEqual({
-    config_revision: "rev-1",
-    managed_runtimes: ["wecom", "plugin:discord"],
-    config_changes: { "wecom.confirmed_chat": true },
-    reset: [],
-  });
-  expect(runtimes).toEqual(["plugin:discord"]);
-  expect(confirmedChat).toBe(false);
-  expect(app.shows("id:settings-save-bar")).toBe(true);
-
-  // Retrying commits both in one version-stamped request.
-  await app.press("id:settings-save-bar-save");
-  await app.waitUntil(() => writes.length === 2);
-  await app.waitFor("id:settings-save-bar", { state: "gone" });
-  expect(writes[1]).toEqual({
-    config_revision: "rev-1",
-    managed_runtimes: ["wecom", "plugin:discord"],
-    config_changes: { "wecom.confirmed_chat": true },
-    reset: [],
-  });
-  expect(app.shows("id:settings-channel-wecom-running")).toBe(true);
-});
-
-async function openWeComPane(status: () => any, post?: ApiHandler) {
-  const api: Record<string, ApiHandler> = {
-    "GET /settings/console": { body: consoleSettings({
-      managed_runtimes: ["wecom"],
-      field_states: { "wecom.bot_id": { configured: true }, "wecom.bot_secret": { configured: true } },
-    }) },
-    "GET /settings/wecom": () => status(),
-  };
-  if (post) api["POST /settings/wecom"] = post;
-  const { app } = await openConsole({
-    location: "/e/default/settings/channels",
-    api,
-  });
-  await app.waitFor("id:settings-channel-wecom");
-  await app.press("id:settings-channel-wecom");
-  await app.waitFor("id:setting-wecom.confirmed_chat-switch");
-  expect(app.shows("id:setting-wecom.confirmed_owner-switch")).toBe(false);
-  return app;
-}
-
-test("Channels: WeCom pairing shows the /pair steps, checks the pasted code and binds only on confirmation", async () => {
-  const posted: any[] = [];
-  const candidate = { id: "c", bot: "robot", organization: "org", user: "one" };
-  let state: any = { connection: "unpaired", delayed_delivery: true };
-  const app = await openWeComPane(() => ({ body: state }), (request) => {
-    posted.push(request.json);
-    if (request.json.action === "pair_code") {
-      if (request.json.code !== "ABCD-EFGH") return { status: 409, body: { error: "WeCom control unavailable" } };
-      state = { ...state, connection: "awaiting_confirmation", candidate };
-      return { body: { ok: true, candidate } };
-    }
-    if (request.json.action === "pair_cancel") state = { connection: "unpaired", delayed_delivery: true };
-    if (request.json.action === "confirm") state = { connection: "ready", bound: true, owner: { bot: "robot", organization: "org", user: "one" } };
-    return { body: { ok: true } };
-  });
-  // The instructions are there without asking for them: nothing in the Console creates a code.
-  await app.waitFor("id:settings-wecom-pair");
-  expect(posted).toEqual([]);
-  for (const text of [
-    "1. In WeCom, open a private chat with the bot and send /pair as a message on its own.",
-    "2. The bot replies in that chat with a one-time code, valid for five minutes.",
-    "3. Enter the code here, then confirm the account shown.",
-    "Pairing makes that WeCom account the owner: it can chat with the agent, run its tools in the configured workspace, approve actions, and receive reminders and proactive messages.",
-    "Only enter a code you received yourself, in your own WeCom chat. Never enter a code someone else gave you: that would make them the owner.",
-  ]) {
-    expect(app.texts()).toContain(text);
-  }
-  expect(app.texts()).not.toContain("Create pairing code");
-  expect(app.shows("id:settings-wecom-confirm")).toBe(false);
-  expect(app.enabled("id:settings-wecom-pair-check")).toBe(false);
-
-  // A refused code says why it may have failed, and names no one.
-  await app.type("id:settings-wecom-pair-code", "WRONG");
-  await app.press("id:settings-wecom-pair-check");
-  await app.waitFor("id:settings-wecom-error");
-  expect(app.texts()).toContain("That code was not accepted. It may be mistyped, expired or already used. After five wrong tries, send /pair again.");
-  expect(posted).toEqual([{ action: "pair_code", code: "WRONG" }]);
-  expect(app.shows("id:settings-wecom-confirm")).toBe(false);
-
-  // The right code only names the candidate. "This is not me" drops it.
-  await app.clear("id:settings-wecom-pair-code");
-  await app.type("id:settings-wecom-pair-code", "ABCD-EFGH");
-  await app.press("id:settings-wecom-pair-check");
-  await app.waitFor("id:settings-wecom-confirm");
-  expect(app.shows("id:settings-wecom-pair")).toBe(false);
-  expect(app.shows("id:settings-wecom-error")).toBe(false);
-  expect(app.texts()).toContain("Confirm this owner");
-  expect(app.texts()).toContain("one");
-  expect(app.shows("id:settings-wecom-confirm-access")).toBe(true);
-  await app.press("id:settings-wecom-pair-cancel");
-  await app.waitFor("id:settings-wecom-pair");
-  expect(app.shows("id:settings-wecom-confirm")).toBe(false);
-  expect(app.value("id:settings-wecom-pair-code")).toBe("");
-
-  await app.type("id:settings-wecom-pair-code", "ABCD-EFGH");
-  await app.press("id:settings-wecom-pair-check");
-  await app.waitFor("id:settings-wecom-confirm");
-  expect(app.enabled("id:settings-wecom-confirm")).toBe(true);
-  await app.press("id:settings-wecom-confirm");
-  await app.waitFor("id:settings-wecom-owner");
-  expect(posted.slice(1)).toEqual([
-    { action: "pair_code", code: "ABCD-EFGH" },
-    { action: "pair_cancel" },
-    { action: "pair_code", code: "ABCD-EFGH" },
-    { action: "confirm", candidate },
-  ]);
-  // Bound: who the owner is, and the way to revoke it. No pairing form.
-  expect(app.texts()).toContain("Paired owner");
-  expect(app.shows("id:settings-wecom-owner-user")).toBe(true);
-  expect(app.shows("id:settings-wecom-unpair")).toBe(true);
-  expect(app.shows("id:settings-wecom-pair")).toBe(false);
-});
-
-test("Channels: WeCom pairing in confirmed chat states the narrower access", async () => {
-  const app = await openWeComPane(() => ({ body: { connection: "unpaired", confirmed_chat: true } }));
-  await app.waitFor("id:settings-wecom-pair");
-  expect(app.texts()).toContain("Pairing makes that WeCom account the owner of a text-only chat with the agent: no tools, reminders or proactive messages.");
-});
-
-test("Channels: WeCom draws the action labels, including approvals, resend confirmation, reconnect, and error state", async () => {
-  let offline = false;
-  const app = await openWeComPane(() => offline ? { status: 503, body: { error: "offline" } } : { body: {
-    connection: "ready", bound: true, delayed_delivery: true, job_target: "wecom:owner",
-    approvals: [{ id: "a", tool: "example", summary: "Review request" }],
-    tasks: [
-      { id: "a", state: "running" },
-      { id: "b", state: "completed", resend: { final: "r", destination: "owner", part: 1 } },
-    ],
-  } });
-  await app.waitFor("id:settings-wecom-unpair");
-  for (const label of ["Approve action", "Deny action", "Send this job’s reminders to my WeCom", "Stop task", "Review resend", "Clear conversation", "Revoke pairing"]) {
-    expect(app.texts()).toContain(label);
-  }
-  await app.press("Review resend");
-  await app.waitFor("text:Confirm one resend");
-  expect(app.texts()).toContain("Cancel");
-
-  offline = true;
-  await app.waitFor("id:settings-wecom-error", { timeout: 5500 });
-  expect(app.shows("id:settings-wecom-pair")).toBe(false);
-
-  const displaced = await openWeComPane(() => ({ body: { connection: "displaced", delayed_delivery: false } }));
-  await displaced.waitFor("text:Reconnect");
-  expect(displaced.texts()).toContain("Reconnect");
-
-  // The built-in plugin that holds the socket is off or did not start: the pane says so, and the
-  // owner can ask for another try.
-  const unavailable = await openWeComPane(() => ({ body: { connection: "transport_unavailable", delayed_delivery: false } }));
-  await unavailable.waitFor("text:Reconnect");
-  expect(unavailable.texts().join("\n")).toContain("Not connected: the built-in WeCom plugin is off or could not start");
-
-  const ready = await openWeComPane(() => ({ body: { connection: "ready", bound: true, delayed_delivery: true } }));
-  await ready.waitFor("id:settings-wecom-unpair");
-  expect(ready.texts()).not.toContain("Reconnect");
 });
 
 test("Security: a failed save shows the error and keeps the change", async () => {
@@ -970,6 +713,7 @@ test("a save that needs a restart shows the banner, and Restart now restarts", a
     location: "/e/default/settings/channels",
     api: {
       "GET /settings/console": { body: consoleSettings() },
+      "GET /settings/plugins": { body: { ok: true, active: true, items: [WECOM_PLUGIN] } },
       "PUT /settings/console": { body: { ...consoleSettings(), apply_mode: "process_restart" } },
       "POST /system/restart": () => {
         restarted = true;
@@ -977,8 +721,8 @@ test("a save that needs a restart shows the banner, and Restart now restarts", a
       },
     },
   });
-  await app.waitFor("id:settings-channel-wecom");
-  await app.press("id:settings-channel-wecom");
+  await app.waitFor("id:settings-channel-plugin:wecom");
+  await app.press("id:settings-channel-plugin:wecom");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-save-bar-save");
   await app.waitFor("id:settings-restart-banner");
@@ -997,6 +741,7 @@ test("a restart refused while tasks run offers Restart anyway", async () => {
     location: "/e/default/settings/channels",
     api: {
       "GET /settings/console": { body: consoleSettings() },
+      "GET /settings/plugins": { body: { ok: true, active: true, items: [WECOM_PLUGIN] } },
       "PUT /settings/console": { body: { ...consoleSettings(), apply_mode: "runtime_restart" } },
       "POST /system/restart": (request) => {
         forced.push(request.json?.force === true);
@@ -1004,8 +749,8 @@ test("a restart refused while tasks run offers Restart anyway", async () => {
       },
     },
   });
-  await app.waitFor("id:settings-channel-wecom");
-  await app.press("id:settings-channel-wecom");
+  await app.waitFor("id:settings-channel-plugin:wecom");
+  await app.press("id:settings-channel-plugin:wecom");
   await app.press("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-save-bar-save");
   // The banner is on the page, behind the channel's drawer.

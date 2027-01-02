@@ -77,18 +77,16 @@ func writeAgentSettings(configPath string, values agentSettingsPayload) ([]byte,
 			FallbackProfiles: &fallbackProfiles,
 		},
 		Tools: &toolsSettingsUpdatePayload{
-			WriteFile:     toolUpdate(values.Tools.WriteFile.Enabled),
-			Spawn:         toolUpdate(values.Tools.Spawn.Enabled),
-			Coder:         toolUpdate(values.Tools.Coder.Enabled),
-			ContactsSend:  toolUpdate(values.Tools.ContactsSend.Enabled),
-			JobManage:     toolUpdate(values.Tools.JobManage.Enabled),
-			PlanCreate:    toolUpdate(values.Tools.PlanCreate.Enabled),
-			URLFetch:      toolUpdate(values.Tools.URLFetch.Enabled),
-			WebSearch:     toolUpdate(values.Tools.WebSearch.Enabled),
-			Bash:          toolUpdate(values.Tools.Bash.Enabled),
-			PowerShell:    toolUpdate(values.Tools.PowerShell.Enabled),
-			ImageGenerate: toolUpdate(values.Tools.ImageGenerate.Enabled),
-			ImageEdit:     toolUpdate(values.Tools.ImageEdit.Enabled),
+			WriteFile:    toolUpdate(values.Tools.WriteFile.Enabled),
+			Spawn:        toolUpdate(values.Tools.Spawn.Enabled),
+			Coder:        toolUpdate(values.Tools.Coder.Enabled),
+			ContactsSend: toolUpdate(values.Tools.ContactsSend.Enabled),
+			JobManage:    toolUpdate(values.Tools.JobManage.Enabled),
+			PlanCreate:   toolUpdate(values.Tools.PlanCreate.Enabled),
+			URLFetch:     toolUpdate(values.Tools.URLFetch.Enabled),
+			WebSearch:    toolUpdate(values.Tools.WebSearch.Enabled),
+			Bash:         toolUpdate(values.Tools.Bash.Enabled),
+			PowerShell:   toolUpdate(values.Tools.PowerShell.Enabled),
 		},
 	})
 }
@@ -140,7 +138,7 @@ func TestReadAgentSettings(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
 		"llm:\n  provider: cloudflare\n  model: gpt-5.2\n  reasoning_effort: high\n  api_key: legacy-cf-token\n  cloudflare:\n    account_id: acc-123\n  profiles:\n    cheap:\n      model: gpt-4.1-mini\n    burst:\n      provider: openai\n      api_key: sk-profile\n      model: gpt-4.1\n  routes:\n    main_loop:\n      fallback_profiles:\n        - cheap\n        - burst\n"+
-			"tools:\n  bash:\n    enabled: false\n  powershell:\n    enabled: true\n  image_generate:\n    enabled: false\n  image_edit:\n    enabled: true\n",
+			"tools:\n  bash:\n    enabled: false\n  powershell:\n    enabled: true\n",
 	), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
@@ -183,12 +181,6 @@ func TestReadAgentSettings(t *testing.T) {
 	if !got.Tools.PowerShell.Enabled {
 		t.Fatalf("got.Tools.PowerShell.Enabled = false, want true")
 	}
-	if got.Tools.ImageGenerate.Enabled {
-		t.Fatalf("got.Tools.ImageGenerate.Enabled = true, want false")
-	}
-	if !got.Tools.ImageEdit.Enabled {
-		t.Fatalf("got.Tools.ImageEdit.Enabled = false, want true")
-	}
 }
 
 func TestWriteAgentSettingsPreservesOtherConfig(t *testing.T) {
@@ -211,17 +203,15 @@ func TestWriteAgentSettingsPreservesOtherConfig(t *testing.T) {
 			},
 		},
 		Tools: toolsSettingsPayload{
-			WriteFile:     toolEnabledPayload{Enabled: true},
-			Spawn:         toolEnabledPayload{Enabled: true},
-			Coder:         toolEnabledPayload{Enabled: true},
-			ContactsSend:  toolEnabledPayload{Enabled: true},
-			JobManage:     toolEnabledPayload{Enabled: true},
-			PlanCreate:    toolEnabledPayload{Enabled: false},
-			URLFetch:      toolEnabledPayload{Enabled: true},
-			WebSearch:     toolEnabledPayload{Enabled: false},
-			Bash:          toolEnabledPayload{Enabled: true},
-			ImageGenerate: toolEnabledPayload{Enabled: false},
-			ImageEdit:     toolEnabledPayload{Enabled: true},
+			WriteFile:    toolEnabledPayload{Enabled: true},
+			Spawn:        toolEnabledPayload{Enabled: true},
+			Coder:        toolEnabledPayload{Enabled: true},
+			ContactsSend: toolEnabledPayload{Enabled: true},
+			JobManage:    toolEnabledPayload{Enabled: true},
+			PlanCreate:   toolEnabledPayload{Enabled: false},
+			URLFetch:     toolEnabledPayload{Enabled: true},
+			WebSearch:    toolEnabledPayload{Enabled: false},
+			Bash:         toolEnabledPayload{Enabled: true},
 		},
 	})
 	if err != nil {
@@ -242,9 +232,6 @@ func TestWriteAgentSettingsPreservesOtherConfig(t *testing.T) {
 	}
 	if !strings.Contains(out, "coder:") {
 		t.Fatalf("serialized config missing coder tool config: %s", out)
-	}
-	if !strings.Contains(out, "image_generate:") || !strings.Contains(out, "image_edit:") {
-		t.Fatalf("serialized config missing image tool config: %s", out)
 	}
 }
 

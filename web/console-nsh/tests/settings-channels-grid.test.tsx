@@ -15,9 +15,9 @@ type Frame = { x: number; y: number; width: number; height: number };
 /** The gap between tiles (`gap-3`) and the phone page's side padding (`px-3`). */
 const GAP = 12;
 const SIDE = 12;
-// A channel plugin that is set up, and WeCom, the one channel that is not a plugin, which is not.
+// A channel plugin that is set up, and an unconfigured channel plugin (WeCom).
 const CONFIGURED = ["plugin:discord"];
-const UNCONFIGURED = CHANNEL_ITEMS.map((item) => item.id).filter((id) => !CONFIGURED.includes(id));
+const UNCONFIGURED = ["plugin:wecom"];
 const THEME = { light: "aojashin", dark: "bunko" };
 
 test("channel tiles and runtime rows have logos, with a distinct WeCom mark", () => {
@@ -43,6 +43,25 @@ const DISCORD = {
   config_missing: [],
 };
 
+const WECOM = {
+  name: "channel-wecom",
+  source: "builtin",
+  builtin: true,
+  enabled: true,
+  version: "0.2.0",
+  description: "",
+  skills: [],
+  hooks: [],
+  channel: { id: "wecom", title: "WeCom", entry: "channel.js", contact_protocols: ["wecom", "wecom_user"], capabilities: ["dm", "group"] },
+  config_fields: [
+    { key: "bot_id", label: "Bot ID", type: "string", required: true },
+    { key: "bot_secret", label: "Bot Secret", type: "secret", required: true },
+  ],
+  config: {},
+  config_secrets: { bot_secret: { configured: false } },
+  config_missing: ["bot_id", "bot_secret"],
+};
+
 function consoleSettings() {
   return {
     config_revision: "rev-1",
@@ -65,11 +84,11 @@ async function openChannels(width: number, options: { scheme?: "light" | "dark";
     kv: { "mistermorph.theme": THEME[options.scheme ?? "light"], "mistermorph.fontSize": String(options.level ?? 2) },
     api: {
       "GET /settings/console": { body: consoleSettings() },
-      "GET /settings/plugins": { body: { ok: true, active: true, items: [DISCORD] } },
+      "GET /settings/plugins": { body: { ok: true, active: true, items: [DISCORD, WECOM] } },
     },
   });
   await app.waitFor("id:settings-channel-plugin:discord");
-  await app.waitFor("id:settings-channel-wecom");
+  await app.waitFor("id:settings-channel-plugin:wecom");
   await app.waitFor("text:/^configured$/i");
   return app;
 }

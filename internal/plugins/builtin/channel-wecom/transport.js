@@ -434,6 +434,65 @@ export function privateCallback(frame, botId) {
   };
 }
 
+/**
+ * Reads a frame as a direct or group message callback to `botId`. Direct messages require an empty
+ * `chatid` (`chattype === "single"`); group callbacks require an identifier `chatid`
+ * (`chattype === "group"`). Voice callbacks carrying WeCom's built-in transcription expose it as
+ * `voiceText`.
+ */
+export function messageCallback(frame, botId) {
+  if (!frame || frame.command !== COMMANDS.messageCallback || frame.code !== null) throw new FrameError();
+  if (frame.body === undefined || frame.body === null || !(frame.body instanceof Map)) throw new FrameError();
+  const body = frame.body;
+  const messageId = stringField(body, "msgid");
+  const bot = stringField(body, "aibotid");
+  const chatType = stringField(body, "chattype");
+  const chatId = stringField(body, "chatid");
+  const type = stringField(body, "msgtype");
+  const from = objectField(body, "from");
+  const sender = from ? stringField(from, "userid") : "";
+  const organization = from && from.has("corpid") ? from.get("corpid") : undefined;
+  if (organization !== undefined && organization !== null && typeof organization !== "string") throw new FrameError();
+  const text = objectField(body, "text");
+  const content = text ? stringField(text, "content") : "";
+  const voice = objectField(body, "voice");
+  const voiceContent = voice ? stringField(voice, "content") : "";
+  const created = integerField(body, "create_time");
+
+  if (bot !== botId) throw new FrameError();
+  if (chatType === "single") {
+    if (chatId !== "" || body.get("chatid") === null) throw new FrameError();
+  } else if (chatType === "group") {
+    if (!identifier(chatId)) throw new FrameError();
+  } else {
+    throw new FrameError();
+  }
+  if (typeof organization === "string" && !identifier(organization)) throw new FrameError();
+  if (!identifier(sender) || sender === botId || !identifier(messageId)) throw new FrameError();
+  if (created !== null && (created.negative || created.zero)) throw new FrameError();
+  if (organization === null) throw new FrameError();
+  if (type === "text") {
+    if (text === null || isBlank(content)) throw new FrameError();
+  } else if (type === "voice" || type === "image" || type === "mixed" || type === "file" || type === "video") {
+    if (text !== null) throw new FrameError();
+  } else throw new FrameError();
+
+  return {
+    requestId: frame.requestId,
+    messageId,
+    botId: bot,
+    organization: organization === undefined ? null : organization,
+    senderId: sender,
+    chatId: chatType === "group" ? chatId : sender,
+    chatType,
+    type,
+    text: type === "text" ? content : null,
+    voiceText: type === "voice" && !isBlank(voiceContent) ? voiceContent : null,
+    quoted: body.has("quote"),
+    createdAt: created === null ? null : Number(created.digits) * 1000,
+  };
+}
+
 // True for the event that says another connection took this bot's place.
 function displacedEvent(frame) {
   if (frame.command !== COMMANDS.eventCallback || frame.code !== null) return false;
@@ -596,6 +655,8 @@ export function createSession(options) {
   const onStatus = typeof options.onStatus === "function" ? options.onStatus : () => {};
   const onCallback = typeof options.onCallback === "function" ? options.onCallback : () => {};
   const onAcknowledgement = typeof options.onAcknowledgement === "function" ? options.onAcknowledgement : () => {};
+  const parseCallback = options.allowGroup ? messageCallback : privateCallback;
+  const exitOnStopState = Boolean(options.exitOnStopState);
 
   let running = false;
   let stopped = false;
@@ -864,7 +925,7 @@ export function createSession(options) {
         }
         let message;
         try {
-          message = privateCallback(frame, botId);
+          message = parseCallback(frame, botId);
         } catch (_) {
           stats.refusedCallbacks++;
           return;
@@ -937,6 +998,10 @@ export function createSession(options) {
           const served = await serve(socket);
           if (served.status === STATUS.rejected || served.status === STATUS.displaced) {
             report(served.status);
+            if (exitOnStopState) {
+              if (served.status === STATUS.rejected) throw new Error("WeCom rejected bot credentials");
+              return;
+            }
             if (await awaitReconnect()) break;
             report(STATUS.connecting);
             delay = RECONNECT_MIN_MS;
@@ -1091,11 +1156,12 @@ export function createSession(options) {
  */
 export function hostSession(host, options = {}) {
   const config = host.config || {};
-  const endpoint = options.endpoint || ENDPOINT;
+  const configuredEndpoint = typeof config.endpoint === "string" ? config.endpoint.trim() : "";
+  const endpoint = options.endpoint || configuredEndpoint || ENDPOINT;
   return createSession({
     ...options,
-    botId: typeof config.bot_id === "string" ? config.bot_id : "",
-    secret: typeof config.bot_secret === "string" ? config.bot_secret : "",
+    botId: typeof config.bot_id === "string" ? config.bot_id.trim() : "",
+    secret: typeof config.bot_secret === "string" ? config.bot_secret.trim() : "",
     openSocket: () => host.openWebSocket(endpoint),
     randomToken: () => host.crypto.randomHex(16),
   });

@@ -9,12 +9,12 @@ import (
 	"testing"
 )
 
-// The WeCom channel's identity is the built-in channel-wecom plugin's alone. It declares the
-// channel and contact prefixes WeCom always had, is marked as run by its own host, has no
-// settings of its own, and is not a channel of the plugin list: Settings has one WeCom entry.
+// The WeCom channel is served by the built-in channel-wecom plugin on the generic plugin channel
+// runtime. It declares the wecom channel, wecom/wecom_user contact prefixes, and its own config
+// fields, while preventing any installed plugin from claiming the channel or its prefixes.
 func TestWeComChannelBelongsToTheBuiltinPlugin(t *testing.T) {
-	if ValidChannelID("wecom") {
-		t.Fatal(`ValidChannelID("wecom") = true: a plugin runtime could be named for it`)
+	if !ValidChannelID("wecom") {
+		t.Fatal(`ValidChannelID("wecom") = false: the built-in plugin could not serve it`)
 	}
 	if name := BuiltinChannelPlugin("wecom"); name != "channel-wecom" {
 		t.Fatalf("BuiltinChannelPlugin(wecom) = %q, want channel-wecom", name)
@@ -32,22 +32,17 @@ func TestWeComChannelBelongsToTheBuiltinPlugin(t *testing.T) {
 	if !p.Builtin || p.ChannelProblem != "" || p.Channel == nil {
 		t.Fatalf("builtin=%v channel=%+v problem=%q", p.Builtin, p.Channel, p.ChannelProblem)
 	}
-	if p.Channel.ID != "wecom" || strings.Join(p.Channel.ContactProtocols, ",") != "wecom,wecom_user" || !p.Channel.HostManaged {
-		t.Fatalf("channel = %+v, want wecom with wecom and wecom_user, run by its host", p.Channel)
+	if p.Channel.ID != "wecom" || strings.Join(p.Channel.ContactProtocols, ",") != "wecom,wecom_user" {
+		t.Fatalf("channel = %+v, want wecom with wecom and wecom_user", p.Channel)
 	}
 	if !strings.HasPrefix(p.Channel.IconDataURL, "data:image/svg+xml;base64,") {
 		t.Fatalf("icon = %q", p.Channel.IconDataURL)
 	}
-	if len(p.Config) != 0 || p.Channel.Login != nil {
-		t.Fatalf("the plugin has settings of its own (%+v) or a sign-in: WeCom is configured in one place", p.Config)
-	}
-	for _, capability := range p.Channel.Capabilities {
-		if capability != ChannelCapDM {
-			t.Errorf("capability %q: the channel is private chats only", capability)
-		}
+	if len(p.Config) < 4 {
+		t.Fatalf("config fields = %+v, want bot_id, bot_secret, owner_user_ids, allowed_chat_ids", p.Config)
 	}
 
-	// The plugin list names the plugin and no channel.
+	// The plugin list exposes channel-wecom's channel block and config fields for Settings > Channels.
 	rec := httptest.NewRecorder()
 	NewHTTPHandler(HTTPHandlerOptions{StateDir: stateDir}).List(rec, httptest.NewRequest(http.MethodGet, "/settings/plugins", nil))
 	var list struct {
@@ -66,25 +61,24 @@ func TestWeComChannelBelongsToTheBuiltinPlugin(t *testing.T) {
 			continue
 		}
 		listed = true
-		if len(item.Channel) != 0 || len(item.ConfigFields) != 0 {
-			t.Errorf("the plugin list gives channel-wecom a channel (%s) or settings (%s)", item.Channel, item.ConfigFields)
+		if len(item.Channel) == 0 || string(item.Channel) == "null" || len(item.ConfigFields) == 0 || string(item.ConfigFields) == "null" {
+			t.Errorf("the plugin list omits channel-wecom's channel (%s) or settings (%s)", item.Channel, item.ConfigFields)
 		}
 	}
 	if !listed {
 		t.Fatalf("channel-wecom is not in the plugin list: %s", rec.Body.String())
 	}
 
-	// Nobody else can take the channel or either of its contact prefixes, whatever they name
-	// their plugin, and the same folder loaded as anything but the built-in has no channel.
+	// Nobody else can take the channel or either of its contact prefixes.
 	root := t.TempDir()
 	for name, tc := range map[string]struct {
 		channel  string
 		prefixes []string
 		problem  string
 	}{
-		"same-id":     {channel: "wecom", prefixes: []string{"mine:"}, problem: `channel.id "wecom" is reserved by a built-in channel`},
-		"chat-prefix": {channel: "mine", prefixes: []string{"mine:", "wecom:"}, problem: `channel contact prefix "wecom" is reserved by a built-in channel`},
-		"user-prefix": {channel: "mine_too", prefixes: []string{"wecom_user:"}, problem: `channel contact prefix "wecom_user" is reserved by a built-in channel`},
+		"same-id":     {channel: "wecom", prefixes: []string{"mine:"}, problem: `channel.id "wecom" is provided by the built-in plugin "channel-wecom"`},
+		"chat-prefix": {channel: "mine", prefixes: []string{"mine:", "wecom:"}, problem: `channel contact prefix "wecom" is held by the built-in plugin "channel-wecom"`},
+		"user-prefix": {channel: "mine_too", prefixes: []string{"wecom_user:"}, problem: `channel contact prefix "wecom_user" is held by the built-in plugin "channel-wecom"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := writeChannelPluginDir(t, root, "claim-"+name, tc.channel, tc.prefixes, "")

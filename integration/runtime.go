@@ -427,20 +427,21 @@ func (rt *Runtime) isBuiltinToolSelected(name string) bool {
 	return false
 }
 
-func imageToolsRegisterConfigFromSnapshot(snap runtimeSnapshot, values llmutil.RuntimeValues, generateEnabled, editEnabled bool) toolsutil.ImageToolsRegisterConfig {
+func imageToolsRegisterConfigFromSnapshot(snap runtimeSnapshot, values llmutil.RuntimeValues, profileOverride string, generateEnabled, editEnabled bool) toolsutil.ImageToolsRegisterConfig {
 	return toolsutil.ApplyImageToolLLMConfig(toolsutil.ImageToolsRegisterConfig{
 		GenerateEnabled: generateEnabled,
 		EditEnabled:     editEnabled,
 		FileCacheDir:    snap.Paths.CacheDir,
 		FileStateDir:    snap.Paths.StateDir,
+		Profile:         profileOverride,
 		Options:         snap.LLMValues.ImageOptions,
-	}, toolsutil.ImageToolLLMConfigFromValues(imageModelValues(values)))
+	}, toolsutil.ImageToolLLMConfigFromValues(imageModelValues(values, profileOverride)))
 }
 
-// imageModelValues is the model llm.routes.image points at, or values itself when no image route is
-// set or the route cannot be resolved (the image client reports that error when it is created).
-func imageModelValues(values llmutil.RuntimeValues) llmutil.RuntimeValues {
-	imageValues, err := llmutil.ImageRouteValues(values, values)
+// imageModelValues is the model image-studio's profile or llm.routes.image points at, or values
+// itself when no image route is set or the route cannot be resolved.
+func imageModelValues(values llmutil.RuntimeValues, profileOverride string) llmutil.RuntimeValues {
+	imageValues, err := llmutil.ImageRouteValuesWithProfile(values, values, profileOverride)
 	if err != nil {
 		return values
 	}

@@ -20,6 +20,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pluginjs/jsvm"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/websocket"
+	"github.com/quailyquaily/mistermorph/llm"
+	uniaiapi "github.com/quailyquaily/uniai"
 )
 
 // MaxCanvasStateBytes caps the size of a plugin's Canvas state.json (1 MB).
@@ -72,7 +74,16 @@ type Options struct {
 	// declaring "capabilities": ["orchestration"]. OrchestrationFunc is an alternative raw callback.
 	Orchestration     plugins.Orchestrator
 	OrchestrationFunc OrchestrationFunc
+	// ModelsCatalog provides the active priced model catalog for plugins declaring
+	// "capabilities": ["models"]; defaults to uniai.DefaultPricingCatalog() when nil.
+	ModelsCatalog func(context.Context) (any, error)
+	// ImageOp handles host.image operations ("status", "generate", "edit", "history",
+	// "clear_history") for plugins declaring "capabilities": ["image"].
+	ImageOp ImageOpFunc
 }
+
+// ImageOpFunc handles a host.image operation given the JSON-encoded request payload.
+type ImageOpFunc func(ctx context.Context, op string, payload json.RawMessage) (any, int, error)
 
 // OrchestrationFunc handles a host.topics operation ("create", "send", "status", "read", "stop")
 // given the JSON-encoded request payload and returns the response value, optional HTTP status, and error.
@@ -139,7 +150,34 @@ func Start(parent context.Context, opts Options) (*Host, error) {
 		InitContext:       opts.InitContext,
 		InitTimeout:       opts.InitTimeout,
 		OrchestrationFunc: opts.topicsOp,
+		ModelsCatalogFunc: opts.modelsCatalogOp,
+		ImageOpFunc:       opts.imageOp,
 	})
+}
+
+func (opts Options) imageOp(ctx context.Context, op string, raw json.RawMessage) (any, int, error) {
+	if !opts.Plugin.HasCapability(plugins.CapabilityImage) {
+		msg := fmt.Sprintf("plugin %q does not declare the %q capability", opts.Plugin.Name, plugins.CapabilityImage)
+		capErr := plugins.NewCapabilityNotDeclaredError(msg)
+		return nil, capErr.HTTPStatus(), capErr
+	}
+	if opts.ImageOp != nil {
+		return opts.ImageOp(ctx, op, raw)
+	}
+	return nil, http.StatusServiceUnavailable, errors.New("image host capability is unavailable in this context")
+}
+
+func (opts Options) modelsCatalogOp(ctx context.Context) (any, int, error) {
+	if !opts.Plugin.HasCapability(plugins.CapabilityModels) {
+		msg := fmt.Sprintf("plugin %q does not declare the %q capability", opts.Plugin.Name, plugins.CapabilityModels)
+		capErr := plugins.NewCapabilityNotDeclaredError(msg)
+		return nil, capErr.HTTPStatus(), capErr
+	}
+	if opts.ModelsCatalog != nil {
+		res, err := opts.ModelsCatalog(ctx)
+		return res, 0, err
+	}
+	return llm.BuildPricedCatalog(uniaiapi.DefaultPricingCatalog()), 0, nil
 }
 
 func (opts Options) topicsOp(ctx context.Context, op string, raw json.RawMessage) (any, int, error) {

@@ -82,6 +82,9 @@ func Validate(root string) Report {
 	if p.ServiceProblem != "" {
 		problem("service: %s", p.ServiceProblem)
 	}
+	if p.ReaderProblem != "" {
+		problem("reader: %s", p.ReaderProblem)
+	}
 	for _, text := range p.HookProblems {
 		problem("%s", text)
 	}
@@ -146,7 +149,7 @@ func Validate(root string) Report {
 	for _, skipped := range p.Skipped {
 		note("not used here: %s", skipped)
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && p.Canvas == nil && len(p.Jobs) == 0 && p.Channel == nil && p.Memory == nil && p.Tools == nil && p.Service == nil && len(p.MCPServers) == 0 {
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && p.Canvas == nil && len(p.Jobs) == 0 && p.Channel == nil && p.Memory == nil && p.Tools == nil && p.Service == nil && p.Reader == nil && len(p.MCPServers) == 0 {
 		note("the plugin brings nothing this runtime reads")
 	}
 	return report

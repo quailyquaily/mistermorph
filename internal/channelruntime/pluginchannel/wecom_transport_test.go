@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -25,10 +24,13 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/websocket"
 	"github.com/quailyquaily/mistermorph/llm"
+	"github.com/quailyquaily/mistermorph/tools"
 )
 
 // The WeCom transport (transport.js of the built-in channel-wecom plugin) in the embedded
@@ -398,11 +400,8 @@ func TestWeComTransportWritesWhatGoWrites(t *testing.T) {
 func TestWeComTransportSession(t *testing.T) {
 	host := startWeComHost(t, wecomHostOptions{entry: "testdata/harness.js"})
 	var fixture map[string]any
-	// The SDK's frames, as internal/wecom's own tests read them.
-	raw, err := os.ReadFile(filepath.Join("..", "..", "wecom", "testdata", "sdk-1.0.6.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The SDK 1.0.6 reference frames.
+	raw := readWeComJSFile(t, "testdata/sdk-1.0.6.json")
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
 	}
@@ -1014,58 +1013,162 @@ func TestWeComTransportReadsWhatCameBeforeTheServiceLeft(t *testing.T) {
 	}
 }
 
-// The built-in plugin is the WeCom host's transport and never a channel of this runtime: Run
-// refuses it before a module is started, so no socket is opened here that would take the place
-// of the host's, and no message reaches the path that takes a sender for the owner on a
-// plugin's word or a setting. internal/wecomjs stays a folder of cases with no manifest.
-func TestWeComIsNotRunByTheGenericRuntime(t *testing.T) {
+// The built-in channel-wecom plugin runs on the standard pluginchannel runtime: it subscribes over
+// WebSocket, answers direct and group callbacks via passive stream replies, and delivers proactive
+// Markdown via livesend. internal/wecomjs stays a folder of cases with no manifest.
+func TestWeComRunsOnTheGenericRuntime(t *testing.T) {
 	if name := plugins.BuiltinChannelPlugin("wecom"); name != "channel-wecom" {
 		t.Errorf("the wecom channel is provided by %q, want the built-in channel-wecom", name)
 	}
-	if plugins.ValidChannelID("wecom") {
-		t.Error(`a plugin runtime may be named for the channel id "wecom"`)
+	if !plugins.ValidChannelID("wecom") {
+		t.Error(`ValidChannelID("wecom") = false, want true`)
 	}
 	plugins.BuiltinsForTest(t)
-	plugin, err := plugins.NewStore(t.TempDir()).LoadBuiltin("channel-wecom")
+	stateDir := t.TempDir()
+	cacheDir := t.TempDir()
+	plugin, err := plugins.NewStore(stateDir).LoadBuiltin("channel-wecom")
 	if err != nil {
 		t.Fatalf("LoadBuiltin: %v", err)
 	}
-	if plugin.Channel == nil || !plugin.Channel.HostManaged {
-		t.Fatalf("channel = %+v, want one run by its own host", plugin.Channel)
+	if plugin.Channel == nil || plugin.Channel.ID != "wecom" {
+		t.Fatalf("channel = %+v, want wecom", plugin.Channel)
 	}
-	started := 0
-	prev := startJSHost
-	startJSHost = func(ctx context.Context, opts jsHostOptions) (*jsHost, error) {
-		started++
-		return prev(ctx, opts)
-	}
-	t.Cleanup(func() { startJSHost = prev })
+
+	service := newWeComService(t)
+	model := llmClientFunc(func(_ context.Context, req llm.Request) (llm.Result, error) {
+		lastUser := ""
+		for _, m := range req.Messages {
+			if m.Role == "user" {
+				lastUser = m.Content
+			}
+		}
+		reply := "wecom dm ok"
+		if strings.Contains(lastUser, "group ping") {
+			reply = "wecom group ok"
+		}
+		out, _ := json.Marshal(map[string]any{"type": "final", "output": reply})
+		return llm.Result{Text: string(out)}, nil
+	})
+	paths := runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir})
 	deps := Dependencies{CommonDependencies: depsutil.CommonDependencies{
 		Logger:          func() (*slog.Logger, error) { return slog.New(slog.NewTextHandler(io.Discard, nil)), nil },
 		LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
 		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
-		CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return nil, errors.New("no model in this test") },
+		CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return model, nil },
+		Registry:        func() *tools.Registry { return tools.NewRegistry() },
 		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
 			return agent.DefaultPromptSpec(), nil, nil
 		},
+		RuntimePaths: paths,
 	}}
-	if err := deps.CommonDependencies.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	err = Run(ctx, deps, RunOptions{
-		Plugin: plugin,
-		Config: map[string]any{"bot_id": wecomTestBot, "bot_secret": wecomTestSecret, "owner_user_ids": "fixture-user", "owners": "fixture-user"},
+
+	var statusMu sync.Mutex
+	var states []string
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- Run(ctx, deps, RunOptions{
+			Plugin:        plugin,
+			FileCacheDir:  cacheDir,
+			RedactSecrets: []string{wecomTestSecret},
+			Config: map[string]any{
+				"bot_id":         wecomTestBot,
+				"bot_secret":     wecomTestSecret,
+				"owner_user_ids": "fixture-user",
+				"endpoint":       service.endpoint(),
+			},
+			OnStatusChange: func(st StatusReport) {
+				statusMu.Lock()
+				states = append(states, st.State)
+				statusMu.Unlock()
+			},
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-runDone:
+		case <-time.After(5 * time.Second):
+		}
 	})
-	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "run by its own host") {
-		t.Fatalf("Run = %v: the generic runtime ran the WeCom channel", err)
+
+	sub := service.next()
+	if sub["cmd"] != "aibot_subscribe" {
+		t.Fatalf("subscribe frame = %v", sub)
 	}
-	if started != 0 {
-		t.Errorf("the module was started %d times", started)
+	service.ack(sub, 0)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		statusMu.Lock()
+		online := len(states) > 0 && states[len(states)-1] == "online"
+		statusMu.Unlock()
+		if online {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("channel-wecom did not report online; states = %v", states)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	if strings.Contains(err.Error(), wecomTestSecret) {
-		t.Errorf("the refusal quotes the secret: %v", err)
+
+	// Direct message -> passive stream reply on callback req_id.
+	service.send(map[string]any{
+		"cmd":     "aibot_msg_callback",
+		"headers": map[string]any{"req_id": "req-dm-1"},
+		"body": map[string]any{
+			"aibotid":  wecomTestBot,
+			"chattype": "single",
+			"from":     map[string]any{"userid": "fixture-user", "corpid": "corp-1"},
+			"msgid":    "msg-dm-1",
+			"msgtype":  "text",
+			"text":     map[string]any{"content": "hello from dm"},
+		},
+	})
+	dmReply := service.next()
+	dmBody, _ := dmReply["body"].(map[string]any)
+	dmStream, _ := dmBody["stream"].(map[string]any)
+	if dmReply["cmd"] != "aibot_respond_msg" || wecomRequestID(dmReply) != "req-dm-1" || dmStream["content"] != "wecom dm ok" {
+		t.Fatalf("DM reply = %v", dmReply)
+	}
+	service.ack(dmReply, 0)
+
+	// Group @mention callback -> passive stream reply on callback req_id.
+	service.send(map[string]any{
+		"cmd":     "aibot_msg_callback",
+		"headers": map[string]any{"req_id": "req-grp-1"},
+		"body": map[string]any{
+			"aibotid":  wecomTestBot,
+			"chattype": "group",
+			"chatid":   "wr_group_1",
+			"from":     map[string]any{"userid": "colleague-1", "corpid": "corp-1"},
+			"msgid":    "msg-grp-1",
+			"msgtype":  "text",
+			"text":     map[string]any{"content": "@bot group ping"},
+		},
+	})
+	grpReply := service.next()
+	grpBody, _ := grpReply["body"].(map[string]any)
+	grpStream, _ := grpBody["stream"].(map[string]any)
+	if grpReply["cmd"] != "aibot_respond_msg" || wecomRequestID(grpReply) != "req-grp-1" || grpStream["content"] != "wecom group ok" {
+		t.Fatalf("group reply = %v", grpReply)
+	}
+	service.ack(grpReply, 0)
+
+	// Proactive send via livesend -> aibot_send_msg Markdown frame.
+	proactiveDone := make(chan error, 1)
+	go func() {
+		proactiveDone <- livesend.Send(ctx, "wecom", "wecom_user:fixture-user", "proactive alert")
+	}()
+	proactiveFrame := service.next()
+	proactiveBody, _ := proactiveFrame["body"].(map[string]any)
+	proactiveMD, _ := proactiveBody["markdown"].(map[string]any)
+	if proactiveFrame["cmd"] != "aibot_send_msg" || proactiveBody["chatid"] != "fixture-user" || proactiveMD["content"] != "proactive alert" {
+		t.Fatalf("proactive frame = %v", proactiveFrame)
+	}
+	service.ack(proactiveFrame, 0)
+	if err := <-proactiveDone; err != nil {
+		t.Fatalf("livesend.SendText: %v", err)
 	}
 
 	err = filepath.WalkDir(wecomJSDir, func(path string, d fs.DirEntry, err error) error {

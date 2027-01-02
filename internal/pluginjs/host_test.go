@@ -181,7 +181,7 @@ func TestHostServiceSignalAndHostContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"readonly config:", "fetch(", "readonly storage:", "readonly canvas:", "readState():", "writeState(", "readonly crypto:", "sleep(",
+		"readonly config:", "fetch(", "readonly storage:", "readonly canvas:", "readState():", "writeState(", "readonly crypto:", "readonly models:", "catalog():", "readonly image:", "generate(", "edit(", "sleep(",
 		"sha256Base64URL(", "randomHex(", "sha256Hex(", "md5Hex(", "hmacSha256Hex(", "hmacSha256Base64(",
 		"gzipBase64(", "gunzipBase64(", "gunzipText(", "aesEncryptBase64(", "aesDecryptBase64(",
 		"aesEncryptCacheFile(", "aesDecryptCacheFile(", "ed25519SignBase64(", "ed25519PrivateToX25519Base64(",
