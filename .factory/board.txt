@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 6 with the agent | 401 done | 123 sent back
-Drawn Jan 2, 22:25 | https://github.com/quailyquaily/mistermorph
+4 at your gates | 5 with the agent | 401 done | 123 sent back
+Drawn Jan 2, 22:40 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
@@ -15,14 +15,13 @@ NEW (5)                                     avg stay 2h
                  scroll-driven resize animation
     FT428    1h  Implement real Muse Code (`muse usage --json`) quota reader,
                  post-run refresh, and plain-text quota notes
-    FT423   47m  Redesign Image Studio Canvas with real image previews and
+    FT423    1h  Redesign Image Studio Canvas with real image previews and
                  standalone generate/edit workflows
 
-REVIEW (1)                                  avg stay 30m
-    FT424    1m  Allow attachment-only sends in AI composer and leave file-only
-                 incoming shares blank
+REVIEW (0)                                  avg stay 30m
+    Nothing here
 
-READY (3) [!]                               avg stay 5h
+READY (4) [!]                               avg stay 5h
   * FT420   10h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
                  transitive)
                  > Check, then ship
@@ -31,6 +30,9 @@ READY (3) [!]                               avg stay 5h
                  > Check, then ship
   * FT422    2h  Add missing full-bleed plugin logos, fix circular/cut-corner
                  logos, and tighten verbose plugin config copy
+                 > Check, then ship
+  * FT424    1m  Allow attachment-only sends in AI composer and leave file-only
+                 incoming shares blank
                  > Check, then ship
 
 DONE (401)
