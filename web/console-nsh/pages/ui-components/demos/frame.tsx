@@ -82,17 +82,16 @@ export const FRAME_DEMOS: DemoMap = {
   CapsuleNav: {
     render: () => {
       const page = signal("chat");
-      // Pages with their captions, shown only in the expanded capsule.
       const slots = [
-        { id: "chat", label: "Topics", caption: "Topics", icon: "PhChats" as const, testID: "uig-capsulenav-chat" },
-        { id: "todo", label: "Jobs", caption: "Jobs", icon: "PhListChecks" as const, testID: "uig-capsulenav-todo" },
-        { id: "contacts", label: "Contacts", caption: "Contacts", icon: "PhUsers" as const, testID: "uig-capsulenav-contacts" },
-        { id: "more", label: "More", caption: "More", icon: "PhSquaresFour" as const, testID: "uig-capsulenav-more" },
+        { id: "chat", label: "Topics", icon: "PhChats" as const, testID: "uig-capsulenav-chat" },
+        { id: "todo", label: "Jobs", icon: "PhListChecks" as const, testID: "uig-capsulenav-todo" },
+        { id: "contacts", label: "Contacts", icon: "PhUsers" as const, testID: "uig-capsulenav-contacts" },
+        { id: "more", label: "More", icon: "PhSquaresFour" as const, testID: "uig-capsulenav-more" },
       ];
-      // A fifth slot, one more than the phone's navigation has: on the narrowest phone the slots share the room.
+      // A fifth slot: on the narrowest phone the slots share the room.
       const five = (prefix: string) => [
         ...slots.map((slot) => ({ ...slot, testID: slot.testID.replace("uig-capsulenav", prefix) })),
-        { id: "settings", label: "Settings", caption: "Settings", icon: "PhGearSix" as const, testID: `${prefix}-settings` },
+        { id: "settings", label: "Settings", icon: "PhGearSix" as const, testID: `${prefix}-settings` },
       ];
       const pick = (id: string) => {
         page.set(id);
@@ -101,18 +100,8 @@ export const FRAME_DEMOS: DemoMap = {
       // Each in a row of its own, so the capsule keeps its own width (a column would stretch it).
       return (
         <Row>
-          <V l="compact · 390pt" row><CapsuleNav slots={slots} active={page()} onPress={pick} width={390} testID="uig-capsulenav" /></V>
+          <V l="390pt · four slots" row><CapsuleNav slots={slots} active={page()} onPress={pick} width={390} testID="uig-capsulenav" /></V>
           <V l="narrow · 320pt, five slots" row><CapsuleNav slots={five("uig-capsulenav-narrow")} active={page()} onPress={pick} width={320} testID="uig-capsulenav-narrow" /></V>
-          <V l="expanded · 390pt" row>
-            <CapsuleNav
-              slots={slots.map((slot) => ({ ...slot, testID: slot.testID.replace("uig-capsulenav", "uig-capsulenav-expanded") }))}
-              active={page()}
-              onPress={pick}
-              width={390}
-              expansion={{ openness: 1, expanded: true, resizing: false }}
-              testID="uig-capsulenav-expanded"
-            />
-          </V>
         </Row>
       );
     },

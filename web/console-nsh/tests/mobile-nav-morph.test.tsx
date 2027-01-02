@@ -64,14 +64,15 @@ function expectTurnsInPlace(all: NavPanelReport[]) {
 
 /* ---------- the outline ---------- */
 
-// Expanded 4-slot capsules (room-limited at 320pt, capped at 288pt row / 297pt capsule from 360pt up)
-// and a compact 4-slot capsule (240pt row / 249pt capsule).
+// Fixed 58pt icon-only 4-slot capsules (240pt row / 249pt capsule across phones and landscape)
+// and 5-slot capsules (275pt row at 320pt, 300pt row at 390pt).
 const CASES = [
-  { width: 320, rowWidth: mobileNavSlots(320, 4, true).rowWidth, rowHeight: 56, below: 0 },
-  { width: 360, rowWidth: mobileNavSlots(360, 4, true).rowWidth, rowHeight: 56, below: 24 },
-  { width: 390, rowWidth: mobileNavSlots(390, 4, true).rowWidth, rowHeight: 56, below: 34 },
-  { width: 390, rowWidth: mobileNavSlots(390, 4, false).rowWidth, rowHeight: 50, below: 34 },
-  { width: 844, rowWidth: mobileNavSlots(844, 4, true).rowWidth, rowHeight: 56, below: 21 },
+  { width: 320, rowWidth: mobileNavSlots(320, 4).rowWidth, rowHeight: 50, below: 0 },
+  { width: 320, rowWidth: mobileNavSlots(320, 5).rowWidth, rowHeight: 50, below: 0 },
+  { width: 360, rowWidth: mobileNavSlots(360, 4).rowWidth, rowHeight: 50, below: 24 },
+  { width: 390, rowWidth: mobileNavSlots(390, 4).rowWidth, rowHeight: 50, below: 34 },
+  { width: 390, rowWidth: mobileNavSlots(390, 5).rowWidth, rowHeight: 50, below: 34 },
+  { width: 844, rowWidth: mobileNavSlots(844, 4).rowWidth, rowHeight: 50, below: 21 },
 ];
 
 test("the panel's outline goes from the capsule round its slots to the sunk panel without a jump", () => {
@@ -110,21 +111,21 @@ test("the panel's outline goes from the capsule round its slots to the sunk pane
     // It grows while it sinks, for most of the way.
     expect(overlapped).toBeGreaterThan(100);
   }
-  // Expanded at 390pt: starts centred at 297pt (left 46.5) and grows smoothly to the sunk panel [16, 358].
-  const expanded390 = CASES[2];
-  const up390 = navPanelFrame(0, expanded390);
-  const sunk390 = navPanelFrame(1, expanded390);
-  expect([up390.left, up390.width]).toEqual([46.5, 297]);
+  // 4-slot capsule at 390pt: starts centred at 249pt (left 70.5) and grows smoothly to the sunk panel [16, 358].
+  const fixed390 = CASES[3];
+  const up390 = navPanelFrame(0, fixed390);
+  const sunk390 = navPanelFrame(1, fixed390);
+  expect([up390.left, up390.width]).toEqual([70.5, 249]);
   expect([sunk390.left, sunk390.width]).toEqual([16, 358]);
   let prev390 = up390;
   for (let step = 1; step <= 20; step += 1) {
-    const now = navPanelFrame(step / 20, expanded390);
+    const now = navPanelFrame(step / 20, fixed390);
     expect(now.width).toBeGreaterThanOrEqual(prev390.width);
     expect(now.left).toBeLessThanOrEqual(prev390.left);
     prev390 = now;
   }
   // A row the window has no room for is held to the window's sides.
-  expect(navPanelFrame(0, { width: 320, rowWidth: 300, rowHeight: 56, below: 0 })).toMatchObject({ left: 16, width: 288 });
+  expect(navPanelFrame(0, { width: 320, rowWidth: 300, rowHeight: 50, below: 0 })).toMatchObject({ left: 16, width: 288 });
 });
 
 test("the panel's shadow is E2 while it is up, and settles to E1 as it sinks", () => {
@@ -154,8 +155,8 @@ test("the handle has room only near the end, the handle over the navigation only
   expect([navHandleInk(0), navHandleInk(0.35), navHandleInk(1)]).toEqual([1, 0, 0]);
   for (let step = 0; step <= 100; step += 1) expect(navRevealRoom(step / 100) * navHandleInk(step / 100)).toBe(0);
   expect([navSlotsOut(0.5), navSlotsOut(1)]).toEqual([false, true]);
-  expect(navRoomAt(0, 0)).toBe(84);
-  expect(navRoomAt(0, 1)).toBe(84 + MOBILE_NAV_HANDLE_HEIGHT);
+  expect(navRoomAt(0, 0)).toBe(78);
+  expect(navRoomAt(0, 1)).toBe(78 + MOBILE_NAV_HANDLE_HEIGHT);
   expect(navRoomAt(1, 1)).toBe(MOBILE_NAV_PEEK_HEIGHT);
 });
 
@@ -240,7 +241,7 @@ test("a press on the panel's top brings the navigation back on the same page, an
   }
   // Gone well before the slots are back, and the panel's growth with it.
   expect(up.filter((at) => at.progress < 0.65).every((at) => at.reveal === 0)).toBe(true);
-  expect(nav.now()).toMatchObject({ edge: 73, height: 65, hide: 1, room: 106, radius: 32.5 });
+  expect(nav.now()).toMatchObject({ edge: 67, height: 59, hide: 1, room: 100, radius: 29.5 });
   expectTurnsInPlace(up);
   expect(app.enabled("id:mobile-nav-todo")).toBe(true);
   expect(app.shows("id:mobile-nav-peek-button")).toBe(false);
@@ -339,7 +340,7 @@ test("left while it sinks or shows its handle, the next page has the navigation 
     ]);
     await app.waitUntil(() => nav.now().state === "up" && nav.now().progress === 0);
     await app.wait(700);
-    expect(nav.now()).toMatchObject({ state: "up", progress: 0, reveal: 0, hide: 0, edge: 73, room: 84 });
+    expect(nav.now()).toMatchObject({ state: "up", progress: 0, reveal: 0, hide: 0, edge: 67, room: 78 });
     expectTurnsInPlace(nav.all());
     expect(app.texts().some((text) => text.includes(NOTE))).toBe(false);
     // And Solo again.

@@ -6,7 +6,7 @@
 // moves (after the page switch, as one panel, turned round part-way): tests/mobile-nav-morph.test.tsx.
 import { expect, test } from "nsh/test";
 import { openConsole, type ApiHandler, type ApiRequest } from "./harness";
-import { MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_PEEK_HEIGHT, MOBILE_NAV_SINK_TRAVEL } from "../components/frame/mobileBar";
+import { MOBILE_NAV_HANDLE_HEIGHT, MOBILE_NAV_HEIGHT, MOBILE_NAV_PEEK_HEIGHT, MOBILE_NAV_SINK_TRAVEL } from "../components/frame/mobileBar";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
 const TOPICS = [
@@ -40,9 +40,10 @@ const composerAbove = (app: App, height: number) => {
 const UNDER_FRAME = 10;
 
 test("the room at the foot of the page is the sunk panel's while the navigation is sunk", () => {
+  expect(MOBILE_NAV_HEIGHT).toBe(58);
   expect(MOBILE_NAV_PEEK_HEIGHT).toBe(24);
-  // The navigation's own room (64 + 8 + 12) and its handle, less the strip.
-  expect(MOBILE_NAV_SINK_TRAVEL).toBe(64 + 8 + 12 + MOBILE_NAV_HANDLE_HEIGHT - MOBILE_NAV_PEEK_HEIGHT);
+  // The navigation's fixed 58pt room (58 + 8 + 12) and its handle, less the strip.
+  expect(MOBILE_NAV_SINK_TRAVEL).toBe(MOBILE_NAV_HEIGHT + 8 + 12 + MOBILE_NAV_HANDLE_HEIGHT - MOBILE_NAV_PEEK_HEIGHT);
 });
 
 test("Solo opened on a phone: the navigation is there but sunk, and its panel shows its handle alone", async () => {

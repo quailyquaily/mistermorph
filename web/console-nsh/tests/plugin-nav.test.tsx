@@ -232,26 +232,39 @@ for (const [width, height] of [
     const lefts = slots.map((id) => box(app, id).x);
     expect([...lefts].sort((a, b) => a - b)).toEqual(lefts);
     expect(new Set(lefts).size).toBe(5);
-    // Side by side, none under its neighbour, each a press target, all in the window.
+    // Side by side, none under its neighbour, each a 50pt-tall icon-only press target, all in the window.
+    const expectedSlotWidth = width === 390 ? 60 : 55;
     for (let i = 1; i < slots.length; i++) expect(lefts[i]).toBeGreaterThanOrEqual(lefts[i - 1] + box(app, slots[i - 1]).width - 0.5);
-    for (const id of slots) expect(box(app, id).width).toBeGreaterThanOrEqual(44);
+    for (const id of slots) {
+      expect(box(app, id).width).toBe(expectedSlotWidth);
+      expect(box(app, id).height).toBe(50);
+    }
     expect(lefts[0]).toBeGreaterThanOrEqual(0);
     expect(lefts[4] + box(app, slots[4]).width).toBeLessThanOrEqual(width);
-    // No plugin is the page: the puzzle piece, named for the group; the page (Contacts) is More's.
+    // No plugin is the page: the puzzle piece, named for the group, with no visible caption text in the capsule.
     expect(app.accessibility("id:mobile-nav-plugins")).toMatchObject({ role: "button", label: "Plugins" });
     expect(app.count("id:mobile-nav-plugins-icon.muted-foreground")).toBe(1);
-    expect(app.shows("id:mobile-nav-plugins-label.shown >> text:Plugins")).toBe(true);
+    expect(app.count("id:mobile-bottom-nav >> text:Plugins")).toBe(0);
+    expect(app.count("id:mobile-bottom-nav >> text:Contacts")).toBe(0);
     expect(app.accessibility("id:mobile-nav-more")?.label).toBe("Contacts · More");
 
-    // More: the navigation's own four pages, no plugin.
+    // More: the navigation's own four pages with full text labels, no plugin.
     await app.press("id:mobile-nav-more");
     await app.waitFor("id:mobile-more-sheet");
-    for (const page of ["contacts", "memories", "stats", "settings"]) expect(app.count(`id:mobile-more-${page}`)).toBe(1);
+    for (const [page, label] of [
+      ["contacts", "Contacts"],
+      ["memories", "Memories"],
+      ["stats", "Usage"],
+      ["settings", "Settings"],
+    ] as const) {
+      expect(app.count(`id:mobile-more-${page}`)).toBe(1);
+      expect(app.shows(`id:mobile-more-${page} >> text:${label}`)).toBe(true);
+    }
     expect(app.count("id:mobile-more-plugin-workbench")).toBe(0);
     expect(app.count("id:mobile-more-plugin-hybrid")).toBe(0);
     expect(app.count("id:mobile-more-sheet >> role:button")).toBe(4);
 
-    // Plugins takes More's place (one sheet at a time): the plugins by name with 20pt marks, then Manage plugins.
+    // Plugins takes More's place (one sheet at a time): the plugins by name with 20pt marks and full labels, then Manage plugins.
     await app.press("id:mobile-nav-plugins");
     await app.waitFor("id:mobile-plugins-sheet");
     await app.waitFor("id:mobile-more-sheet", { state: "gone" });
@@ -262,6 +275,8 @@ for (const [width, height] of [
     expect(size(app, "mobile-plugins-plugin-workbench-logo")).toEqual([20, 20]);
     expect(size(app, "mobile-plugins-plugin-hybrid-logo-monogram")).toEqual([20, 20]);
     expect(app.shows("id:mobile-plugins-plugin-hybrid-logo-monogram >> text:/^H$/")).toBe(true);
+    expect(app.shows("id:mobile-plugins-plugin-hybrid >> text:hybrid board")).toBe(true);
+    expect(app.shows("id:mobile-plugins-plugin-workbench >> text:Ops Workbench")).toBe(true);
     expect(app.shows("id:mobile-plugins-manage >> text:Manage plugins")).toBe(true);
     expect(box(app, "mobile-plugins-manage").height).toBeGreaterThanOrEqual(44);
     // And More takes its place back.
@@ -271,7 +286,7 @@ for (const [width, height] of [
     await app.press("id:mobile-nav-plugins");
     await app.waitFor("id:mobile-plugins-plugin-workbench");
 
-    // A plugin's page: the Plugins slot is the current one, with the plugin's 22pt logo and its title; More is More.
+    // A plugin's page: the Plugins slot is the current one, with the plugin's 22pt logo and accessible "<title> · Plugins" label (no caption text in the strip); More is More.
     await app.press("id:mobile-plugins-plugin-workbench");
     await app.waitFor("id:plugin-canvas-page");
     expect(lastLocation(app).endsWith("/e/default/plugins/workbench")).toBe(true);
@@ -280,10 +295,10 @@ for (const [width, height] of [
     expect(app.accessibility("id:mobile-nav-plugins")).toMatchObject({ role: "button", label: "Ops Workbench · Plugins", selected: true });
     expect(size(app, "mobile-nav-plugins-logo")).toEqual([22, 22]);
     expect(app.count("id:mobile-nav-plugins-icon.primary") + app.count("id:mobile-nav-plugins-icon.muted-foreground")).toBe(0);
-    expect(app.shows("id:mobile-nav-plugins-label.shown >> text:Ops Workbench")).toBe(true);
+    expect(app.count("id:mobile-bottom-nav >> text:Ops Workbench")).toBe(0);
     expect(app.accessibility("id:mobile-nav-more")).toMatchObject({ label: "More", selected: false });
     expect(app.count("id:mobile-nav-more-icon.muted-foreground")).toBe(1);
-    expect(app.shows("id:mobile-nav-more-label.shown >> text:More")).toBe(true);
+    expect(app.count("id:mobile-bottom-nav >> text:More")).toBe(0);
 
     // The sheet's last row opens Settings → Plugins.
     await app.press("id:mobile-nav-plugins");

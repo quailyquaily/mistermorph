@@ -1,11 +1,10 @@
 // The console's capsules of icon controls: a pill of round slots that floats over a page (glass
 // where the window draws it) or is set into a bar.
 //
-// - `CapsuleNav`: the phone's bottom navigation. Slots side by side, one of them current: a lighter
-//   pill behind it slides to the next one, and its glyph fills and takes the primary colour. A slot
-//   shows an icon, or a glyph of its own (a portrait). Given an `expansion`, it has two sizes and
-//   glides between them: compact (icons alone) and expanded (each captioned icon over its caption,
-//   in wider slots and a taller row; docs/console/mobile-bottom-nav.md).
+// - `CapsuleNav`: the phone's bottom navigation. Fixed icon-only slots side by side, one of them
+//   current: a lighter pill behind it slides to the next one, and its glyph fills and takes the
+//   primary colour. A slot shows an icon, or a glyph of its own (a plugin's logo, or a portrait;
+//   docs/console/mobile-bottom-nav.md).
 // - `CapsuleToolbar` and `CapsuleButton`: a job's toolbar (its topic's foot, its page's bar or
 //   foot). Buttons, not places: the first is the primary action (a white glyph on the primary
 //   fill, with the solid buttons' finish: components/solidLook.ts), a stop is a pale red tinted
@@ -15,9 +14,8 @@
 //
 // Every control's name is its accessible name and its tooltip; none draws text.
 import type { JSX, token } from "nsh";
-import { computed, effect, Text, untracked, View } from "nsh";
-import { textPoints, textScale } from "../../lib/stores/index.js";
-import { BAR_INSET, GlassCapsule, mobileNavExpandedHeight, MOBILE_NAV_HEIGHT, NAV_LABEL_LINE, mobileNavSlots, NAV_SLOT_MAX } from "../frame/mobileBar";
+import { effect, untracked, View } from "nsh";
+import { BAR_INSET, GlassCapsule, MOBILE_NAV_HEIGHT, mobileNavSlots, NAV_SLOT_MAX } from "../frame/mobileBar";
 import { touchSlop } from "../../lib/touchTarget";
 import { motionMs } from "../motion/tokens";
 import type { IconName } from "../icons";
@@ -53,51 +51,14 @@ export interface CapsuleNavSlot {
   /** Its glyph, filled and in the primary colour while it is the current slot. */
   icon?: IconName;
   /**
-   * A glyph of its own in place of an icon. Without a `caption` (a portrait) it is the whole slot:
-   * nothing is added to it, pressed or current. With one (a plugin's logo) it stands where the
-   * icon would, over the caption, and the slot takes its presses as the pages' do.
+   * A glyph of its own in place of an icon (a plugin's centered 24pt logo box, or a 28pt portrait).
+   * Unless `bare` is true, the slot takes press feedback as the icon slots do.
    */
   glyph?: () => JSX.Element;
+  /** True for a portrait slot that is the whole slot, with no press fill added round it. */
+  bare?: boolean;
   /** Its test id; its icon's is `<testID>-icon.<tint>`. */
   testID: string;
-  /**
-   * Its visible caption under the icon while the capsule is expanded (`<testID>-label.shown`, or
-   * `.folded` while it folds away). Hidden from assistive technology: the slot's accessible name is
-   * its `label`. None: the slot takes no caption in either size (a portrait is its own name).
-   */
-  caption?: string;
-}
-
-/**
- * The navigation's two sizes, and the glide between them: the caller sets `openness` to where it
- * goes and has the system ease the layout that follows (MobileBottomNav's `LayoutAnimation`); the
- * captions' fade and the pill's slide take the same time here, as style transitions.
- * Without one the capsule is compact, as always.
- */
-export interface CapsuleNavExpansion {
-  /** From 0 (compact) to 1 (expanded): the slots' width, the row's height and the captions follow it. */
-  openness: number;
-  /** Where it is going: the row's and captions' test ids name it. */
-  expanded: boolean;
-  /** While it glides: the pill moves with its slot, in the glide's time (its own slide would lag). */
-  resizing: boolean;
-  /** How long a glide takes, in milliseconds (0: at once). */
-  resizeMs?: number;
-  /** The row's test id, `<rowTestID>.expanded` or `.compact`. */
-  rowTestID?: string;
-}
-
-/** A caption's line under its icon, and the gap above it. */
-const NAV_LABEL_GAP = 2;
-
-const between = (from: number, to: number, progress: number) => from + (to - from) * progress;
-
-// For tests (tests/mobile-bottom-nav.test.tsx): hears each captioned face the capsule builds, so a
-// test can tell that a glide only restyles the faces it has and never makes them again.
-let faceListener: ((testID: string) => void) | null = null;
-/** Hears every captioned slot face built from now on; `null` stops it. */
-export function probeCapsuleFaces(listener: ((testID: string) => void) | null) {
-  faceListener = listener;
 }
 
 /**
@@ -114,31 +75,18 @@ export function CapsuleNav(props: {
   /** The strip the capsule floats in, in points. */
   width: number;
   testID: string;
+  /** The slots' row test id. */
+  rowTestID?: string;
   style?: Record<string, unknown>;
   onSlotLayout?: (name: string, frame: CapsuleFrame) => void;
-  /** Its two sizes and where it is between them; compact without one. */
-  expansion?: CapsuleNavExpansion;
   /** Draws the capsule round the row of slots (the phone's navigation, whose capsule grows: MobileBottomNav); its own capsule without one. */
   frame?: (row: () => JSX.Element) => JSX.Element;
   /** The slots are out of sight: they take no presses and no focus, and are hidden from assistive technology. */
   inert?: boolean;
 }) {
-  const openness = () => props.expansion?.openness ?? 0;
-  // Whether slots take captions. The caller hands a new `expansion` on every frame of a glide: a
-  // slot's content read the object itself, so each frame made every captioned face (icon, caption
-  // and its text) again; this changes only when captions come or go.
-  const captioned = computed(() => props.expansion !== undefined);
-  // Each size's slots (whole points), and the ones shown now, between them while the capsule glides.
-  const geometry = () => {
-    const count = props.slots.length;
-    const compact = mobileNavSlots(props.width, count);
-    if (!props.expansion) return compact;
-    const wide = mobileNavSlots(props.width, count, true);
-    const slot = between(compact.slot, wide.slot, openness());
-    return { slot, rowWidth: slot * count, left: (index: number) => slot * index };
-  };
+  const geometry = () => mobileNavSlots(props.width, props.slots.length);
   const activeIndex = () => props.slots.findIndex((slot) => slot.id === props.active);
-  const height = () => between(MOBILE_NAV_HEIGHT, mobileNavExpandedHeight(), openness()) - BAR_INSET * 2;
+  const rowHeight = CAPSULE_NAV_SIZE.height;
   // A selected slot's glyph is the primary buttons' colour, the others quiet.
   const tint = (selected: boolean): "primary" | "muted-foreground" => (selected ? "primary" : "muted-foreground");
   const report = (name: string) =>
@@ -149,54 +97,18 @@ export function CapsuleNav(props: {
   effect(() => {
     const at = activeIndex();
     const { slot, left } = geometry();
-    const h = height();
-    if (props.onSlotLayout && at >= 0) untracked(() => props.onSlotLayout?.("highlight", { x: left(at), y: 0, w: slot, h }));
+    if (props.onSlotLayout && at >= 0) untracked(() => props.onSlotLayout?.("highlight", { x: left(at), y: 0, w: slot, h: rowHeight }));
   });
   const icon = (slot: CapsuleNavSlot, selected: boolean) => (
     <Icon name={slot.icon as IconName} size={24} filled={selected} color={tint(selected)} testID={`${slot.testID}-icon.${tint(selected)}`} />
   );
-  // A slot's icon (or its own glyph) with its caption under it; the caption folds away (no height, faded out) in the
-  // compact capsule, leaving the icon centred. The slot's accessible name is the button's own, so
-  // the caption is hidden from assistive technology (it would be read twice).
-  const face = (slot: CapsuleNavSlot, selected: boolean) => {
-    faceListener?.(slot.testID);
-    return (
-      <View class="items-center" style={{ width: geometry().slot }}>
-        {slot.glyph ? slot.glyph() : icon(slot, selected)}
-        <View
-          accessibilityElementsHidden
-          class="self-stretch overflow-hidden"
-          // The caption is gone by half-way down, and comes in over the second half up.
-          style={{
-            height: between(0, NAV_LABEL_GAP + textPoints(NAV_LABEL_LINE), openness()),
-            opacity: Math.max(0, openness() * 2 - 1),
-            transitionProperty: "opacity",
-            transitionDuration: props.expansion?.resizeMs ?? 0,
-            transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
-          }}
-          testID={`${slot.testID}-label.${props.expansion?.expanded ? "shown" : "folded"}`}
-        >
-          <Text
-            class={`${textScale() > 1 ? "px-0.5" : "px-1"} text-center text-(--text-11) font-medium leading-(--leading-14) ${selected ? "text-primary" : "text-muted-foreground"}`}
-            style={{ marginTop: NAV_LABEL_GAP, numberOfLines: 1 }}
-            // Enlarged, a label wider than its slot is drawn as large as fits, never smaller than at
-            // the standard size (where a long one is cut).
-            adjustsFontSizeToFit={textScale() > 1}
-            minimumFontScale={1 / Math.max(1, textScale())}
-          >
-            {slot.caption}
-          </Text>
-        </View>
-      </View>
-    );
-  };
   const row = () => (
     <View
       class="relative flex-row"
       accessibilityElementsHidden={props.inert}
       importantForAccessibility={props.inert ? "no-hide-descendants" : undefined}
-      style={{ width: geometry().rowWidth, height: height(), pointerEvents: props.inert ? "none" : undefined }}
-      testID={props.expansion?.rowTestID ? `${props.expansion.rowTestID}.${props.expansion.expanded ? "expanded" : "compact"}` : undefined}
+      style={{ width: geometry().rowWidth, height: rowHeight, pointerEvents: props.inert ? "none" : undefined }}
+      testID={props.rowTestID}
     >
       <If when={activeIndex() >= 0}>
         <View
@@ -206,20 +118,15 @@ export function CapsuleNav(props: {
             width: geometry().slot,
             transform: [{ translateX: geometry().left(activeIndex()) }],
             transitionProperty: "transform",
-            // Gliding to another slot; with its slot, in the glide's time and on its curve, while
-            // the capsule resizes.
-            transitionDuration: props.expansion?.resizing ? (props.expansion.resizeMs ?? 0) : motionMs(240),
-            transitionTimingFunction: props.expansion?.resizing ? "cubic-bezier(0.2, 0, 0, 1)" : "cubic-bezier(0.2, 0.7, 0.2, 1)",
+            transitionDuration: motionMs(240),
+            transitionTimingFunction: "cubic-bezier(0.2, 0.7, 0.2, 1)",
           }}
         />
       </If>
       <Each of={props.slots} key={(slot) => slot.id}>
         {(slot) => {
           const selected = () => props.active === slot().id;
-          // Whether the slot shows a face: what it has (an icon, or a glyph of its own) over its caption.
-          const faced = () => captioned() && slot().caption !== undefined;
-          // A glyph that is the whole slot (the portrait).
-          const bare = () => Boolean(slot().glyph) && !faced();
+          const bare = () => Boolean(slot().glyph && slot().bare);
           return (
             <TipButton
               selected={selected()}
@@ -232,7 +139,7 @@ export function CapsuleNav(props: {
               style={{ width: geometry().slot }}
               onLayout={report(slot().testID)}
             >
-              <If when={bare()} else={faced() ? face(slot(), selected()) : icon(slot(), selected())}>
+              <If when={Boolean(slot().glyph)} else={icon(slot(), selected())}>
                 {slot().glyph!()}
               </If>
             </TipButton>

@@ -3,27 +3,14 @@
 // row clear of it.
 import type { JSX } from "nsh";
 import { safeArea, signal, untracked, View } from "nsh";
-import { textPoints } from "../../lib/stores/index.js";
 import { elev2, elevPress } from "../elevation";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
 import { mobileBottomNavVisible, mobileNavState, mobileNavSunk, phoneWorkbenchOpen, systemInsets } from "../../lib/shell";
 import { mobilePopupFrame, type MobilePopupFrame } from "../../lib/mobilePopup";
 import type { Edges } from "../../lib/systemInsets";
 
-/** The capsule's height, compact (icons only): 50pt slots inset 4pt all round. */
+/** The capsule's fixed height (icons only): 50pt slots inset 4pt all round. */
 export const MOBILE_NAV_HEIGHT = 58;
-/**
- * The capsule's height expanded (icons over their labels): 56pt slots inset 4pt all round. The
- * most it takes, so the pages' room for it (mobileBarRoom) is this whichever way it shows: the
- * capsule compacting or expanding never moves the page.
- */
-export const MOBILE_NAV_EXPANDED_HEIGHT = 64;
-/** A label's line in the expanded capsule and what its text is drawn in, at the standard font size. */
-export const NAV_LABEL_LINE = 14;
-/** The room an enlarged line of text takes past the standard one (none when it is smaller). */
-const growth = (line: number) => Math.max(0, textPoints(line) - line);
-/** The expanded capsule's height at the font size shown: its labels' line grows it. */
-export const mobileNavExpandedHeight = () => MOBILE_NAV_EXPANDED_HEIGHT + growth(NAV_LABEL_LINE);
 /**
  * What the sunk navigation's panel shows at the window's foot, over the bottom inset: its handle,
  * with the room above and below it that a press needs (the inset under it takes presses too).
@@ -46,9 +33,9 @@ export const BAR_BELOW = 8;
 const BAR_CLEARANCE = 12;
 /** The difference between the navigation's room brought back up (its handle included) and sunk. */
 export const MOBILE_NAV_SINK_TRAVEL =
-  MOBILE_NAV_EXPANDED_HEIGHT + BAR_BELOW + BAR_CLEARANCE + MOBILE_NAV_HANDLE_HEIGHT - MOBILE_NAV_PEEK_HEIGHT;
-/** The room of the navigation up over a page of its own, without the bottom inset, at the font size shown. */
-const mobileNavUpRoom = () => mobileNavExpandedHeight() + BAR_BELOW + BAR_CLEARANCE;
+  MOBILE_NAV_HEIGHT + BAR_BELOW + BAR_CLEARANCE + MOBILE_NAV_HANDLE_HEIGHT - MOBILE_NAV_PEEK_HEIGHT;
+/** The room of the navigation up over a page of its own, without the bottom inset. */
+const mobileNavUpRoom = () => MOBILE_NAV_HEIGHT + BAR_BELOW + BAR_CLEARANCE;
 
 /** The capsule's minimum inset from the window's sides (matching a phone's chat gutter,
  * components/chat/ChatHistoryList.tsx `chatGutter`), its padding round the slots, and its hairline. */
@@ -64,22 +51,19 @@ export const barShadow = () => elev2();
 export function navPanelShadow(progress: number) {
   return elevPress(progress);
 }
-/** A slot's width where the window has room for it (the compact capsule). */
+/** A slot's width where the window has room for it. */
 export const NAV_SLOT_MAX = 60;
-/** A slot's width where the window has room for it (the expanded capsule, icons over labels). */
-export const NAV_SLOT_EXPANDED_MAX = 72;
 
 /**
  * The capsule's slots in a strip `width` wide: `count` slots side by side, none reaching under its
- * neighbour. Each is as wide as the room allows up to NAV_SLOT_MAX (compact) or
- * NAV_SLOT_EXPANDED_MAX (`expanded`), on whole points, so the row never outgrows the capsule.
- * Slot `i` starts at `slot * i`; the active pill is one slot, placed the same way.
+ * neighbour. Each is as wide as the room allows up to NAV_SLOT_MAX, on whole points, so the row
+ * never outgrows the capsule. Slot `i` starts at `slot * i`; the active pill is one slot, placed
+ * the same way.
  */
-export function mobileNavSlots(width: number, count: number, expanded = false) {
+export function mobileNavSlots(width: number, count: number) {
   const edge = 2 * (BAR_INSET + BAR_BORDER);
   const room = width - 2 * BAR_SIDE - edge;
-  const cap = expanded ? NAV_SLOT_EXPANDED_MAX : NAV_SLOT_MAX;
-  const slot = count > 0 ? Math.max(0, Math.min(cap, Math.floor(room / count))) : cap;
+  const slot = count > 0 ? Math.max(0, Math.min(NAV_SLOT_MAX, Math.floor(room / count))) : NAV_SLOT_MAX;
   return { slot, rowWidth: slot * Math.max(0, count), left: (index: number) => slot * index };
 }
 
@@ -118,9 +102,9 @@ export const navSinkWay = (rowHeight: number, below: number) => below + BAR_BELO
 /**
  * The outline of the navigation's one panel at `progress` (0: the capsule round its slots; 1: sunk,
  * its slots out of the window and its grown top at the window's foot), for a strip `width` wide,
- * slots `rowWidth` by `rowHeight` (whichever of the capsule's two sizes) and `below` of bottom inset
- * under it. Every number of it changes continuously with `progress`: the panel goes down with its
- * slots, and grows upward from them, wider and with the sunk panel's corners, while it still goes.
+ * slots `rowWidth` by `rowHeight` and `below` of bottom inset under it. Every number of it changes
+ * continuously with `progress`: the panel goes down with its slots, and grows upward from them,
+ * wider and with the sunk panel's corners, while it still goes.
  */
 export function navPanelFrame(progress: number, at: { width: number; rowWidth: number; rowHeight: number; below: number }): NavPanelFrame {
   const p = clamp01(progress);
@@ -171,7 +155,7 @@ export const barBelow = () => (systemInsets() ? systemInsets()!.bottomNav : phon
 
 /**
  * The room the floating bar takes at the foot of the window, clearance included (0 while it is not
- * shown): for the expanded capsule, the taller, whether it is expanded or compact now.
+ * shown).
  */
 export function mobileBarRoom() {
   if (!mobileBottomNavVisible()) return 0;

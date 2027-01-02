@@ -1,11 +1,11 @@
-// The phone's bottom navigation: its four slots (Chat, TODO, More, the agent) sit side by side,
-// none reaching under another, each wide enough to press, on the narrowest phones, in landscape and
-// with larger text, expanded (icons over labels) and compact (icons only); the active pill covers
-// its own slot and no other; and More and the agent open the same sheet: as wide as the window less
-// the bar's margins, above the bar, and no taller than its rows, which scroll in it where they do
-// not fit (a short phone on its side). When it expands and compacts: tests/mobile-nav-scroll.test.tsx.
+// The phone's bottom navigation: a permanent, fixed 58pt icon-only capsule (50pt row inset 4pt,
+// NAV_SLOT_MAX = 60 across 4 or 5 slots from 288pt through landscape). Its slots sit side by side
+// without overlapping, never draw visible text captions, and never resize on page scroll or when
+// text is enlarged; the active pill covers its own slot and no other; every slot keeps its
+// accessible name and hover tooltip; and More and the agent open the shared floating popup sheet
+// with full text labels above the bar.
 import { expect, open, test } from "nsh/test";
-import { BAR_SIDE, MOBILE_NAV_EXPANDED_HEIGHT, MOBILE_NAV_HEIGHT, mobileNavSlots, mobileSheetFrame, NAV_SLOT_EXPANDED_MAX, NAV_SLOT_MAX } from "../components/frame/mobileBar";
+import { BAR_INSET, BAR_SIDE, MOBILE_NAV_HEIGHT, mobileNavSlots, mobileSheetFrame, NAV_SLOT_MAX } from "../components/frame/mobileBar";
 import { POPUP_MAX_WIDTH } from "../lib/mobilePopup";
 import { openConsole } from "./harness";
 
@@ -14,91 +14,145 @@ type Frame = { x: number; y: number; w: number; h: number; from?: number };
 const SLOTS = ["mobile-nav-chat", "mobile-nav-todo", "mobile-nav-more", "mobile-nav-agent"];
 /** The smallest press target the platforms ask for. */
 const MIN_TARGET = 44;
+const ROW_HEIGHT = MOBILE_NAV_HEIGHT - 2 * BAR_INSET;
 
 async function openNav(width: number, height: number, extra: Record<string, unknown> = {}) {
   const app = await open("./fixtures/mobile-bottom-nav-app.tsx", { width, height, platform: "android", locale: "en-US", ...extra });
   const frames = () => JSON.parse(app.texts().find((text) => text.startsWith("{")) ?? "{}") as Record<string, Frame>;
   await app.waitFor("id:mobile-bottom-nav");
-  await app.waitUntil(() => SLOTS.every((slot) => frames()[slot]));
-  /** Scrolls the stand-in page down (compact) or back to its top (expanded), and waits for the slots. */
-  const setCompact = async (compact: boolean) => {
-    await app.press(compact ? "id:nav-compact" : "id:nav-expand");
-    await app.waitFor(`id:mobile-nav-row.${compact ? "compact" : "expanded"}`);
-    const height = (compact ? MOBILE_NAV_HEIGHT : MOBILE_NAV_EXPANDED_HEIGHT) - 8;
-    await app.waitUntil(() => SLOTS.every((slot) => frames()[slot]?.h === height));
-  };
-  return { app, frames, setCompact };
+  await app.waitFor("id:mobile-nav-row");
+  await app.waitUntil(() => SLOTS.every((slot) => frames()[slot]?.h === ROW_HEIGHT));
+  return { app, frames };
 }
 
 /** The capsule's padding and hairline round its slots, both sides. */
-const EDGE = 2 * (4 + 0.5);
+const EDGE = 2 * (BAR_INSET + 0.5);
 
-test("the slots' geometry fits the strip without overlapping", () => {
-  // 320 and 360pt phones, a 360pt phone at 125% page zoom or display size (288pt), landscape.
-  for (const width of [288, 320, 360, 390, 740, 980]) {
+test("the slots' fixed icon-only geometry fits 4 and 5 slots from 288pt to landscape without overlapping", () => {
+  expect(MOBILE_NAV_HEIGHT).toBe(58);
+  expect(ROW_HEIGHT).toBe(50);
+  expect(NAV_SLOT_MAX).toBe(60);
+  expect(BAR_SIDE).toBe(16);
+
+  // 288pt (360pt at 125% display zoom), 320pt and 360pt phones, 390/430pt, tablets and landscape.
+  for (const width of [288, 320, 360, 390, 430, 640, 740, 844, 980]) {
     for (const count of [SLOTS.length, 5]) {
       const { slot, rowWidth, left } = mobileNavSlots(width, count);
       expect(slot).toBeGreaterThanOrEqual(MIN_TARGET);
       expect(slot).toBeLessThanOrEqual(NAV_SLOT_MAX);
       expect(Number.isInteger(slot)).toBe(true);
       expect(rowWidth).toBe(slot * count);
-      // The row and the capsule's padding (4pt), hairline and side margins (16pt, the chat gutter) fit the window.
-      expect(BAR_SIDE).toBe(16);
-      expect(rowWidth + 2 * (BAR_SIDE + 4 + 0.5)).toBeLessThanOrEqual(width);
-      for (let i = 1; i < count; i++) expect(left(i) - left(i - 1)).toBe(slot);
-    }
-    // The navigation's four have their whole width on every phone.
-    expect(mobileNavSlots(width, SLOTS.length).slot).toBe(NAV_SLOT_MAX);
-  }
-  // A fifth would have to share the narrowest phones' room.
-  expect(mobileNavSlots(288, 5).slot).toBe(49);
-  expect(mobileNavSlots(320, 5).slot).toBe(55);
-  expect(mobileNavSlots(360, 5).slot).toBe(NAV_SLOT_MAX);
-  expect(mobileNavSlots(844, 5).slot).toBe(NAV_SLOT_MAX);
-  // Expanded, each slot is whole-point and capped at NAV_SLOT_EXPANDED_MAX (72pt), sharing the
-  // window's room when narrower.
-  expect(NAV_SLOT_EXPANDED_MAX).toBe(72);
-  for (const width of [288, 320, 360, 390, 430, 640, 740, 844, 980]) {
-    for (const count of [4, 5]) {
-      const { slot, rowWidth, left } = mobileNavSlots(width, count, true);
-      expect(Number.isInteger(slot)).toBe(true);
-      expect(slot).toBeLessThanOrEqual(NAV_SLOT_EXPANDED_MAX);
-      expect(slot).toBeGreaterThanOrEqual(mobileNavSlots(width, count).slot);
-      expect(slot).toBeGreaterThanOrEqual(MIN_TARGET);
-      expect(rowWidth).toBe(slot * count);
       expect(rowWidth + EDGE).toBeLessThanOrEqual(width - 2 * BAR_SIDE);
       for (let i = 1; i < count; i++) expect(left(i) - left(i - 1)).toBe(slot);
     }
+    // Four slots take their full 60pt width (240pt row) on every phone from 288pt up.
+    expect(mobileNavSlots(width, SLOTS.length)).toMatchObject({ slot: NAV_SLOT_MAX, rowWidth: 240 });
   }
-  // 4-slot expanded geometry: room-limited on narrow phones, capped at 72pt from 360pt up.
-  expect(mobileNavSlots(288, 4, true).slot).toBe(61);
-  expect(mobileNavSlots(320, 4, true).slot).toBe(69);
-  for (const width of [360, 390, 640, 844, 980]) {
-    expect(mobileNavSlots(width, 4, true)).toMatchObject({ slot: NAV_SLOT_EXPANDED_MAX, rowWidth: 288 });
+  // Five slots share the narrowest phones' room on whole points and reach 60pt from 360pt up.
+  expect(mobileNavSlots(288, 5)).toMatchObject({ slot: 49, rowWidth: 245 });
+  expect(mobileNavSlots(320, 5)).toMatchObject({ slot: 55, rowWidth: 275 });
+  for (const width of [360, 390, 430, 844, 980]) {
+    expect(mobileNavSlots(width, 5)).toMatchObject({ slot: NAV_SLOT_MAX, rowWidth: 300 });
   }
-  // 5-slot expanded geometry degrades cleanly with the same per-slot cap.
-  expect(mobileNavSlots(320, 5, true).slot).toBe(55);
-  expect(mobileNavSlots(360, 5, true).slot).toBe(63);
-  expect(mobileNavSlots(390, 5, true).slot).toBe(69);
-  expect(mobileNavSlots(430, 5, true).slot).toBe(NAV_SLOT_EXPANDED_MAX);
-  expect(mobileNavSlots(844, 5, true).slot).toBe(NAV_SLOT_EXPANDED_MAX);
-  // Before the capsule knows its slots: none, and the expanded slot cap.
-  expect(mobileNavSlots(390, 0, true)).toMatchObject({ slot: NAV_SLOT_EXPANDED_MAX, rowWidth: 0 });
+  // Zero slots: zero row width.
+  expect(mobileNavSlots(390, 0)).toMatchObject({ slot: NAV_SLOT_MAX, rowWidth: 0 });
 });
 
-test("a resize restyles the captioned slots it has and makes none of them again", async () => {
-  // Each frame of the glide hands the capsule its new openness. The faces (icon, caption, text)
-  // must be the ones it made at first: made again on every frame, the glide did a page's worth of
-  // work per frame and stuttered on a phone.
-  const { app, setCompact } = await openNav(390, 844);
-  const faces = () => JSON.parse((app.texts().find((text) => text.startsWith("faces:")) ?? "faces:{}").slice(6)) as Record<string, number>;
-  const captioned = ["mobile-nav-chat", "mobile-nav-todo", "mobile-nav-more"];
-  await app.waitUntil(() => captioned.every((slot) => faces()[slot] === 1));
-  await setCompact(true);
-  await setCompact(false);
-  await setCompact(true);
-  expect(faces()).toEqual(Object.fromEntries(captioned.map((slot) => [slot, 1])));
-  await app.dispose();
+test("the capsule stays a fixed 58pt / 50pt icon-only row across narrow, landscape, and enlarged-font viewports, with active pill on the selected slot", async () => {
+  for (const [width, height] of [
+    [288, 640],
+    [320, 640],
+    [390, 844],
+    [844, 390],
+  ]) {
+    const { app, frames } = await openNav(width, height, { host: { params: { agents: 2 } } });
+    const row = () => app.layout("id:mobile-nav-row")!;
+    expect([row().width, row().height]).toEqual([240, 50]);
+    expect(app.count("id:mobile-nav-row.expanded") + app.count("id:mobile-nav-row.compact")).toBe(0);
+    for (let i = 0; i < SLOTS.length; i++) {
+      expect(frames()[SLOTS[i]]).toEqual({ x: i * 60, y: 0, w: 60, h: 50 });
+      expect(app.count(`id:${SLOTS[i]}-label.shown`) + app.count(`id:${SLOTS[i]}-label.folded`)).toBe(0);
+    }
+    // No visible caption text inside the navigation strip.
+    for (const label of ["Topics", "Jobs", "More", "Agent 0"]) {
+      expect(app.count(`id:mobile-bottom-nav >> text:${label}`)).toBe(0);
+    }
+    // Enlarging text to level 5 must not grow the row or any slot.
+    await app.press("id:font-largest");
+    await app.wait(50);
+    expect([row().width, row().height]).toEqual([240, 50]);
+    for (let i = 0; i < SLOTS.length; i++) {
+      expect(frames()[SLOTS[i]]).toEqual({ x: i * 60, y: 0, w: 60, h: 50 });
+    }
+
+    // Pressing More highlights the 3rd slot (x = 120) and opens the More sheet with full text labels;
+    // pressing Agent moves the highlight to the 4th slot (x = 180) and opens the Agent sheet.
+    await app.press("id:mobile-nav-more");
+    await app.waitFor("id:mobile-more-sheet");
+    await app.waitUntil(() => frames().highlight?.x === 120);
+    expect(frames().highlight).toEqual({ x: 120, y: 0, w: 60, h: 50 });
+    for (const text of ["Contacts", "Memories", "Usage", "Settings"]) {
+      expect(app.shows(`id:mobile-more-sheet >> text:${text}`)).toBe(true);
+    }
+
+    await app.press("id:mobile-nav-agent");
+    await app.waitFor("id:mobile-agents-sheet");
+    await app.waitFor("id:mobile-more-sheet", { state: "gone" });
+    await app.waitUntil(() => frames().highlight?.x === 180);
+    expect(frames().highlight).toEqual({ x: 180, y: 0, w: 60, h: 50 });
+    expect(app.shows("id:mobile-agents-sheet >> text:Agent 0")).toBe(true);
+    expect(app.shows("id:mobile-agents-sheet >> text:Agent 1")).toBe(true);
+    await app.dispose();
+  }
+});
+
+test("slots keep accessible labels and tooltips while page scrolling leaves the capsule at 58pt / 50pt in standard and enlarged fonts", async () => {
+  const now = new Date().toISOString();
+  const topics = Array.from({ length: 40 }, (_, i) => ({ id: `topic-${i + 1}`, title: `Topic ${i + 1}`, created_at: now, updated_at: now }));
+  for (const fontSize of ["2", "5"]) {
+    const { app } = await openConsole({
+      location: "/e/default/chat",
+      width: 390,
+      height: 844,
+      kv: { "mistermorph.fontSize": fontSize },
+      api: {
+        "GET /proxy:/topics": { body: { items: topics } },
+        "GET /proxy:/tasks": { body: { items: [] } },
+        "GET /proxy:/todo/tasks": { body: { items: [] } },
+      },
+    });
+    await app.waitFor("id:chat-topic-topic-1");
+    await app.waitFor("id:mobile-nav-row");
+
+    // Accessible labels on every slot, and no drawn caption text inside the strip.
+    expect(app.accessibility("id:mobile-nav-chat")).toMatchObject({ role: "button", label: "Topics", selected: true });
+    expect(app.accessibility("id:mobile-nav-todo")).toMatchObject({ role: "button", label: "Jobs", selected: false });
+    expect(app.accessibility("id:mobile-nav-more")).toMatchObject({ role: "button", label: "More", selected: false });
+    expect(app.accessibility("id:mobile-nav-agent")?.label).toMatch(/^Agent: /);
+    for (const label of ["Topics", "Jobs", "More"]) {
+      expect(app.count(`id:mobile-bottom-nav >> text:${label}`)).toBe(0);
+    }
+
+    const capsuleId = app.count("id:mobile-nav-capsule.glass") > 0 ? "id:mobile-nav-capsule.glass" : "id:mobile-nav-capsule";
+    const beforeRow = app.layout("id:mobile-nav-row")!;
+    const beforeCapsule = app.layout(capsuleId)!;
+    expect([beforeRow.width, beforeRow.height]).toEqual([240, 50]);
+    expect(Math.round(beforeCapsule.height)).toBe(59);
+
+    // Scrolling down and back up never changes the row or capsule dimensions.
+    await app.scroll("id:chat-topic-list", 320);
+    await app.wait(80);
+    expect(app.layout("id:mobile-nav-row")).toMatchObject({ width: 240, height: 50 });
+    expect(app.layout(capsuleId)).toMatchObject({ width: beforeCapsule.width, height: beforeCapsule.height });
+    await app.scroll("id:chat-topic-list", -320);
+    await app.wait(80);
+    expect(app.layout("id:mobile-nav-row")).toMatchObject({ width: 240, height: 50 });
+
+    // Hovering a slot reveals its tooltip label.
+    await app.hover("id:mobile-nav-todo");
+    await app.waitFor("text:Jobs");
+    await app.dispose();
+  }
 });
 
 test("a sheet floats above the bar, inset as the bar is, and leaves room above it", () => {
@@ -166,4 +220,5 @@ test("a long list of agents is held under the window's top, and scrolls", async 
   expect(app.shows("id:mobile-agents-filter")).toBe(true);
   await app.press("id:mobile-agent-option-ep_29");
   await app.waitFor("id:mobile-agents", { state: "gone" });
+  await app.dispose();
 });

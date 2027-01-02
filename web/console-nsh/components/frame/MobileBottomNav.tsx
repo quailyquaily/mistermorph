@@ -1,11 +1,10 @@
 // The phone navigation (the Vue console's AppMobileBottomNav, AppMobileBottomMenu and
-// AppMobileAgentSwitcher): icons at the foot of the window, the primary pages, More, and the agent,
-// in a capsule that floats on the page (the layout of Telegram's tab bar; design/ui-refresh.html
-// §4). Expanded, each page's icon has its label under it; reading down into a page's content
-// compacts it to the icons alone, and going back up (or reaching the top) expands it again
-// (lib/navScroll.ts, docs/console/mobile-bottom-nav.md). A lighter pill behind the active slot
-// slides to it, and its icon fills. Under Solo's conversation the same panel sinks and grows a top
-// that stays at the window's foot, once the page has come.
+// AppMobileAgentSwitcher): fixed icon-only slots at the foot of the window—the primary pages, More,
+// and the agent—in a 58pt capsule that floats on the page (docs/console/mobile-bottom-nav.md). Each
+// slot carries its full accessible name and hover tooltip, with no visible text caption under the
+// icon and no scroll-driven resize. A lighter pill behind the active slot slides to it, and its icon
+// fills. Under Solo's conversation the same panel sinks and grows a top that stays at the window's
+// foot, once the page has come.
 // With a workbench plugin enabled (`pluginNavItems`), a Plugins slot stands between the pages and
 // More: it opens the plugins' sheet, and is the current slot, with the plugin's logo and title,
 // while one of them is the page shown. Without any there is no such slot.
@@ -16,7 +15,7 @@
 // (AgentSwitcher's `AgentList`, the sidebar switcher's rows). Escape, Android's Back or a press
 // outside closes either.
 import type { JSX, ViewRef } from "nsh";
-import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, reduceMotion, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, PanResponder, reduceMotion, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { endpointState, translate } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { navigate } from "../../lib/router";
@@ -44,7 +43,6 @@ import {
   type MobileNavState,
   type NavItem,
 } from "../../lib/shell";
-import { navCompact, resetNavScroll } from "../../lib/navScroll";
 import { onSystemBack } from "../../lib/systemBack";
 import { bezier, easeProgress, MOTION_EASE, MOTION_EXIT_EASE, MOTION_SHEET_IN, MOTION_SHEET_OUT, motionMs } from "../motion/tokens";
 import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
@@ -65,7 +63,6 @@ import {
   mobileBarRoom,
   mobileFootRoom,
   mobileSheetFrame,
-  mobileNavExpandedHeight,
   MOBILE_NAV_HANDLE_HEIGHT,
   MOBILE_NAV_HEIGHT,
   MOBILE_NAV_PEEK_HEIGHT,
@@ -82,8 +79,6 @@ import {
 
 export { MOBILE_NAV_HEIGHT };
 
-/** How long the capsule takes to expand or compact (none with reduced motion). */
-export const NAV_RESIZE_MS = 160;
 /** Lead delay before the capsule rises back when returning from a detail pane, so the outgoing composer clears rightward first. */
 export const NAV_ENTER_DELAY_MS = 65;
 /** How long the capsule takes to rise from the foot on return, and to sink away when entering a detail pane. */
@@ -96,8 +91,8 @@ const between = (from: number, to: number, progress: number) => from + (to - fro
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 /** The navigation's own curve, the whole way down or up: a slow start, a clear travel, a soft landing. */
 const wholeWayEase = bezier(0.5, 0, 0.3, 1);
-/** The strip the navigation floats in, over the bottom inset: the capsule (at the font size shown), its gap, the handle over it and its shadow. */
-const stripHeight = () => mobileNavExpandedHeight() + BAR_BELOW + MOBILE_NAV_HANDLE_HEIGHT + 26;
+/** The strip the navigation floats in, over the bottom inset: the capsule, its gap, the handle over it and its shadow. */
+const stripHeight = () => MOBILE_NAV_HEIGHT + BAR_BELOW + MOBILE_NAV_HANDLE_HEIGHT + 26;
 
 const t = translate as (key: string, vars?: Record<string, unknown>) => string;
 
@@ -538,70 +533,18 @@ export function MobileBottomNavHost(props: {
 }
 
 /** The strip itself. `onSlotLayout` hears each slot's frame in the row (by its test id) and the
- * active pill's ("highlight", where its slide puts it); `onResize` each time the capsule expands
- * or compacts, with how long it takes (0: at once, reduced motion). */
+ * active pill's ("highlight", where its slide puts it). */
 export function MobileBottomNav(
   props: {
     onSlotLayout?: (name: string, frame: MobileNavFrame) => void;
-    onResize?: (expanded: boolean, ms: number) => void;
     closing?: boolean;
     presence?: ReturnType<typeof createAnimatedValue>;
   } = {},
 ) {
   const { personaProfileImageURL } = usePersonaSummary();
-  // Expanded on each page the navigation shows on: shown again, or another page, starts there, and
-  // whatever the last page's scroller said is forgotten (lib/navScroll.ts).
-  effect(() => {
-    void currentPath();
-    untracked(resetNavScroll);
-  });
-  // The capsule follows the scrolling (`expanded`: where it is going), and glides between its two
-  // sizes: `openness` is 0 (compact) or 1 (expanded), set at once, and the change of layout it
-  // makes (the slots' width, the row's and the capsule's size, the captions' height) is eased by
-  // the system over NAV_RESIZE_MS on MOTION_EASE (`LayoutAnimation`), every frame of the display;
-  // the captions' fade and the pill's slide ride with it as style transitions (CapsuleNav). At
-  // once with reduced motion. It used to be drawn from here, a new openness and a new layout per
-  // animation frame: on a phone (a Pixel 8a) each of those reached the screen every second frame,
-  // four or five jumps beside a list scrolling at the display's rate. Turned round half-way, the
-  // system eases back from where it is.
-  const expanded = signal(!untracked(navCompact));
-  const openness = signal(untracked(expanded) ? 1 : 0);
-  /** While it glides: the pill moves with its slot (in the glide's time, not its own slide's). */
-  const resizing = signal(false);
-  let glide = 0;
-  const glideTo = (to: number, ms: number) => {
-    const run = ++glide;
-    if (ms <= 0 || untracked(openness) === to) {
-      openness.set(to);
-      resizing.set(false);
-      return;
-    }
-    LayoutAnimation.configureNext({ duration: ms, update: { type: "bezier", bezier: MOTION_EASE } });
-    batch(() => {
-      resizing.set(true);
-      openness.set(to);
-    });
-    setTimeout(() => {
-      if (run === glide) resizing.set(false);
-    }, ms);
-  };
-  effect(() => {
-    const next = !navCompact();
-    untracked(() => {
-      if (next === expanded()) return;
-      const ms = motionMs(NAV_RESIZE_MS);
-      expanded.set(next);
-      glideTo(next ? 1 : 0, ms);
-      props.onResize?.(next, ms);
-    });
-  });
-  cleanup(() => {
-    glide += 1;
-  });
   const moreIcon = (): IconName => (moreCurrentItem()?.icon as IconName) || "PhSquaresFour";
   const moreLabel = () =>
     moreActive() ? `${moreCurrentItem()?.title} · ${t("nav_more")}` : t("nav_more");
-  const moreTitle = () => moreCurrentItem()?.title || t("nav_more");
 
   const selectedName = () => selectedEndpointItem()?.title || t("nav_agent");
   const selectedProfileImage = () => personaProfileImageURL() || selectedEndpointItem()?.image || defaultEndpointProfileImage;
@@ -609,25 +552,22 @@ export function MobileBottomNav(
   // The capsule holds its slots and no more, centred (the shared CapsuleNav): each slot has its
   // own stretch of the row, NAV_SLOT_MAX wide where the strip has room and narrower on a narrow
   // phone, so all of them fit; the active pill slides to the slot's place in the same geometry.
-  // Expanded, the slots are wider (NAV_SLOT_EXPANDED_MAX) and the pages' icons have their captions
-  // under them; the capsule draws whatever `openness` says between the two sizes.
   // The strip's own width (the frame it floats in), the window's until its first layout.
   const stripWidth = signal(0);
   const AGENT_SLOT = "agent";
   const MORE_SLOT = "more";
   const PLUGINS_SLOT = "plugins";
   const hasPlugins = () => pluginNavItems().length > 0;
-  // The slot's face: the plugin shown (its logo, or its monogram, and its title), else the puzzle
-  // piece and the group's name. Its accessible name says both, as More's does.
+  // The slot's glyph: the plugin shown (its logo, or its monogram, in a 24pt box), else the puzzle
+  // piece. Its accessible name says both the active plugin's title and the group, as More's does.
   const pluginsSlot = (): CapsuleNavSlot => {
     const item = activePluginItem();
     if (!item) {
-      return { id: PLUGINS_SLOT, label: t("settings_plugins_title"), caption: t("settings_plugins_title"), icon: "PhPuzzlePiece", testID: slotTestID("mobile-nav-plugins") };
+      return { id: PLUGINS_SLOT, label: t("settings_plugins_title"), icon: "PhPuzzlePiece", testID: slotTestID("mobile-nav-plugins") };
     }
     return {
       id: PLUGINS_SLOT,
       label: `${item.title} · ${t("settings_plugins_title")}`,
-      caption: item.title,
       glyph: () => (
         <View class="items-center justify-center" style={{ width: PLUGIN_SLOT_ICON_BOX, height: PLUGIN_SLOT_ICON_BOX }}>
           <PluginNavLogo
@@ -649,21 +589,19 @@ export function MobileBottomNav(
     ...primaryItems().map((item) => ({
       id: item.id,
       label: item.title,
-      caption: item.title,
       icon: item.icon as IconName,
       testID: slotTestID(`mobile-nav-${item.pagePath.slice(1)}`),
     })),
     // The plugins' slot, only while the agent has one to show.
     ...(hasPlugins() ? [pluginsSlot()] : []),
-    // More's caption names the page its icon shows (the accessible name says both).
-    { id: MORE_SLOT, label: moreLabel(), caption: moreTitle(), icon: moreIcon(), testID: slotTestID("mobile-nav-more") },
+    { id: MORE_SLOT, label: moreLabel(), icon: moreIcon(), testID: slotTestID("mobile-nav-more") },
     // The portrait alone, as Telegram's profile slot: selecting or pressing it adds nothing to it
     // (no ring, no status mark, no press fill); the pill behind it marks it selected, and the list
-    // shows whether the agent is connected. It is not a page, so it takes no caption in the
-    // expanded capsule either: the portrait is its name there, centred in its slot.
+    // shows whether the agent is connected.
     {
       id: AGENT_SLOT,
       label: `${t("nav_agent")}: ${selectedName()}`,
+      bare: true,
       glyph: () => <AgentProfileImage image={selectedProfileImage()} size={28} />,
       testID: slotTestID("mobile-nav-agent"),
     },
@@ -706,19 +644,16 @@ export function MobileBottomNav(
   /** How much of the handle over the navigation is there: none until the reader brought it back up. */
   const raisedHandle = signal(startState === "raised" ? 1 : 0);
   const shownReveal = () => Math.min(reveal(), navRevealRoom(progress()));
+  const ROW_HEIGHT = MOBILE_NAV_HEIGHT - 2 * BAR_INSET;
   const frame = computed(() => {
-    const rowSlots = (wide: boolean) => mobileNavSlots(stripWidth() || windowSize().width, slots().length, wide).rowWidth;
+    const width = stripWidth() || windowSize().width;
     return navPanelFrame(progress(), {
-      width: stripWidth() || windowSize().width,
-      rowWidth: between(rowSlots(false), rowSlots(true), openness()),
-      rowHeight: rowHeight(),
+      width,
+      rowWidth: mobileNavSlots(width, slots().length).rowWidth,
+      rowHeight: ROW_HEIGHT,
       below: barBelow(),
     });
   });
-  /** The height of the slots' row, whichever of the capsule's sizes shows. */
-  function rowHeight() {
-    return between(MOBILE_NAV_HEIGHT, mobileNavExpandedHeight(), openness()) - 2 * BAR_INSET;
-  }
   // The page's foot keeps to the navigation, not to where it is going.
   const releaseRoom = noteNavRoom(() => navRoomAt(progress(), raisedHandle()));
 
@@ -878,7 +813,7 @@ export function MobileBottomNav(
       onPanResponderMove: (event, gesture) => {
         if (!pulling) return;
         sample(event.pageY);
-        const at = clamp(startAt + gesture.dy / navSinkWay(untracked(rowHeight), untracked(barBelow)));
+        const at = clamp(startAt + gesture.dy / navSinkWay(ROW_HEIGHT, untracked(barBelow)));
         batch(() => {
           progress.set(at);
           // What has gone does not come back until the panel has its shape again (moveTo).
@@ -985,8 +920,8 @@ export function MobileBottomNav(
         onPress={pressSlot}
         width={stripWidth() || windowSize().width}
         testID={isClosing() ? "mobile-nav-capsule-out" : "mobile-nav-capsule"}
+        rowTestID={isClosing() ? undefined : "mobile-nav-row"}
         onSlotLayout={props.onSlotLayout}
-        expansion={{ openness: openness(), expanded: expanded(), resizing: resizing(), resizeMs: motionMs(NAV_RESIZE_MS), rowTestID: isClosing() ? undefined : "mobile-nav-row" }}
         // Still in the window on their way down, they take their presses.
         inert={isClosing() || (sunk() && navSlotsOut(progress()))}
         frame={(row) => (

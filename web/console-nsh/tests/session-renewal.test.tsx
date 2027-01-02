@@ -247,7 +247,7 @@ test("Android mobile client renews session on touch interaction", async () => {
   // Advance past 10s throttle window and tap a pressable control (triggers Shell's onTouchStartCapture).
   await app.clock!.runFor(12_000);
   nowMs += 12_000;
-  await app.press("text:More");
+  await app.press("id:mobile-nav-more");
   await app.waitUntil(() => calls.some((c) => c.path === "/auth/renew"));
 
   // Advance past original 40s expiry: still signed in, not redirected to login.
@@ -372,7 +372,7 @@ test("Android passwordless session expiry and 401 on renew recover silently in p
   // 2) Advance past throttle window and tap so POST /auth/renew returns 401: also recovers silently in place.
   nowMs += 6_000;
   await app.clock!.runFor(6_000);
-  await app.press("text:More");
+  await app.press("id:mobile-nav-more");
   await app.waitUntil(() => calls.some((c) => c.path === "/auth/renew"));
   await app.waitUntil(() => app.storage()[AUTH_KEY]?.includes("token-recovered-2") === true);
   expect(app.count("id:login-submit")).toBe(0);
