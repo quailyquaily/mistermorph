@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-5 at your gates | 4 with the agent | 401 done | 123 sent back
-Drawn Jan 3, 00:18 | https://github.com/quailyquaily/mistermorph
+6 at your gates | 3 with the agent | 401 done | 123 sent back
+Drawn Jan 3, 00:25 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
@@ -14,12 +14,11 @@ NEW (3)                                     avg stay 2h
     FT425    1h  Extend mobile standalone plugin Canvas full-height behind
                  floating bottom nav with bottom inset clearance
 
-REVIEW (1)                                  avg stay 30m
-    FT427    1m  Simplify MobileBottomNav to fixed icon-only capsule and remove
-                 scroll-driven resize animation
+REVIEW (0)                                  avg stay 30m
+    Nothing here
 
-READY (5) [!]                               avg stay 5h
-  * FT420   11h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
+READY (6) [!]                               avg stay 5h
+  * FT420   12h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
                  transitive)
                  > Check, then ship
   * FT421    5h  Restore Mixin encrypted-only policy and guide plain senders
@@ -31,8 +30,11 @@ READY (5) [!]                               avg stay 5h
   * FT424    1h  Allow attachment-only sends in AI composer and leave file-only
                  incoming shares blank
                  > Check, then ship
-  * FT426   30m  Upgrade morph/ui controls to match Console UI (Input, Select,
+  * FT426   37m  Upgrade morph/ui controls to match Console UI (Input, Select,
                  SagRule Tabs, Button) and adopt across native plugins
+                 > Check, then ship
+  * FT427    1m  Simplify MobileBottomNav to fixed icon-only capsule and remove
+                 scroll-driven resize animation
                  > Check, then ship
 
 DONE (401)
