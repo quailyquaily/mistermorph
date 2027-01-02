@@ -67,3 +67,10 @@ Tests: grep js-yaml pnpm-lock.yaml shows only js-yaml@3.16.1 and js-yaml@4.4.1; 
 
 Not checked: live Cloudflare Pages deployment (out of scope).
 
+
+## factory · review · 2027-01-02 12:20
+head: cdc3d7b30b877f624727b36482265f9a805bee73
+verdict: pass
+notes:
+- [P3] web/vitepress/pnpm-lock.yaml:1: pnpm audit still reports 30 other dependency advisories, all pre-existing on master (baseline 35, branch 30; the 5 removed are the js-yaml ones). No new advisory introduced; out of scope for this item.
+Reviewer (Codex) independently verified: diff confined to web/vitepress/package.json, pnpm-lock.yaml, scripts/developer-docs.mjs; no never paths. Direct js-yaml 4.4.1 exact-pinned; gray-matter@4.0.3 resolves js-yaml 3.16.1 via scoped override js-yaml@<4 (pnpm why confirms; gray-matter engines.js still binds v3 safeLoad/safeDump, so keeping it on fixed v3 is correct). GHSA-2xrw-5p2q-h55j affected ranges >=3.0.0 <3.15.3 and >=4.0.0 <4.3.3 — both pinned versions fixed and latest in their lines. Lockfile grep shows only js-yaml@3.16.1 and js-yaml@4.4.1, no 3.14.2; lockfile regenerated independently with pnpm 10.17.1 byte-identical to committed. developer-docs.mjs load/dump migration preserves lineWidth:96, no remaining safeLoad/safeDump in web/vitepress. Clean pnpm install --frozen-lockfile + pnpm build passed (also Node 22 re-verified), exercising gray-matter front-matter and vitepress-plugin-llms over 66 markdown files. Generated parity vs master reproduced: 39/50 byte-identical, 11 runtime-api pages differ only in YAML plain-scalar quoting; all 241 fenced YAML blocks deep-equal semantically under both js-yaml versions, front-matter/llms.txt/public downloads identical — unchanged in substance. Factory test passed (gofmt clean, go vet, go test ./... 179 packages, GOTOOLCHAIN=auto go1.27.5). Reviewer corepack auto-downloaded pnpm 12.31.0 into TMPDIR cache only, not used for acceptance and not a reportable install; no files changed, worktree clean, nothing written outside worktree/TMPDIR. Not checked: live Cloudflare Pages deployment (out of scope).
