@@ -25,6 +25,7 @@ const (
 	InferenceProviderOpenRouter               = "openrouter"
 	InferenceProviderGroq                     = "groq"
 	InferenceProviderSakana                   = "sakana"
+	InferenceProviderAIAPINetwork             = "aiapi_network"
 	InferenceProviderOpenAIChatCompatible     = "openai_chat_compatible"
 	InferenceProviderOpenAIResponseCompatible = "openai_response_compatible"
 	InferenceProviderAnthropicCompatible      = "anthropic_compatible"
@@ -41,12 +42,13 @@ const (
 	DefaultXAIOAuthEndpoint   = xaiauth.DefaultAPIBase
 	DefaultMetaEndpoint       = "https://api.meta.ai/v1"
 	// legacyMetaEndpoint is the Meta Model API's first address, which older configs still name.
-	legacyMetaEndpoint        = "https://api.ai.meta.com/v1"
-	DefaultDeepseekEndpoint   = "https://api.deepseek.com"
-	DefaultKimiEndpoint       = "https://api.moonshot.cn"
-	DefaultOpenRouterEndpoint = "https://openrouter.ai/api/v1"
-	DefaultGroqEndpoint       = "https://api.groq.com/openai/v1"
-	DefaultSakanaEndpoint     = "https://api.sakana.ai/v1"
+	legacyMetaEndpoint          = "https://api.ai.meta.com/v1"
+	DefaultDeepseekEndpoint     = "https://api.deepseek.com"
+	DefaultKimiEndpoint         = "https://api.moonshot.cn"
+	DefaultOpenRouterEndpoint   = "https://openrouter.ai/api/v1"
+	DefaultGroqEndpoint         = "https://api.groq.com/openai/v1"
+	DefaultSakanaEndpoint       = "https://api.sakana.ai/v1"
+	DefaultAIAPINetworkEndpoint = "https://api.aiapi.network/v1"
 )
 
 type InferenceProviderInfo struct {
@@ -84,6 +86,7 @@ var inferenceProviderRegistry = []InferenceProviderInfo{
 	{Label: "OpenRouter", Value: InferenceProviderOpenRouter, Provider: "openai", Endpoint: DefaultOpenRouterEndpoint},
 	{Label: "Groq", Value: InferenceProviderGroq, Provider: "openai", Endpoint: DefaultGroqEndpoint},
 	{Label: "Sakana AI", Value: InferenceProviderSakana, Provider: "sakana", Endpoint: DefaultSakanaEndpoint},
+	{Label: "AI API (aiapi.network)", Value: InferenceProviderAIAPINetwork, Provider: "openai", Endpoint: DefaultAIAPINetworkEndpoint},
 	{Label: "OpenAI Chat Compatible", Value: InferenceProviderOpenAIChatCompatible, Provider: "openai", SupportsCustomAPIBase: true, RequiresAPIBase: true},
 	{Label: "OpenAI Response Compatible", Value: InferenceProviderOpenAIResponseCompatible, Provider: "openai_resp", SupportsCustomAPIBase: true, RequiresAPIBase: true, NativeEvaluate: true},
 	{Label: "Claude AI Compatible", Value: InferenceProviderAnthropicCompatible, Provider: "anthropic", SupportsCustomAPIBase: true, RequiresAPIBase: true},
@@ -220,6 +223,8 @@ func InferInferenceProvider(provider string, endpoint string) string {
 			return InferenceProviderOpenRouter
 		case normalizeEndpoint(DefaultGroqEndpoint):
 			return InferenceProviderGroq
+		case normalizeEndpoint(DefaultAIAPINetworkEndpoint):
+			return InferenceProviderAIAPINetwork
 		case normalizeEndpoint(DefaultSakanaEndpoint):
 			return InferenceProviderSakana
 		default:

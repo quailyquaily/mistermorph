@@ -590,6 +590,28 @@ func TestInferInferenceProvider_OpenRouterEndpoint(t *testing.T) {
 	}
 }
 
+func TestResolveRoute_AIAPINetworkInferenceProvider(t *testing.T) {
+	values := RuntimeValues{
+		InferenceProvider: InferenceProviderAIAPINetwork,
+		Provider:          "openai",
+		Endpoint:          "https://wrong.example.test",
+		Model:             "glm-5.3-flash",
+	}
+	route, err := ResolveRoute(values, RoutePurposeMainLoop)
+	if err != nil {
+		t.Fatalf("ResolveRoute() error = %v", err)
+	}
+	if route.ClientConfig.Provider != "openai" || route.ClientConfig.Endpoint != DefaultAIAPINetworkEndpoint {
+		t.Fatalf("client config = %#v", route.ClientConfig)
+	}
+}
+
+func TestInferInferenceProvider_AIAPINetworkEndpoint(t *testing.T) {
+	if got := InferInferenceProvider("openai", DefaultAIAPINetworkEndpoint); got != InferenceProviderAIAPINetwork {
+		t.Fatalf("InferInferenceProvider(openai, aiapi.network) = %q, want %q", got, InferenceProviderAIAPINetwork)
+	}
+}
+
 func TestResolveRoute_GroqInferenceProvider(t *testing.T) {
 	values := RuntimeValues{
 		InferenceProvider: InferenceProviderGroq,

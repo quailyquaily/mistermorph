@@ -21,6 +21,7 @@ export const DEFAULT_PROVIDER_MODELS = {
   groq: "openai/gpt-oss-120b",
   meta: "muse-spark-1.3",
   sakana: "fugu-ultra-20260615",
+  aiapi_network: "glm-5.3-flash",
 };
 
 const text = (value) => String(value ?? "").trim();
