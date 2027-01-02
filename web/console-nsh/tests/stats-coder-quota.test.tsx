@@ -6,6 +6,7 @@
 // agents built before the route.
 import { expect, test } from "nsh/test";
 import { normalizeCoderQuota, packCoderRows, panelNeeds, PANEL_GAP, runsOutAt, shownCoders, untilText, windowExpired, windowGroups, windowLabel, windowTone } from "../components/observe/coder-quota";
+import { planName } from "../pages/coders/CodersPage";
 import { CIRCLE_BUTTON_SIZES } from "../components/ui";
 import { TOOLBAR_PILL_HEIGHT, toolbarPillWidth } from "../components/shared/ToolbarPill";
 import { openConsole } from "./harness";
@@ -139,18 +140,18 @@ test("the coders shown: those installed here, in a fixed order", () => {
   expect(five[4].error).toBe("");
   expect(shownCoders(normalizeCoderQuota({ quotas: [GROK, COPILOT], available: {} }))).toEqual([]);
   expect(shownCoders(normalizeCoderQuota({ quotas: [], available: { grok: false, copilot: false } }))).toEqual([]);
-  // Muse Code is the sixth, after GitHub Copilot; its allowance is not read, which is a note.
+  // Muse Code is the sixth, after GitHub Copilot; why it has no quota is a plain-text note.
   const six = shownCoders(
     normalizeCoderQuota({
       quotas: [],
       available: { codex: true, claude: true, agy: true, grok: true, copilot: true, muse: true },
-      notes: { muse: "muse is not signed in: run `muse login` in a terminal, then try again" },
+      notes: { muse: "muse is not signed in: run muse login in a terminal, then try again" },
     }),
   );
   expect(six.map((c) => c.backend)).toEqual(["codex", "claude", "agy", "grok", "copilot", "muse"]);
   expect([six[5].title, six[5].note, six[5].error, six[5].quota]).toEqual([
     "Muse Code",
-    "muse is not signed in: run `muse login` in a terminal, then try again",
+    "muse is not signed in: run muse login in a terminal, then try again",
     "",
     null,
   ]);
@@ -331,7 +332,7 @@ test("the rows of a narrow page: most tanks first, as many panels a row as fit",
 });
 
 const FOUR = { codex: true, claude: true, agy: true, grok: true };
-const AGY_REASON = "agy is not signed in: run `agy` once in a terminal and sign in with a Google account, then try again";
+const AGY_REASON = "agy is not signed in: run agy once in a terminal and sign in with a Google account, then try again";
 const FOUR_API = {
   ...USAGE,
   "GET /proxy:/stats/coder/quota": { body: { quotas: [CLAUDE, CODEX, GROK], available: FOUR } },
@@ -480,7 +481,7 @@ test("the Antigravity CLI not signed in: the read's reason shows under it", asyn
       ...USAGE,
       "GET /proxy:/stats/coder/quota": { body: { quotas: [], available: { agy: true } } },
       "POST /proxy:/stats/coder/quota/refresh": {
-        body: { quotas: [], available: { agy: true }, errors: { agy: "agy is not signed in: run `agy` once in a terminal and sign in with a Google account, then try again" } },
+        body: { quotas: [], available: { agy: true }, errors: { agy: "agy is not signed in: run agy once in a terminal and sign in with a Google account, then try again" } },
       },
     },
   });
@@ -519,7 +520,7 @@ test("Grok Build is a fourth coder: its plan and its one window, read with the o
 });
 
 test("Grok Build with nothing to read says why in a note, not as an error, and keeps what it had", async () => {
-  const note = "grok is not signed in: run `grok login` in a terminal, then try again";
+  const note = "grok is not signed in: run grok login in a terminal, then try again";
   const { app } = await openConsole({
     location: "/e/default/coders",
     api: {
@@ -640,9 +641,50 @@ test("GitHub Copilot is a fifth coder: its monthly window renders on /coders", a
   expect(app.shows("label:monthly: 80% left, Resets in 3h10m")).toBe(true);
 });
 
-test("Muse Code is a sixth coder: /coders shows why it has no quota as a note, not an error", async () => {
-  const note = "muse reports its subscription allowance only in a form this version does not read: run `muse usage` in a terminal";
+test("planName strips a redundant leading coder title prefix and capitalizes short plans", () => {
+  expect(planName("Muse Code Everyday Usage", "Muse Code")).toBe("Everyday Usage");
+  expect(planName("muse code everyday usage", "Muse Code")).toBe("Everyday usage");
+  expect(planName("pro", "Codex")).toBe("Pro");
+  expect(planName("Pro", "Codex")).toBe("Pro");
+  expect(planName("Free", "Grok Build")).toBe("Free");
+  expect(planName("Muse Code", "Muse Code")).toBe("Muse Code");
+  expect(planName("", "Muse Code")).toBe("");
+  expect(planName(undefined, "Muse Code")).toBe("");
+});
+
+test("Muse Code is a sixth coder: /coders renders its 5h and 7d tanks, strips the redundant title prefix from its plan badge, and shows notes plainly", async () => {
+  const museQuota = {
+    backend: "muse",
+    plan: "Muse Code Everyday Usage",
+    status: "allowed",
+    observed_at: "2026-12-31T21:21:48Z",
+    source: "read",
+    windows: [
+      { kind: "window", window_minutes: 300, used_percent: 6, resets_at: LATER, status: "allowed" },
+      { kind: "weekly", window_minutes: 10080, used_percent: 2, resets_at: LATER, status: "allowed" },
+    ],
+  };
   const available = { codex: false, claude: false, agy: false, grok: false, copilot: false, muse: true };
+  const signedIn = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      ...USAGE,
+      "GET /proxy:/stats/coder/quota": { body: { quotas: [], available } },
+      "POST /proxy:/stats/coder/quota/refresh": { body: { quotas: [museQuota], available } },
+    },
+  });
+  await signedIn.app.press("id:stats-coders-open");
+  await signedIn.app.waitFor("id:stats-coder-muse-window");
+  expect(signedIn.app.shows("id:stats-coder-muse >> text:Muse Code")).toBe(true);
+  expect(signedIn.app.shows("id:stats-coder-muse >> text:Everyday Usage")).toBe(true);
+  expect(signedIn.app.shows("id:stats-coder-muse >> text:Muse Code Everyday Usage")).toBe(false);
+  expect(signedIn.app.shows("id:stats-coder-muse-window >> text:5h")).toBe(true);
+  expect(signedIn.app.shows("id:stats-coder-muse-window >> text:94%")).toBe(true);
+  expect(signedIn.app.shows("id:stats-coder-muse-weekly >> text:7d")).toBe(true);
+  expect(signedIn.app.shows("id:stats-coder-muse-weekly >> text:98%")).toBe(true);
+  await signedIn.app.dispose();
+
+  const note = "no usage recorded in the current window yet";
   const { app } = await openConsole({
     location: "/e/default/stats",
     api: {
@@ -656,5 +698,5 @@ test("Muse Code is a sixth coder: /coders shows why it has no quota as a note, n
   expect(app.shows("id:stats-coder-muse >> text:Muse Code")).toBe(true);
   expect(app.texts()).toContain(note);
   expect(app.shows("id:stats-coder-copilot")).toBe(false);
-  app.dispose();
+  await app.dispose();
 });

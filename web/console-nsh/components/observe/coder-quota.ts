@@ -1,6 +1,7 @@
 // The local coding CLIs' subscription quotas (GET /stats/coder/quota; internal/coderusage): each
 // coder's windows (Claude Code's 5-hour and 7-day ones, Codex's weekly one, the Antigravity CLI's
-// per model group, Grok Build's plan limit), how much of each is used and when it starts again. Pure helpers for the Usage
+// per model group, Grok Build's plan limit, GitHub Copilot's monthly one, Muse Code's 5-hour and
+// weekly ones), how much of each is used and when it starts again. Pure helpers for the Usage
 // page's Coding agents block.
 
 export type QuotaStatus = "allowed" | "allowed_warning" | "rejected" | "";
@@ -42,8 +43,9 @@ export interface CoderQuotaPayload {
   available: Record<string, boolean>;
   errors: Record<string, string>;
   /**
-   * Why a coder has no quota to read, after a refresh: not a failed read (Grok Build without a
-   * sign-in, or with limits its team manages; Muse Code, whose allowance is not read yet).
+   * Why a coder has no quota to read, after a refresh: not a failed read (a CLI without a
+   * sign-in, limits managed by a team, an API-key sign-in without a subscription allowance, or no
+   * usage recorded in the current window yet).
    */
   notes: Record<string, string>;
   /** The Console used one reading for an explicitly opted-in Grok Build quota pool. */

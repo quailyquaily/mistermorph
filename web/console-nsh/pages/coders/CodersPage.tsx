@@ -1,5 +1,6 @@
 // Coding agents: the subscription quota of each local coding CLI the coder tool runs (Codex,
-// Claude Code, the Antigravity CLI, Grok Build), from GET /stats/coder/quota (internal/coderusage).
+// Claude Code, the Antigravity CLI, Grok Build, GitHub Copilot, Muse Code), from GET
+// /stats/coder/quota (internal/coderusage).
 //
 // A panel per coder: its maker's mark, its name and its plan; a tank of water per window
 // (5 hours, 7 days, a model's own week; the Antigravity CLI's per model group), the water the
@@ -215,14 +216,14 @@ export function CodersBoard(props: { payload: CoderQuotaPayload; reading: boolea
                       name, and its plan; while it is read, that it is. */}
                   <View class="min-h-[22px] flex-row items-center gap-2">
                     <LogoMark src={LOGOS[coder().backend]} shape="square" size={20} />
-                    <Text role="header" class="line-clamp-1 min-w-0 flex-1 text-(--text-15) font-medium text-foreground">
+                    <Text role="header" class="line-clamp-1 min-w-14 flex-1 text-(--text-15) font-medium text-foreground">
                       {coder().title}
                     </Text>
                     <If
                       when={isReading(coder().backend) && tight(row(), coder())}
                       else={
-                        <Text class="shrink-0 font-mono text-xs text-(--text-xs) text-muted-foreground">
-                          {isReading(coder().backend) ? t("stats_coders_reading") : planName(coder().quota?.plan)}
+                        <Text class="line-clamp-1 max-w-[50%] min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground">
+                          {isReading(coder().backend) ? t("stats_coders_reading") : planName(coder().quota?.plan, coder().title)}
                         </Text>
                       }
                     >
@@ -302,8 +303,21 @@ interface Look {
   small: boolean;
 }
 
-/** A plan as the CLI names it, with a capital: "pro" → "Pro". */
-const planName = (plan: string | undefined) => (plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : "");
+/**
+ * A plan as the CLI names it, with a capital ("pro" → "Pro") and without repeating the coder's own
+ * title in front ("Muse Code Everyday Usage" → "Everyday Usage").
+ */
+export function planName(plan: string | undefined, coderTitle?: string): string {
+  const trimmed = (plan ?? "").trim();
+  if (!trimmed) return "";
+  const title = (coderTitle ?? "").trim();
+  let rest = trimmed;
+  if (title && trimmed.toLowerCase().startsWith(`${title.toLowerCase()} `)) {
+    const stripped = trimmed.slice(title.length).trimStart();
+    if (stripped) rest = stripped;
+  }
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
 
 /**
  * One window: its name (and its model group) over its tank, and under it the share left, in amber
