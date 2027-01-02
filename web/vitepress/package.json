@@ -13,7 +13,7 @@
     "deploy:production": "pnpm build && pnpm cf:config:production && wrangler deploy --config wrangler.generated.jsonc"
   },
   "devDependencies": {
-    "js-yaml": "3.14.2",
+    "js-yaml": "4.4.1",
     "vitepress": "1.6.4",
     "vitepress-plugin-llms": "^1.12.0",
     "vue": "3.5.30",
@@ -21,6 +21,7 @@
   },
   "pnpm": {
     "overrides": {
+      "js-yaml@<4": "3.16.1",
       "vite": "6.4.6"
     },
     "peerDependencyRules": {

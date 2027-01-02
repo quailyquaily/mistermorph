@@ -40,10 +40,10 @@ const specs = {}
 for (const [name, path] of Object.entries(openapi)) {
   const source = 'docs/runtime-api.' + name + '.openapi.yaml'
   copyFileSync(resolve(root, source), docs + '/public' + path)
-  specs[name] = yaml.safeLoad(read(source))
+  specs[name] = yaml.load(read(source))
 }
 const groups = new Map()
-const code = (value, format = 'yaml') => '\n\n```' + format + '\n' + yaml.safeDump(value, { lineWidth: 96 }) + '```\n'
+const code = (value, format = 'yaml') => '\n\n```' + format + '\n' + yaml.dump(value, { lineWidth: 96 }) + '```\n'
 const clean = value => value.replace(/\s+/g, ' ').replaceAll('<', '&lt;').replaceAll('{{', '&#123;&#123;').replaceAll('|', '&#124;')
 for (const [path, methods] of Object.entries(specs.full.paths)) {
   for (const [method, op] of Object.entries(methods)) {
