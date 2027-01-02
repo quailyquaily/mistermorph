@@ -1,3 +1,7 @@
+---
+branch: factory/FT428-read-muse-usage-json-quota-and-strip-raw-backticks-from-quota-notes
+round: 1
+---
 # Implement real Muse Code (`muse usage --json`) quota reader, post-run refresh, and plain-text quota notes
 
 ## factory · 2027-01-02 21:00
@@ -102,3 +106,38 @@ Add two concrete refinements from this live fixture (and include this exact JSON
    - Keep `Quota.Plan = "Muse Code Everyday Usage"` verbatim in Go, and in `CodersPage.tsx` (`planName(plan, coderTitle)` + header `<Text>`):
      - Strip a redundant case-insensitive leading `"<coderTitle> "` prefix when displaying the plan badge on the card (`"Muse Code Everyday Usage"` -> `"Everyday Usage"`, while `"Pro"` stays `"Pro"`).
      - Replace `shrink-0` on the non-reading plan badge `<Text>` with bounded truncation (`max-w-[50%] shrink line-clamp-1` while keeping `{coder().title}` `shrink-0` or minimum readable width) so a long plan name truncates itself rather than crushing the coder's title, and add a test case in `web/console-nsh/tests/stats-coder-quota.test.tsx`.
+
+## factory · plan · 2027-01-03 00:30
+
+Behaviour:
+1. Successful read: `ReadMuseQuota` runs `muse usage --json` (argv exactly ["usage","--json"], no -c flags) with MuseEnv (8 vars overriding caller env), 30s timeout, in user home (fallback os.TempDir()). On rc=0 with allowance != null, ParseMuseUsage builds Quota{Backend:muse, Source:read, Plan:trimmed tier verbatim, ObservedAt: asOfMs>0 as UTC RFC3339 else now UTC, Windows: window (Kind "window") then weekly (Kind "weekly", 10080 min)}. WindowMinutes: windowDurationMins>0 use it; else if 0<resetsAtMs-asOfMs<=305*60_000 (or asOfMs<=0 and reset within 305 min of now) use 300; else 0 (never guess longer). UsedPercent via percent() clamp 0..100; window Status rejected>=100, warning>=90 else allowed; Quota.Status=worstStatus(windows). ResetsAt from resetsAtMs via unix millis.
+2. allowance==null rc=0: reason server_sent_no_usage -> ErrMuseNoUsageYet ("no usage recorded in the current window yet", IsQuotaNote, not clear saved); api_key -> ErrMuseAPIKey ("muse is signed in with an API key (no subscription allowance)", IsQuotaNote+ShouldClear); no_allowance -> ErrMuseNoAllowance ("muse account has no subscription allowance", IsQuotaNote+ShouldClear). Unknown reason / schemaVersion>1 without windows: clean error or ErrMuseNoAllowance; if hint non-empty on unknown reason include it cleanly without raw backticks (strip ` chars).
+3. Not signed in (rc!=0 or output matches IsMuseSignInError): ErrMuseSignIn ("muse is not signed in: run muse login in a terminal, then try again", IsQuotaNote).
+4. Invalid JSON / no output / timeout / non-zero without sign-in: plain error (not quota note), timeout message naming MuseReadTimeout.
+5. Backtick strip: no user-facing quota note string in internal/coderusage contains raw backtick. ErrGrokSignIn -> "grok is not signed in: run grok login in a terminal, then try again"; ErrAgySignIn -> "agy is not signed in: run agy once in a terminal and sign in with a Google account, then try again".
+6. Post-run refresh: after completed muse turn (quota==nil && !run.NotSignedIn, not canceled/timed out/busy — mirror existing agy/copilot guards exactly), read+save Muse quota in agent/coder_tool.go (+engine wiring ReadMuseQuota dep), integration/coder_passthrough.go, cmd/mistermorph/consolecmd/coder_topic.go, internal/channelruntime/awareness/coder_job.go.
+7. CodersPage header: keep Go Plan verbatim; TS planName(plan,coderTitle) strips redundant case-insensitive leading "<coderTitle> " prefix ("Muse Code Everyday Usage" -> "Everyday Usage", "Pro" stays); plan badge Text bounded max-w-[50%] shrink line-clamp-1 (not shrink-0), title keeps shrink-0/min width.
+
+Design:
+- cipherusage owns parsing + errors: ParseMuseUsage pure (mirrors ParseGrokUsage/ParseCopilotQuota), MuseReadTimeout=30s const, errors registered in IsQuotaNote in grok_read.go and ShouldClearSavedQuota (currently only Claude; add api_key/no_allowance). Remove ErrMuseNoQuota stub (update all refs incl grok_read IsQuotaNote, daemonruntime test, muse_read_test).
+- ReadMuseQuota mirrors readGrokUsageJSON: limited stdout/stderr writers, WaitDelay 1s, home Dir, sign-in check on stderr+stdout detail on any rc, parse stdout on rc=0.
+- Post-run: add ReadMuseQuota dep field alongside ReadAgyQuota/ReadCopilotQuota in engine_tools, wire in engine.go (readMuseQuota helper in coder_tool.go mirroring readAgyQuota), call in same guarded branch; direct callers use coderusage.ReadMuseQuota directly as they do agy/copilot.
+- Invariants: muse acp sessions unchanged (MuseEnv+6 -c flags in codersessions untouched); usage read gets MuseEnv only; notes never contain backticks (CodersPage renders plain Text).
+
+Scope: internal/coderusage (muse_read.go, grok_read.go IsQuotaNote/ShouldClear+ErrGrokSignIn, agy.go ErrAgySignIn), agent/, integration/, cmd/.../coder_topic.go, internal/channelruntime/awareness/coder_job.go, internal/daemonruntime comments, docs/tools.md, assets/config/config.example.yaml if it mentions muse quota, web/console-nsh CodersPage.tsx + coder-quota.ts comments if stale, tests. Out: codersessions muse acp flags, never paths.
+
+Decisions: unknown schemaVersion>1 with allowance present -> treat as unsupported clean error (do not guess fields); unknown null-reason -> ErrMuseNoAllowance (authoritative no metered allowance) with hint appended backtick-stripped if present. Window 300 inference exactly as item refinement 1. Errors.Is identity preserved for new sentinel vars.
+
+Checking: muse_read_test.go (live fixture exact JSON from item second section; allowance with/without windowDurationMins, over-100, asOfMs fallback; three null reasons; invalid JSON; unsupported schema; fake-process argv/env/timeout/sign-in; no backtick in any note), daemonruntime quota refresh storing/returning + clearing on api_key/no_allowance, agent coder_usage_test post-run muse refresh, stats-coder-quota.test.tsx planName case. Run factory test, nsh check in web/console-nsh, web/console-nsh/scripts/test.sh only (per factory.toml rule). Scripted tests throwaway HOME absolute path.
+
+## factory · 2027-01-03 01:29
+
+Built on `factory/FT428-read-muse-usage-json-quota-and-strip-raw-backticks-from-quota-notes` (head 3be2bc600), 3 commits: Muse usage reader + backtick-free notes, CodersPage plan badge, and an isolated stale chat-test fixture fix (stubs for /ctx compact and GET /commands left by 71627d9d9 on master; 3 lines, separate commit).
+
+Decisions: unknown schemaVersion != 1 is a plain unsupported error; unknown null-allowance reason maps to ErrMuseNoAllowance with backtick-stripped hint appended via %w. Window inference: explicit windowDurationMins wins, else 300 when reset is within 305 min of asOfMs/now, else 0.
+
+Installs: none.
+
+Tests: factory test (gofmt clean, go vet, go test ./...) PASS on re-run after verify (exit 0; one transient pluginchannel TempDir race on first cold run, passed on re-run). nsh check PASS. web/console-nsh/scripts/test.sh PASS (278 files, 0 failed) per coder run.
+
+Not checked: live end-to-end against a real signed-in muse binary on this host — verified against the captured live schemaVersion:1 fixture and hermetic fake-CLI subprocesses. Console UI was not visually looked at.
