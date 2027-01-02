@@ -1,3 +1,4 @@
+import aiapiNetworkLogo from "../../assets/model-vendors/aiapi-network.svg";
 import bedrockLogo from "../../assets/model-vendors/amazon-bedrock.svg";
 import claudeLogo from "../../assets/model-vendors/claude.svg";
 import cloudflareLogo from "../../assets/model-vendors/cloudflare.svg";
@@ -33,6 +34,7 @@ const INFERENCE_PROVIDER_LOGOS = {
   openrouter: { src: openRouterLogo, className: "is-openrouter" },
   groq: { src: groqLogo, className: "is-groq" },
   sakana: { src: sakanaLogo, className: "is-sakana" },
+  aiapi_network: { src: aiapiNetworkLogo, className: "is-aiapi-network" },
   openai_chat_compatible: { src: openAILogo, className: "is-openai" },
   openai_response_compatible: { src: openAILogo, className: "is-openai" },
   anthropic_compatible: { src: claudeLogo, className: "is-claude" },

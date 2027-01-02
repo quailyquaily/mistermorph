@@ -23,6 +23,7 @@ const SETUP_PROVIDER_QWEN = "qwen";
 const SETUP_PROVIDER_OPENROUTER = "openrouter";
 const SETUP_PROVIDER_GROQ = "groq";
 const SETUP_PROVIDER_SAKANA = "sakana";
+const SETUP_PROVIDER_AIAPI_NETWORK = "aiapi_network";
 const SETUP_PROVIDER_TYPESAFE = "typesafe";
 
 const SETUP_PROVIDER_OPTIONS = [
@@ -43,6 +44,7 @@ const SETUP_PROVIDER_OPTIONS = [
   { title: "OpenRouter", value: SETUP_PROVIDER_OPENROUTER, group: "api" },
   { title: "Groq", value: SETUP_PROVIDER_GROQ, group: "api" },
   { title: "Sakana AI", value: SETUP_PROVIDER_SAKANA, group: "api" },
+  { title: "AI API (aiapi.network)", value: SETUP_PROVIDER_AIAPI_NETWORK, group: "api" },
   { title: "OpenAI Chat Compatible", value: SETUP_PROVIDER_OPENAI_CHAT_COMPATIBLE, group: "compatible" },
   { title: "OpenAI Response Compatible", value: SETUP_PROVIDER_OPENAI_RESPONSE_COMPATIBLE, group: "compatible" },
   { title: "Claude AI Compatible", value: SETUP_PROVIDER_ANTHROPIC_COMPATIBLE, group: "compatible" },
@@ -71,6 +73,7 @@ const SETUP_PROVIDER_UI_META = {
   [SETUP_PROVIDER_OPENROUTER]: { supportsModelLookup: true },
   [SETUP_PROVIDER_GROQ]: { supportsModelLookup: true },
   [SETUP_PROVIDER_SAKANA]: { supportsModelLookup: true },
+  [SETUP_PROVIDER_AIAPI_NETWORK]: { supportsModelLookup: true },
   [SETUP_PROVIDER_OPENAI_CHAT_COMPATIBLE]: { requiresAPIBase: true, supportsModelLookup: true },
   [SETUP_PROVIDER_OPENAI_RESPONSE_COMPATIBLE]: { requiresAPIBase: true, supportsModelLookup: true },
   [SETUP_PROVIDER_ANTHROPIC_COMPATIBLE]: { requiresAPIBase: true, supportsModelLookup: true },
@@ -184,6 +187,10 @@ const DIRECT_PROVIDER_API_KEY_HELP = {
     title: "Sakana AI",
     url: "https://console.sakana.ai/",
   },
+  [SETUP_PROVIDER_AIAPI_NETWORK]: {
+    title: "AI API (aiapi.network)",
+    url: "https://aiapi.network/keys",
+  },
 };
 
 const SETUP_REQUIRED_MARKDOWN_FILES = [
@@ -239,6 +246,8 @@ function normalizeSetupProviderChoice(provider, options = {}) {
       return SETUP_PROVIDER_GROQ;
     case SETUP_PROVIDER_SAKANA:
       return SETUP_PROVIDER_SAKANA;
+    case SETUP_PROVIDER_AIAPI_NETWORK:
+      return SETUP_PROVIDER_AIAPI_NETWORK;
     case SETUP_PROVIDER_TYPESAFE:
       return SETUP_PROVIDER_TYPESAFE;
     case "claude_compatible":
@@ -340,6 +349,7 @@ function resolveSetupAPIKeyHelp(choice, endpoint) {
 export {
   OPENAI_COMPATIBLE_API_BASE_OPTIONS,
   SETUP_PROVIDER_NONE,
+  SETUP_PROVIDER_AIAPI_NETWORK,
   SETUP_PROVIDER_ANTHROPIC,
   SETUP_PROVIDER_ANTHROPIC_COMPATIBLE,
   SETUP_PROVIDER_BEDROCK,

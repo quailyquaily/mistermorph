@@ -69,6 +69,9 @@
 - `sakana.svg`
   - 来源：`https://console.sakana.ai/`
   - 实际下载：`https://console.sakana.ai/icon.svg`
+- `aiapi-network.svg`
+  - 来源：`https://aiapi.network/`
+  - 实际下载：`https://aiapi.network/brand/icon.svg`
 - `meta.svg`
   - Source: `https://lobehub.com/icons/metaai`
   - Downloaded from: `https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/metaai-color.svg` (2026-12-09)
