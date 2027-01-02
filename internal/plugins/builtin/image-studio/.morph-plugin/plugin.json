@@ -5,7 +5,7 @@
   "id": "com.mistermorph.image-studio",
   "title": "Image Studio",
   "version": "0.1.0",
-  "description": "Image generation and editing tools (image_generate, image_edit) backed by the runtime LLM image route/profile, with a native Console gallery tracking image lineage and revised prompts.",
+  "description": "Image generation and editing tools (image_generate, image_edit) backed by the runtime LLM image route/profile, with a native Console studio and visual gallery tracking image lineage and revised prompts.",
   "capabilities": ["image"],
   "tools": {
     "entry": "tools.js",
@@ -48,6 +48,54 @@
         "confirm": false,
         "schema": {
           "type": "object",
+          "properties": {
+            "selected_id": { "type": "string", "maxLength": 128 }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "preview",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "required": ["id"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 128 }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "generate",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 120,
+        "schema": {
+          "type": "object",
+          "required": ["prompt"],
+          "properties": {
+            "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "edit",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 120,
+        "schema": {
+          "type": "object",
+          "required": ["prompt", "input_path"],
+          "properties": {
+            "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+            "input_path": { "type": "string", "minLength": 1, "maxLength": 1024 }
+          },
           "additionalProperties": false
         }
       },

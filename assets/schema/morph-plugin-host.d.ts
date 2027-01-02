@@ -405,8 +405,8 @@ export interface ImageHost {
   generate(req: ImageGenerateRequest): Promise<ImageOperationResult>;
   /** Edits a local or active session image via the active LLM image route. */
   edit(req: ImageEditRequest): Promise<ImageOperationResult>;
-  /** Lists recent generated and edited images recorded in the studio gallery. */
-  history(req?: { limit?: number }): Promise<ImageHistoryResult>;
+  /** Lists recent generated and edited images recorded in the studio gallery (with bounded thumbnails, plus an optional larger preview for `preview_id`). */
+  history(req?: { limit?: number; preview_id?: string }): Promise<ImageHistoryResult>;
   /** Clears the studio gallery history list (leaves generated image files on disk untouched). */
   clearHistory(): Promise<{ cleared: boolean }>;
 }
@@ -441,6 +441,7 @@ export interface ImageOperationResult {
   image: ImageOutputMeta;
   model?: string;
   provider?: string;
+  entry_id?: string;
   active_image_id?: string;
   usage?: Record<string, unknown>;
 }
@@ -450,6 +451,11 @@ export interface ImageGalleryEntry {
   path: string;
   mime_type: string;
   bytes: number;
+  width?: number;
+  height?: number;
+  missing?: boolean;
+  thumbnail_data_url?: string;
+  preview_data_url?: string;
   source: "image_generate" | "image_edit" | string;
   parent_ids?: string[];
   prompt?: string;

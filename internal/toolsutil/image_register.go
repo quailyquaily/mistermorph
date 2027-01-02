@@ -1,12 +1,14 @@
 package toolsutil
 
 import (
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
 	"github.com/quailyquaily/mistermorph/internal/imagesession"
+	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
@@ -82,6 +84,122 @@ func LoadImageToolsRegisterConfigFromReader(r runtimeRegisterConfigReader) Image
 		}
 	}
 	return ApplyImageToolLLMConfig(cfg, llmCfg)
+}
+
+// LoadCanvasImageConfig builds the live `pluginimage.CanvasConfig` for standalone and chat-docked
+// `image-studio` Canvas actions (`status`, `history`, `preview`, `generate`, `edit`, `clear_history`).
+func LoadCanvasImageConfig(
+	r runtimeRegisterConfigReader,
+	fallbackStateDir string,
+	fallbackCacheDir string,
+	usageDBPath string,
+	logger *slog.Logger,
+) pluginimage.CanvasConfig {
+	stateDir := strings.TrimSpace(fallbackStateDir)
+	cacheDir := strings.TrimSpace(fallbackCacheDir)
+	workspaceDir := ""
+	if r != nil {
+		if v := strings.TrimSpace(r.GetString("file_state_dir")); v != "" {
+			stateDir = v
+		}
+		if v := strings.TrimSpace(r.GetString("file_cache_dir")); v != "" {
+			cacheDir = v
+		}
+		workspaceDir = strings.TrimSpace(r.GetString("workspace_dir"))
+	}
+	if stateDir != "" {
+		stateDir = pathutil.ExpandHomePath(stateDir)
+	}
+	if cacheDir != "" {
+		cacheDir = pathutil.ExpandHomePath(cacheDir)
+	}
+	if workspaceDir != "" {
+		workspaceDir = pathutil.ExpandHomePath(workspaceDir)
+	}
+
+	studio := pluginimage.ResolveStudioSettings(stateDir)
+	roots := pathroots.New(workspaceDir, cacheDir, stateDir)
+	var sessionStore *imagesession.Store
+	if stateDir != "" {
+		sessionStore = imagesession.NewStore(stateDir)
+	}
+	out := pluginimage.CanvasConfig{
+		GenerateEnabled: studio.PluginEnabled && studio.GenerateEnabled,
+		EditEnabled:     studio.PluginEnabled && studio.EditEnabled,
+		Roots:           roots,
+		Session:         sessionStore,
+	}
+	if r == nil {
+		return out
+	}
+
+	regCfg := ImageToolsRegisterConfig{
+		GenerateEnabled: out.GenerateEnabled,
+		EditEnabled:     out.EditEnabled,
+		FileCacheDir:    cacheDir,
+		FileStateDir:    stateDir,
+		Profile:         studio.Profile,
+		Options: llm.ImageProviderOptions{
+			OpenAI:     loadImageOptionsMap(r, "llm.image.options.openai"),
+			Gemini:     loadImageOptionsMap(r, "llm.image.options.gemini"),
+			Cloudflare: loadImageOptionsMap(r, "llm.image.options.cloudflare"),
+		},
+	}
+	llmCfg := ImageToolLLMConfig{
+		Provider:            r.GetString("llm.provider"),
+		APIKey:              r.GetString("llm.api_key"),
+		Model:               r.GetString("llm.model"),
+		CloudflareAccountID: r.GetString("llm.cloudflare.account_id"),
+		CloudflareAPIToken:  r.GetString("llm.cloudflare.api_token"),
+	}
+	imageValues := llmutil.RuntimeValues{
+		Provider:            llmCfg.Provider,
+		APIKey:              llmCfg.APIKey,
+		Model:               llmCfg.Model,
+		CloudflareAccountID: llmCfg.CloudflareAccountID,
+		CloudflareAPIToken:  llmCfg.CloudflareAPIToken,
+	}
+	if reader, ok := r.(llmutil.ConfigReader); ok {
+		if values, err := llmutil.RuntimeValuesFromReader(reader); err == nil {
+			if regCfg.Profile == "" {
+				regCfg.Profile = strings.TrimSpace(values.Routes.Image.Profile)
+			}
+			if resolvedImageValues, err := llmutil.ImageRouteValuesWithProfile(values, values, studio.Profile); err == nil {
+				imageValues = resolvedImageValues
+				llmCfg = ImageToolLLMConfigFromValues(resolvedImageValues)
+			} else {
+				imageValues = values
+			}
+		}
+	}
+	regCfg = ApplyImageToolLLMConfig(regCfg, llmCfg)
+	configured := regCfg.Configured && strings.TrimSpace(regCfg.Model) != ""
+	out.Status = pluginimage.RouteStatus{
+		Configured: configured,
+		Profile:    strings.TrimSpace(regCfg.Profile),
+		Provider:   strings.TrimSpace(regCfg.Provider),
+		Model:      strings.TrimSpace(regCfg.Model),
+	}
+	out.Options = cloneImageOptions(regCfg.Options)
+	if configured {
+		capturedValues := imageValues
+		capturedUsageDB := strings.TrimSpace(usageDBPath)
+		out.NewClient = func() (llm.ImageClient, error) {
+			client, err := llmutil.ImageClientFromValues(capturedValues)
+			if err != nil {
+				return nil, err
+			}
+			meta := llmutil.ResolveImageClientMetadata(capturedValues)
+			return llmstats.WrapImageClient(client, llmstats.ClientOptions{
+				Provider:     meta.Provider,
+				APIBase:      meta.Endpoint,
+				DefaultModel: meta.Model,
+				UsageDBPath:  capturedUsageDB,
+				Logger:       logger,
+			}), nil
+		}
+	}
+	return out
 }
 
 // ImageToolLLMConfigFromValues reads the image model's settings from resolved runtime values.

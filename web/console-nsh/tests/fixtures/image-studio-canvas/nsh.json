@@ -1,0 +1,9 @@
+{
+  "theme": "../../../theme.json",
+  "capabilities": {
+    "host": ["canvas.message"]
+  },
+  "web": {
+    "host": "../../noHost.js"
+  }
+}

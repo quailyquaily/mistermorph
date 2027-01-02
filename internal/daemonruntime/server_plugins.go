@@ -167,18 +167,13 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 			}
 			return llm.BuildPricedCatalog(catalog), nil
 		},
-		ImageOp: pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.RouteStatus {
+		ImageOp: pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.CanvasConfig {
+			pPaths := currentPaths()
 			if liveReader == nil {
-				return pluginimage.RouteStatus{}
+				return toolsutil.LoadCanvasImageConfig(nil, pPaths.StateDir, pPaths.CacheDir, pPaths.UsageDBPath, slog.Default())
 			}
 			snap := agentsettings.NewReaderSnapshot(liveReader)
-			imgCfg := toolsutil.LoadImageToolsRegisterConfigFromReader(snap)
-			return pluginimage.RouteStatus{
-				Configured: imgCfg.Configured && strings.TrimSpace(imgCfg.Model) != "",
-				Profile:    imgCfg.Profile,
-				Provider:   imgCfg.Provider,
-				Model:      imgCfg.Model,
-			}
+			return toolsutil.LoadCanvasImageConfig(snap, pPaths.StateDir, pPaths.CacheDir, pPaths.UsageDBPath, slog.Default())
 		}),
 		OnChange: func() {
 			syncRuntimePluginServices(context.Background(), slog.Default(), currentPaths())

@@ -83,18 +83,14 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			}
 			return llm.BuildPricedCatalog(catalog), nil
 		},
-		ImageOp: pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.RouteStatus {
+		ImageOp: pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.CanvasConfig {
 			reader := s.currentRuntimeConfigReader()
-			if reader == nil {
-				return pluginimage.RouteStatus{}
+			pPaths := runtimepaths.FromReader(reader)
+			stateDir := strings.TrimSpace(s.cfg.stateDir)
+			if stateDir == "" {
+				stateDir = pPaths.StateDir
 			}
-			imgCfg := toolsutil.LoadImageToolsRegisterConfigFromReader(reader)
-			return pluginimage.RouteStatus{
-				Configured: imgCfg.Configured && strings.TrimSpace(imgCfg.Model) != "",
-				Profile:    imgCfg.Profile,
-				Provider:   imgCfg.Provider,
-				Model:      imgCfg.Model,
-			}
+			return toolsutil.LoadCanvasImageConfig(reader, stateDir, pPaths.CacheDir, pPaths.UsageDBPath, s.logger())
 		}),
 		LegacyConfigKeys: func(p *plugins.Plugin) []string {
 			if slacklegacy.IsBuiltin(p) {

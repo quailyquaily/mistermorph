@@ -115,18 +115,37 @@ type RouteStatus struct {
 
 // GalleryEntry is one generated or edited image tracked in the studio gallery.
 type GalleryEntry struct {
-	ID            string   `json:"id"`
-	Path          string   `json:"path"`
-	MIMEType      string   `json:"mime_type"`
-	Bytes         int      `json:"bytes"`
-	Source        string   `json:"source"`
-	ParentIDs     []string `json:"parent_ids,omitempty"`
-	Prompt        string   `json:"prompt,omitempty"`
-	RevisedPrompt string   `json:"revised_prompt,omitempty"`
-	Provider      string   `json:"provider,omitempty"`
-	Model         string   `json:"model,omitempty"`
-	SessionID     string   `json:"session_id,omitempty"`
-	CreatedAt     string   `json:"created_at"`
+	ID               string   `json:"id"`
+	Path             string   `json:"path"`
+	MIMEType         string   `json:"mime_type"`
+	Bytes            int      `json:"bytes"`
+	Width            int      `json:"width,omitempty"`
+	Height           int      `json:"height,omitempty"`
+	Missing          bool     `json:"missing,omitempty"`
+	ThumbnailDataURL string   `json:"thumbnail_data_url,omitempty"`
+	PreviewDataURL   string   `json:"preview_data_url,omitempty"`
+	Source           string   `json:"source"`
+	ParentIDs        []string `json:"parent_ids,omitempty"`
+	Prompt           string   `json:"prompt,omitempty"`
+	RevisedPrompt    string   `json:"revised_prompt,omitempty"`
+	Provider         string   `json:"provider,omitempty"`
+	Model            string   `json:"model,omitempty"`
+	SessionID        string   `json:"session_id,omitempty"`
+	CreatedAt        string   `json:"created_at"`
+}
+
+// CanvasConfig configures standalone and chat-docked Canvas `host.image` operations (`status`,
+// `history`, `clear_history`, `generate`, `edit`).
+type CanvasConfig struct {
+	Status          RouteStatus
+	GenerateEnabled bool
+	EditEnabled     bool
+	Options         llm.ImageProviderOptions
+	Roots           pathroots.PathRoots
+	Session         *imagesession.Store
+	Scope           imagesession.Scope
+	Client          llm.ImageClient
+	NewClient       func() (llm.ImageClient, error)
 }
 
 // ToolConfig configures the canonical `image_generate` and `image_edit` tools for a run.
@@ -383,16 +402,16 @@ func (t *studioTool) imageOp(callCtx context.Context, p *plugins.Plugin) pluginj
 				Model:      strings.TrimSpace(t.cfg.Model),
 			}, 0, nil
 		case "generate":
-			return t.execGenerate(ctx, roots, p, raw)
+			return execGenerate(ctx, t.cfg, roots, p, raw)
 		case "edit":
-			return t.execEdit(ctx, roots, p, raw)
+			return execEdit(ctx, t.cfg, roots, p, raw)
 		case "history":
 			return readHistory(p, RouteStatus{
 				Configured: t.cfg.Client != nil && strings.TrimSpace(t.cfg.Model) != "",
 				Profile:    strings.TrimSpace(t.cfg.Profile),
 				Provider:   strings.TrimSpace(t.cfg.Provider),
 				Model:      strings.TrimSpace(t.cfg.Model),
-			}, raw), 0, nil
+			}, roots, raw), 0, nil
 		case "clear_history":
 			if err := clearHistory(p, RouteStatus{
 				Configured: t.cfg.Client != nil && strings.TrimSpace(t.cfg.Model) != "",
@@ -410,33 +429,92 @@ func (t *studioTool) imageOp(callCtx context.Context, p *plugins.Plugin) pluginj
 }
 
 // CanvasImageOp builds the `HTTPHandlerOptions.ImageOp` callback for Canvas JS actions (`refresh`,
-// `clear_history`) of plugins declaring the `"image"` capability.
-func CanvasImageOp(statusFn func(p *plugins.Plugin) RouteStatus) func(ctx context.Context, p *plugins.Plugin, op string, raw json.RawMessage) (any, int, error) {
-	return func(_ context.Context, p *plugins.Plugin, op string, raw json.RawMessage) (any, int, error) {
-		var status RouteStatus
-		if statusFn != nil {
-			status = statusFn(p)
+// `preview`, `generate`, `edit`, `clear_history`) of plugins declaring the `"image"` capability.
+func CanvasImageOp(resolveFn func(p *plugins.Plugin) CanvasConfig) func(ctx context.Context, p *plugins.Plugin, op string, raw json.RawMessage) (any, int, error) {
+	return func(ctx context.Context, p *plugins.Plugin, op string, raw json.RawMessage) (any, int, error) {
+		var cfg CanvasConfig
+		if resolveFn != nil {
+			cfg = resolveFn(p)
 		}
+		roots := pathroots.Resolve(ctx, cfg.Roots)
 		switch strings.TrimSpace(op) {
 		case "status":
-			return status, 0, nil
+			return cfg.Status, 0, nil
 		case "history":
-			return readHistory(p, status, raw), 0, nil
+			return readHistory(p, cfg.Status, roots, raw), 0, nil
 		case "clear_history":
-			if err := clearHistory(p, status); err != nil {
+			if err := clearHistory(p, cfg.Status); err != nil {
 				return nil, http.StatusInternalServerError, err
 			}
 			return map[string]any{"cleared": true}, 0, nil
+		case "generate":
+			toolCfg, statusCode, err := resolveCanvasToolConfig(cfg, true)
+			if err != nil {
+				return nil, statusCode, err
+			}
+			return execGenerate(ctx, toolCfg, roots, p, raw)
+		case "edit":
+			toolCfg, statusCode, err := resolveCanvasToolConfig(cfg, false)
+			if err != nil {
+				return nil, statusCode, err
+			}
+			return execEdit(ctx, toolCfg, roots, p, raw)
 		default:
-			return nil, http.StatusBadRequest, fmt.Errorf("image operation %q requires an active agent tool run", op)
+			return nil, http.StatusBadRequest, fmt.Errorf("unknown image operation %q", op)
 		}
 	}
+}
+
+func resolveCanvasToolConfig(cfg CanvasConfig, isGenerate bool) (ToolConfig, int, error) {
+	studio := ResolveStudioSettings(cfg.Roots.FileStateDir)
+	if !studio.PluginEnabled {
+		return ToolConfig{}, http.StatusBadRequest, errors.New("image-studio plugin is disabled")
+	}
+	if isGenerate {
+		if !studio.GenerateEnabled || !cfg.GenerateEnabled {
+			return ToolConfig{}, http.StatusBadRequest, errors.New("image generation is disabled in Image Studio settings")
+		}
+	} else {
+		if !studio.EditEnabled || !cfg.EditEnabled {
+			return ToolConfig{}, http.StatusBadRequest, errors.New("image editing is disabled in Image Studio settings")
+		}
+	}
+	if !cfg.Status.Configured || strings.TrimSpace(cfg.Status.Model) == "" {
+		return ToolConfig{}, http.StatusBadRequest, errors.New("no image model configured — set the Image route in Settings › Models")
+	}
+	if strings.TrimSpace(cfg.Roots.FileCacheDir) == "" && strings.TrimSpace(cfg.Roots.WorkspaceDir) == "" {
+		return ToolConfig{}, http.StatusBadRequest, errors.New("file_cache_dir is not configured")
+	}
+	client := cfg.Client
+	if client == nil && cfg.NewClient != nil {
+		var err error
+		client, err = cfg.NewClient()
+		if err != nil {
+			return ToolConfig{}, http.StatusBadRequest, err
+		}
+	}
+	if client == nil {
+		return ToolConfig{}, http.StatusBadRequest, errors.New("no image model configured — set the Image route in Settings › Models")
+	}
+	return ToolConfig{
+		GenerateEnabled: cfg.GenerateEnabled && studio.GenerateEnabled,
+		EditEnabled:     cfg.EditEnabled && studio.EditEnabled,
+		Client:          client,
+		Profile:         strings.TrimSpace(cfg.Status.Profile),
+		Provider:        strings.TrimSpace(cfg.Status.Provider),
+		Model:           strings.TrimSpace(cfg.Status.Model),
+		Options:         cloneImageProviderOptions(cfg.Options),
+		Roots:           cfg.Roots,
+		Session:         cfg.Session,
+		Scope:           cfg.Scope,
+	}, 0, nil
 }
 
 type toolResult struct {
 	Image         toolResultImage `json:"image"`
 	Model         string          `json:"model,omitempty"`
 	Provider      string          `json:"provider,omitempty"`
+	EntryID       string          `json:"entry_id,omitempty"`
 	ActiveImageID string          `json:"active_image_id,omitempty"`
 	Usage         llm.Usage       `json:"usage"`
 }
@@ -448,7 +526,7 @@ type toolResultImage struct {
 	RevisedPrompt string `json:"revised_prompt,omitempty"`
 }
 
-func (t *studioTool) execGenerate(ctx context.Context, roots pathroots.PathRoots, p *plugins.Plugin, raw json.RawMessage) (any, int, error) {
+func execGenerate(ctx context.Context, cfg ToolConfig, roots pathroots.PathRoots, p *plugins.Plugin, raw json.RawMessage) (any, int, error) {
 	var params map[string]any
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &params); err != nil {
@@ -459,11 +537,11 @@ func (t *studioTool) execGenerate(ctx context.Context, roots pathroots.PathRoots
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
-	resp, err := t.cfg.Client.GenerateImage(ctx, llm.ImageRequest{
-		Provider: strings.TrimSpace(t.cfg.Provider),
-		Model:    strings.TrimSpace(t.cfg.Model),
+	resp, err := cfg.Client.GenerateImage(ctx, llm.ImageRequest{
+		Provider: strings.TrimSpace(cfg.Provider),
+		Model:    strings.TrimSpace(cfg.Model),
 		Prompt:   prompt,
-		Options:  cloneImageProviderOptions(t.cfg.Options),
+		Options:  cloneImageProviderOptions(cfg.Options),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -475,21 +553,22 @@ func (t *studioTool) execGenerate(ctx context.Context, roots pathroots.PathRoots
 	if err := writeImageOutput(outputPath, resp.Image.Data); err != nil {
 		return nil, 0, err
 	}
-	activeID, err := recordImageSessionOutput(t.cfg.Session, t.cfg.Scope, roots, displayPath, resp.Image.MIMEType, len(resp.Image.Data), ToolGenerate, "")
+	activeID, err := recordImageSessionOutput(cfg.Session, cfg.Scope, roots, displayPath, resp.Image.MIMEType, len(resp.Image.Data), ToolGenerate, "")
 	if err != nil {
 		return nil, 0, err
 	}
-	recordGalleryEntry(p, t.cfg, GalleryEntry{
-		ID:            nonEmptyID(activeID),
+	entryID := nonEmptyID(activeID)
+	recordGalleryEntry(p, cfg, roots, GalleryEntry{
+		ID:            entryID,
 		Path:          displayPath,
 		MIMEType:      resp.Image.MIMEType,
 		Bytes:         len(resp.Image.Data),
 		Source:        ToolGenerate,
 		Prompt:        prompt,
 		RevisedPrompt: resp.Image.RevisedPrompt,
-		Provider:      strings.TrimSpace(t.cfg.Provider),
-		Model:         strings.TrimSpace(t.cfg.Model),
-		SessionID:     strings.TrimSpace(t.cfg.Scope.ConversationID),
+		Provider:      strings.TrimSpace(cfg.Provider),
+		Model:         strings.TrimSpace(cfg.Model),
+		SessionID:     strings.TrimSpace(cfg.Scope.ConversationID),
 		CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 	})
 	return toolResult{
@@ -499,14 +578,15 @@ func (t *studioTool) execGenerate(ctx context.Context, roots pathroots.PathRoots
 			Bytes:         len(resp.Image.Data),
 			RevisedPrompt: resp.Image.RevisedPrompt,
 		},
-		Model:         strings.TrimSpace(t.cfg.Model),
-		Provider:      strings.TrimSpace(t.cfg.Provider),
+		Model:         strings.TrimSpace(cfg.Model),
+		Provider:      strings.TrimSpace(cfg.Provider),
 		Usage:         resp.Usage,
+		EntryID:       entryID,
 		ActiveImageID: activeID,
 	}, 0, nil
 }
 
-func (t *studioTool) execEdit(ctx context.Context, roots pathroots.PathRoots, p *plugins.Plugin, raw json.RawMessage) (any, int, error) {
+func execEdit(ctx context.Context, cfg ToolConfig, roots pathroots.PathRoots, p *plugins.Plugin, raw json.RawMessage) (any, int, error) {
 	var params map[string]any
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &params); err != nil {
@@ -517,7 +597,7 @@ func (t *studioTool) execEdit(ctx context.Context, roots pathroots.PathRoots, p 
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
-	inputPath, parentID, err := t.resolveEditInputPath(roots, params)
+	inputPath, parentID, err := resolveEditInputPath(cfg, p, roots, params)
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
@@ -525,12 +605,12 @@ func (t *studioTool) execEdit(ctx context.Context, roots pathroots.PathRoots, p 
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
-	resp, err := t.cfg.Client.EditImage(ctx, llm.ImageEditRequest{
-		Provider: strings.TrimSpace(t.cfg.Provider),
-		Model:    strings.TrimSpace(t.cfg.Model),
+	resp, err := cfg.Client.EditImage(ctx, llm.ImageEditRequest{
+		Provider: strings.TrimSpace(cfg.Provider),
+		Model:    strings.TrimSpace(cfg.Model),
 		Prompt:   prompt,
 		Image:    input,
-		Options:  cloneImageProviderOptions(t.cfg.Options),
+		Options:  cloneImageProviderOptions(cfg.Options),
 	})
 	if err != nil {
 		return nil, 0, err
@@ -542,7 +622,7 @@ func (t *studioTool) execEdit(ctx context.Context, roots pathroots.PathRoots, p 
 	if err := writeImageOutput(outputPath, resp.Image.Data); err != nil {
 		return nil, 0, err
 	}
-	activeID, err := recordImageSessionOutput(t.cfg.Session, t.cfg.Scope, roots, displayPath, resp.Image.MIMEType, len(resp.Image.Data), ToolEdit, parentID)
+	activeID, err := recordImageSessionOutput(cfg.Session, cfg.Scope, roots, displayPath, resp.Image.MIMEType, len(resp.Image.Data), ToolEdit, parentID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -550,8 +630,9 @@ func (t *studioTool) execEdit(ctx context.Context, roots pathroots.PathRoots, p 
 	if strings.TrimSpace(parentID) != "" {
 		parents = []string{strings.TrimSpace(parentID)}
 	}
-	recordGalleryEntry(p, t.cfg, GalleryEntry{
-		ID:            nonEmptyID(activeID),
+	entryID := nonEmptyID(activeID)
+	recordGalleryEntry(p, cfg, roots, GalleryEntry{
+		ID:            entryID,
 		Path:          displayPath,
 		MIMEType:      resp.Image.MIMEType,
 		Bytes:         len(resp.Image.Data),
@@ -559,9 +640,9 @@ func (t *studioTool) execEdit(ctx context.Context, roots pathroots.PathRoots, p 
 		ParentIDs:     parents,
 		Prompt:        prompt,
 		RevisedPrompt: resp.Image.RevisedPrompt,
-		Provider:      strings.TrimSpace(t.cfg.Provider),
-		Model:         strings.TrimSpace(t.cfg.Model),
-		SessionID:     strings.TrimSpace(t.cfg.Scope.ConversationID),
+		Provider:      strings.TrimSpace(cfg.Provider),
+		Model:         strings.TrimSpace(cfg.Model),
+		SessionID:     strings.TrimSpace(cfg.Scope.ConversationID),
 		CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 	})
 	return toolResult{
@@ -571,9 +652,10 @@ func (t *studioTool) execEdit(ctx context.Context, roots pathroots.PathRoots, p 
 			Bytes:         len(resp.Image.Data),
 			RevisedPrompt: resp.Image.RevisedPrompt,
 		},
-		Model:         strings.TrimSpace(t.cfg.Model),
-		Provider:      strings.TrimSpace(t.cfg.Provider),
+		Model:         strings.TrimSpace(cfg.Model),
+		Provider:      strings.TrimSpace(cfg.Provider),
 		Usage:         resp.Usage,
+		EntryID:       entryID,
 		ActiveImageID: activeID,
 	}, 0, nil
 }
@@ -585,16 +667,20 @@ func nonEmptyID(id string) string {
 	return "img_" + shortImageID()
 }
 
-func recordGalleryEntry(p *plugins.Plugin, cfg ToolConfig, entry GalleryEntry) {
+func recordGalleryEntry(p *plugins.Plugin, cfg ToolConfig, roots pathroots.PathRoots, entry GalleryEntry) {
 	if p == nil || strings.TrimSpace(p.DataDir) == "" {
 		return
 	}
+	entry = cleanGalleryEntryForDisk(entry)
 	galleryMu.Lock()
 	defer galleryMu.Unlock()
 	galleryPath := filepath.Join(p.DataDir, galleryFileName)
 	var items []GalleryEntry
 	if data, err := os.ReadFile(galleryPath); err == nil {
 		_ = json.Unmarshal(data, &items)
+	}
+	for i := range items {
+		items[i] = cleanGalleryEntryForDisk(items[i])
 	}
 	items = append([]GalleryEntry{entry}, items...)
 	if len(items) > maxGalleryItems {
@@ -608,17 +694,22 @@ func recordGalleryEntry(p *plugins.Plugin, cfg ToolConfig, entry GalleryEntry) {
 		Profile:    strings.TrimSpace(cfg.Profile),
 		Provider:   strings.TrimSpace(cfg.Provider),
 		Model:      strings.TrimSpace(cfg.Model),
-	}, items)
+	}, roots, items)
 }
 
-func readHistory(p *plugins.Plugin, status RouteStatus, raw json.RawMessage) map[string]any {
+func readHistory(p *plugins.Plugin, status RouteStatus, roots pathroots.PathRoots, raw json.RawMessage) map[string]any {
 	limit := maxGalleryItems
+	previewID := ""
 	if len(bytes.TrimSpace(raw)) > 0 {
 		var req struct {
-			Limit int `json:"limit"`
+			Limit     int    `json:"limit"`
+			PreviewID string `json:"preview_id"`
 		}
-		if json.Unmarshal(raw, &req) == nil && req.Limit > 0 && req.Limit < limit {
-			limit = req.Limit
+		if json.Unmarshal(raw, &req) == nil {
+			if req.Limit > 0 && req.Limit < limit {
+				limit = req.Limit
+			}
+			previewID = strings.TrimSpace(req.PreviewID)
 		}
 	}
 	items := []GalleryEntry{}
@@ -633,12 +724,10 @@ func readHistory(p *plugins.Plugin, status RouteStatus, raw json.RawMessage) map
 	if len(items) > limit {
 		items = items[:limit]
 	}
-	if items == nil {
-		items = []GalleryEntry{}
-	}
+	projected := projectGalleryEntries(roots, items, previewID)
 	return map[string]any{
 		"status": status,
-		"items":  items,
+		"items":  projected,
 	}
 }
 
@@ -652,17 +741,15 @@ func clearHistory(p *plugins.Plugin, status RouteStatus) error {
 	if err := fsstore.WriteTextAtomic(galleryPath, "[]", fsstore.FileOptions{DirPerm: 0o700, FilePerm: 0o600}); err != nil {
 		return err
 	}
-	syncCanvasStateLocked(p.DataDir, status, []GalleryEntry{})
+	syncCanvasStateLocked(p.DataDir, status, pathroots.PathRoots{}, []GalleryEntry{})
 	return nil
 }
 
-func syncCanvasStateLocked(dataDir string, status RouteStatus, items []GalleryEntry) {
-	if items == nil {
-		items = []GalleryEntry{}
-	}
+func syncCanvasStateLocked(dataDir string, status RouteStatus, roots pathroots.PathRoots, items []GalleryEntry) {
+	projected := projectGalleryEntries(roots, items, "")
 	payload := map[string]any{
 		"status":       status,
-		"items":        items,
+		"items":        projected,
 		"refreshed_at": time.Now().UTC().Format(time.RFC3339),
 	}
 	if raw, err := json.MarshalIndent(payload, "", "  "); err == nil {
@@ -670,18 +757,18 @@ func syncCanvasStateLocked(dataDir string, status RouteStatus, items []GalleryEn
 	}
 }
 
-func (t *studioTool) resolveEditInputPath(roots pathroots.PathRoots, params map[string]any) (string, string, error) {
+func resolveEditInputPath(cfg ToolConfig, p *plugins.Plugin, roots pathroots.PathRoots, params map[string]any) (string, string, error) {
 	inputPath := stringParam(params, "input_path")
 	if inputPath != "" {
-		return inputPath, "", nil
+		return inputPath, lookupGalleryParentID(p, roots, inputPath), nil
 	}
 	if !boolParam(params, "use_active_image") {
 		return "", "", fmt.Errorf("missing required param: input_path")
 	}
-	if t.cfg.Session == nil || t.cfg.Scope.Empty() {
+	if cfg.Session == nil || cfg.Scope.Empty() {
 		return "", "", fmt.Errorf("active image is not available for this session")
 	}
-	active, err := t.cfg.Session.Active(t.cfg.Scope, roots)
+	active, err := cfg.Session.Active(cfg.Scope, roots)
 	if err != nil {
 		if errors.Is(err, imagesession.ErrActiveImageMissing) {
 			return "", "", fmt.Errorf("active image file is missing")
@@ -692,6 +779,39 @@ func (t *studioTool) resolveEditInputPath(roots pathroots.PathRoots, params map[
 		return "", "", fmt.Errorf("active image is not available for this session")
 	}
 	return active.Path, strings.TrimSpace(active.ID), nil
+}
+
+func lookupGalleryParentID(p *plugins.Plugin, roots pathroots.PathRoots, inputPath string) string {
+	if p == nil || strings.TrimSpace(p.DataDir) == "" {
+		return ""
+	}
+	normInput := filepath.ToSlash(strings.TrimSpace(inputPath))
+	inputAbs, inputErr := resolveImageInputPath(roots, inputPath)
+	galleryMu.Lock()
+	data, err := os.ReadFile(filepath.Join(p.DataDir, galleryFileName))
+	galleryMu.Unlock()
+	if err != nil {
+		return ""
+	}
+	var items []GalleryEntry
+	if json.Unmarshal(data, &items) != nil {
+		return ""
+	}
+	for _, item := range items {
+		id := strings.TrimSpace(item.ID)
+		if id == "" {
+			continue
+		}
+		if filepath.ToSlash(strings.TrimSpace(item.Path)) == normInput {
+			return id
+		}
+		if inputErr == nil && inputAbs != "" {
+			if itemAbs, err := resolveImageInputPath(roots, item.Path); err == nil && filepath.Clean(itemAbs) == filepath.Clean(inputAbs) {
+				return id
+			}
+		}
+	}
+	return ""
 }
 
 func recordImageSessionOutput(store *imagesession.Store, scope imagesession.Scope, roots pathroots.PathRoots, displayPath string, mimeType string, bytesLen int, source string, parentID string) (string, error) {

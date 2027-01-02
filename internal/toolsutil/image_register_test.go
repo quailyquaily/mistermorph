@@ -450,3 +450,52 @@ tools:
 		t.Fatalf("Configured = true, want false")
 	}
 }
+
+func TestLoadCanvasImageConfigResolvesRouteClientAndRoots(t *testing.T) {
+	stateDir := t.TempDir()
+	cacheDir := t.TempDir()
+	workspaceDir := t.TempDir()
+
+	// Nil reader falls back cleanly to unconfigured status with fallback roots.
+	unconf := LoadCanvasImageConfig(nil, stateDir, cacheDir, "", nil)
+	if unconf.Status.Configured || unconf.NewClient != nil {
+		t.Fatalf("expected unconfigured CanvasConfig for nil reader, got: %+v", unconf.Status)
+	}
+	if unconf.Roots.FileStateDir != stateDir || unconf.Roots.FileCacheDir != cacheDir {
+		t.Fatalf("unexpected fallback roots: %+v", unconf.Roots)
+	}
+
+	// Configured image route supplies client factory and pathroots.
+	v := viper.New()
+	v.SetConfigType("yaml")
+	if err := v.ReadConfig(strings.NewReader(`
+workspace_dir: ` + workspaceDir + `
+llm:
+  provider: openai
+  api_key: default-key
+  model: gpt-5.4
+  profiles:
+    painter:
+      provider: gemini
+      api_key: gemini-key
+      model: imagen-4
+  routes:
+    image: painter
+`)); err != nil {
+		t.Fatalf("ReadConfig() error = %v", err)
+	}
+	cfg := LoadCanvasImageConfig(v, stateDir, cacheDir, "", nil)
+	if !cfg.Status.Configured || cfg.Status.Profile != "painter" || cfg.Status.Provider != "gemini" || cfg.Status.Model != "imagen-4" {
+		t.Fatalf("unexpected Status: %+v", cfg.Status)
+	}
+	if cfg.Roots.WorkspaceDir != workspaceDir || cfg.Roots.FileCacheDir != cacheDir || cfg.Roots.FileStateDir != stateDir {
+		t.Fatalf("unexpected Roots: %+v", cfg.Roots)
+	}
+	if cfg.NewClient == nil {
+		t.Fatal("expected non-nil NewClient for configured image route")
+	}
+	client, err := cfg.NewClient()
+	if err != nil || client == nil {
+		t.Fatalf("NewClient() = (%v, %v), want non-nil client", client, err)
+	}
+}
