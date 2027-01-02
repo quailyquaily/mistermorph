@@ -1,3 +1,7 @@
+---
+branch: factory/FT424-composer-attachment-only-send-and-empty-file-share-draft
+round: 1
+---
 # Allow attachment-only sends in AI composer and leave file-only incoming shares blank
 
 ## factory · 2027-01-02 19:39
@@ -60,3 +64,23 @@ Two closely related UX bugs affect sending and sharing images/files in the Conso
 - Sharing images/files without caption text into Morph App leaves the composer text input empty (`""`).
 - User chat bubbles for attachment-only messages show only the attachments with clean layout, and new topics started from an attachment-only send receive a clean non-empty title.
 - Both `factory.toml` `test` (`gofmt`, `go vet ./...`, `go test ./...`) and Console checks (`nsh check` and `web/console-nsh/scripts/test.sh`) pass.
+
+## factory · plan · 2027-01-02 22:25
+
+**Behaviour**: Empty composer text + at least one ready attachment (none uploading/failed) submits task:"" with file_references via Send or Enter; user bubble shows only attachments, stored text stays "". Empty text with only uploading/failed or zero attachments does not submit. File/image-only shares leave the composer empty; shares with words insert words as before. POST /tasks accepts task:"" iff file_references present; both empty stays 400; replace/edit stays text-required. Empty-task runs execute iff the turn carries actual content (CurrentMessage media parts or validated file-reference prompt context). New topics from attachment-only first turns seed their title from the first filename (basename without extension).
+**Design**: Frontend readiness owned by composerFiles statuses (shared ready-attachment predicate in chatController + ChatComposer); backend readiness by validated FileReferences / CurrentMessage content. No new state or config. Topic-title seeding adds a file-based helper alongside seedConsoleTopicTitle.
+**Scope**: chatController.ts, ChatComposer.tsx, i18n locales, server_routes_tasks.go, integration/runtime_api.go, consolecmd local_runtime/local_runtime_bus/coder_topic/console_file_references as needed, taskruntime/runtime.go, agent/ only if needed; Console and Go tests per Checking. Out: replace text requirement, new config keys, never paths.
+**Decisions**: Ready = status "ready" with none pending (mixed ready+failed blocks empty sends); title seed = first filename stem; direct submitTask({text}) and message edits keep requiring text; think with neither text nor attachments stays rejected.
+**Checking**: Go tests for POST /tasks, taskruntime content gate, and title seeding; Console chat-share-target and chat-attachments coverage; `nsh check`, `web/console-nsh/scripts/test.sh`, and factory test (gofmt, go vet, go test).
+
+## factory · 2027-01-02 22:25
+
+Built on `factory/FT424-composer-attachment-only-send-and-empty-file-share-draft` at `018fc78ce`.
+
+What was built: Console composer/history hydration (`composerHasReadyAttachment` shared by sendDisabled/submitTask; ChatComposer sendEmpty aligned to ready status; chat-task-history now keeps attachment-only user rows on reload), file-only shares leave the draft empty and `chat_share_default_message` removed from all 7 locales, Go `POST /tasks` and integration submit accept empty task iff file_references present (replace stays text-required), taskruntime `prepareRun` accepts empty task iff CurrentMessage media/non-text parts or validated Task File References prompt context are present, consolecmd normal/Solo/direct-coder runs accept empty+files with stored Task staying "", and file-seeded topic titles (`seedConsoleTopicTitleFromFiles`, first filename stem) wired through creation and title refresh. Fixed a local bus-envelope rework: the in-process wakeup envelope gets a non-empty string while the real empty task is read from the pending job.
+
+Decisions: ChatComposer uses the same ready predicate (fileItems expose status) and never morphs to Voice while files are attached; dotfile/extensionless stems fall back cleanly (".gitignore" -> "gitignore"); an attachment-only first turn keeps its file-seeded title without calling the naming LLM, refreshed on the first later text turn; direct text submits and message edits stay text-required.
+
+Tests: factory test (gofmt clean, `go vet ./...`, `go test ./...`) passed in full; `nsh check` passed; `web/console-nsh/scripts/test.sh` 276/278 files passed, including chat-share-target, chat-attachments, chat-send-while-running. The 2 remaining failures reproduce unchanged on origin/master (`tests/chat-detail-panel.test.tsx`, `tests/chat-escape-stop.test.tsx`, both from master commit 71627d9d9) and were left untouched. Manager re-ran gofmt/vet plus the touched Go packages (`internal/daemonruntime`, `integration`, `internal/channelruntime/taskruntime`, `cmd/mistermorph/consolecmd`) — all passed.
+
+Not checked: interactive visual rendering in a live desktop/mobile window was not eyeballed (verified via headless nsh test assertions). No non-pinned installs. No paths written outside the worktree and TMPDIR other than installs/shared caches.
