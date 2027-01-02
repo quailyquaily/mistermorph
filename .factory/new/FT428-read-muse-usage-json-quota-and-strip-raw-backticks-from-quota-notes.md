@@ -74,3 +74,31 @@ We have now verified `muse usage --json` live against a signed-in `Muse Code 1.5
 - Completed `muse` coder runs refresh and persist Muse quota just like `agy` and `copilot`.
 - No quota note in `internal/coderusage` contains raw Markdown backticks.
 - `factory.toml` `test` (`gofmt`, `go vet ./...`, `go test ./...`), `nsh check`, and `web/console-nsh/scripts/test.sh` pass.
+
+## factory · 2027-01-02 21:03
+
+Live `muse usage --json` and `muse usage` output captured right after an authenticated Muse Code turn on `Muse Code 1.5.5 (1.5.5-R11585.1)`:
+
+```json
+{"schemaVersion":1,"allowance":{"tier":"Muse Code Everyday Usage","window":{"usedPercent":6,"resetsAtMs":1798909186000},"weekly":{"usedPercent":2,"resetsAtMs":1799020800000},"asOfMs":1798891308161,"source":"mint"},"reason":null,"hint":null}
+```
+
+Plain `muse usage` at the same instant:
+
+```text
+Tier: Muse Code Everyday Usage
+Window: 6% used, resets in 4h 57m
+Weekly: 2% used, resets in 1d 11h
+```
+
+Add two concrete refinements from this live fixture (and include this exact JSON payload in `internal/coderusage/muse_read_test.go`):
+
+1. **`allowance.window` 5-hour (`300` min) duration**:
+   - Notice `resetsAtMs - asOfMs = 17,877,839 ms` (`4h 57m 57s`), confirming Muse's ADR 32563 D2 docstring (`"The current usage window (the provider's 5-hour-class block)"`).
+   - When `allowance.window.windowDurationMins > 0`, use `windowDurationMins`; when `windowDurationMins` is omitted (`0`) and `resetsAtMs` is within a 5-hour window of `asOfMs` (`0 < resetsAtMs - asOfMs <= 305 * 60_000`, or when `asOfMs <= 0` within `305` minutes of `now`), set `WindowMinutes: 300` (falling back to `0` only if a future tier ever reports a reset horizon longer than 5 hours without `windowDurationMins`). That way `WindowLabel` / `CodersPage` labels Muse's two tanks `5h` and `7d` (matching Codex and Claude Code) and enables `runsOutAt` pace projections.
+
+2. **`web/console-nsh/pages/coders/CodersPage.tsx` header layout with long tier names (`"Muse Code Everyday Usage"`)**:
+   - Currently `CodersPage.tsx:221-230` renders `{coder().title}` (`flex-1 min-w-0 line-clamp-1`) next to `planName(coder().quota?.plan)` with `shrink-0`. With a 24-character tier string like `"Muse Code Everyday Usage"`, `shrink-0` on the plan label crushes `"Muse Code"` on narrow/phone cards (`~260pt` wide) and repeats `"Muse Code"`.
+   - Keep `Quota.Plan = "Muse Code Everyday Usage"` verbatim in Go, and in `CodersPage.tsx` (`planName(plan, coderTitle)` + header `<Text>`):
+     - Strip a redundant case-insensitive leading `"<coderTitle> "` prefix when displaying the plan badge on the card (`"Muse Code Everyday Usage"` -> `"Everyday Usage"`, while `"Pro"` stays `"Pro"`).
+     - Replace `shrink-0` on the non-reading plan badge `<Text>` with bounded truncation (`max-w-[50%] shrink line-clamp-1` while keeping `{coder().title}` `shrink-0` or minimum readable width) so a long plan name truncates itself rather than crushing the coder's title, and add a test case in `web/console-nsh/tests/stats-coder-quota.test.tsx`.
