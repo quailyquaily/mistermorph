@@ -1,6 +1,6 @@
 ---
 branch: factory/FT423-redesign-image-studio-canvas-and-direct-workflows
-round: 1
+round: 2
 ---
 # Redesign Image Studio Canvas with real image previews and standalone generate/edit workflows
 
@@ -78,3 +78,11 @@ notes:
 - [P3] web/console-nsh/tests/chat-detail-panel.test.tsx:909: waits for second chat-context-notice and times out; reproduced identically on local origin/master, baseline failure, not caused by this branch.
 - [P3] web/console-nsh/tests/chat-escape-stop.test.tsx:354: waits for chat-composer-suggestions and times out; reproduced identically on local origin/master, baseline failure, not caused by this branch.
 Reviewer (Codex) ran: gofmt/vet/go test ./... PASS; pluginimage targeted tests 3/3 PASS; morph plugins validate PASS; Page.tsx.js recompile byte-identical; nsh check PASS; image-studio nsh tests 5/5 PASS; full web/console-nsh/scripts/test.sh 279 files with the 2 baseline failures noted above (both reproduced on origin/master). Installs: none (no non-pinned installs). Not checked: live browser/desktop/mobile visual rendering and real image-provider requests (verified via test clients/headless tests).
+## factory · 2027-01-03 02:10
+Fix round 2 built on factory/FT423-redesign-image-studio-canvas-and-direct-workflows at 74ed1ddf6 (one commit: fix(image-studio): harden on-demand previews, route errors, and canvas state budget).
+Addressed both P1 findings and the in-scope P2/P3 notes. P1 preview: replaced the permanent requestedPreviews block with single-flight in-flight tracking plus unpreviewableIds (preview_id tagging in actions.js), so any selected decodable image loads its on-demand preview regardless of thumbnail budget and A -> B -> A reloads; Go projection now reserves the selected item's preview+thumbnail first. P1 route fallback: explicit image-studio profile / llm.routes.image resolution failures now leave Configured=false with a clear RouteStatus.Error (host.d.ts updated) instead of silently falling back to the default provider; Page/actions surface status.error and block submit. P2 state budget: projection measures full serialized entries, trims revised_prompt then non-selected prompts on rune boundaries (gallery.json untouched) and validates final state <= MaxCanvasStateBytes. P2 upgrade: first load detecting old state (status, non-missing items, no thumbnail/preview/width/height) auto-refreshes once. P3: direct generate/edit-disabled and clean gallery.json assertions added.
+Decisions: optional Error on RouteStatus/ImageRouteStatus; revised prompts trimmed before selected prompts; Page.tsx.js recompiled and Console fixture synced.
+Installs: none.
+Tests: coder ran gofmt PASS, go vet ./... PASS, go test ./... PASS, nsh check PASS, targeted image-studio nsh test 7/7 PASS, morph plugins validate PASS, compiler byte parity PASS. Manager re-ran gofmt PASS, targeted vet and pluginimage/toolsutil tests PASS, and compiler output matches Page.tsx.js body-for-body (only the precompiled header line differs in raw stdout).
+Not checked: live external image-provider endpoints; full unrelated Console test.sh suite beyond nsh check + targeted image-studio test (per task); live browser visual eyeball.
+Written outside dir: none new in /tmp during coder call (manager comm check empty); throwaway HOMEs/caches stayed under TMPDIR.
