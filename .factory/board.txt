@@ -1,40 +1,40 @@
 mistermorph - factory board
 ===========================
 3 at your gates | 6 with the agent | 401 done | 123 sent back
-Drawn Jan 2, 21:18 | https://github.com/quailyquaily/mistermorph
+Drawn Jan 2, 22:25 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
 NEW (5)                                     avg stay 2h
-    FT424    1h  Allow attachment-only sends in AI composer and leave file-only
-                 incoming shares blank
-    FT425    1h  Extend mobile standalone plugin Canvas full-height behind
+    FT425    2h  Extend mobile standalone plugin Canvas full-height behind
                  floating bottom nav with bottom inset clearance
-    FT426   58m  Upgrade morph/ui controls to match Console UI (Input, Select,
+    FT426    2h  Upgrade morph/ui controls to match Console UI (Input, Select,
                  SagRule Tabs, Button) and adopt across native plugins
-    FT427   53m  Simplify MobileBottomNav to fixed icon-only capsule and remove
+    FT427    2h  Simplify MobileBottomNav to fixed icon-only capsule and remove
                  scroll-driven resize animation
-    FT428   17m  Implement real Muse Code (`muse usage --json`) quota reader,
+    FT428    1h  Implement real Muse Code (`muse usage --json`) quota reader,
                  post-run refresh, and plain-text quota notes
-
-REVIEW (1)                                  avg stay 30m
-    FT423    1m  Redesign Image Studio Canvas with real image previews and
+    FT423   47m  Redesign Image Studio Canvas with real image previews and
                  standalone generate/edit workflows
 
+REVIEW (1)                                  avg stay 30m
+    FT424    1m  Allow attachment-only sends in AI composer and leave file-only
+                 incoming shares blank
+
 READY (3) [!]                               avg stay 5h
-  * FT420    8h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
+  * FT420   10h  Bump js-yaml off vulnerable 3.14.2 (direct + gray-matter
                  transitive)
                  > Check, then ship
-  * FT421    2h  Restore Mixin encrypted-only policy and guide plain senders
+  * FT421    4h  Restore Mixin encrypted-only policy and guide plain senders
                  with APP_CARD
                  > Check, then ship
-  * FT422    1h  Add missing full-bleed plugin logos, fix circular/cut-corner
+  * FT422    2h  Add missing full-bleed plugin logos, fix circular/cut-corner
                  logos, and tighten verbose plugin config copy
                  > Check, then ship
 
 DONE (401)
-    FT419   20h  WeCom 4/4 — Switch Console to built-in channel-wecom and retire
+    FT419   21h  WeCom 4/4 — Switch Console to built-in channel-wecom and retire
                  the Go transport (round 3)
     FT416    1d  WeCom 1/4 — Simplify owner pairing in the authenticated Console
     FT417    1d  WeCom 2/4 — Implement the JavaScript channel transport against
