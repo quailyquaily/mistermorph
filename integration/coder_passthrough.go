@@ -342,8 +342,9 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 				usageQuota = &read
 			}
 		case coderusage.BackendMuse:
-			// No quota is read after a Muse Code run: its allowance is not read
-			// (coderusage.ReadMuseQuota says why), so there is nothing to ask for.
+			if read, err := coderusage.ReadMuseQuota(context.WithoutCancel(ctx), command, env); err == nil {
+				usageQuota = &read
+			}
 		}
 	}
 	result.Output = output

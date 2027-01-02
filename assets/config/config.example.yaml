@@ -408,9 +408,9 @@ tools:
     # anything injected: MUSE_NO_AUTO_UPDATE=1, TBH_DISABLE_FEATURE_CONFIG=1,
     # TBH_DISABLE_TELEMETRY=1 and MUSE_EXPERIMENTAL_REMOTE_MSP, _EXTERNAL_DOOR, _MUSE_SERVICE,
     # _LOCAL_SESSION_MESSAGING and _CUA set to 0; injecting other values for these has no effect.
-    # Its remote and cross-device servers (`muse serve`) are never started, and neither is
-    # `muse usage` (it cannot take the settings every muse process is started with), so no Muse
-    # quota is read.
+    # Its remote and cross-device servers (`muse serve`) are never started. Quota reads run
+    # `muse usage --json` under those mandatory variables (`muse acp` sessions add the `-c`
+    # settings as well).
     # The quota reads use the same environment.
     #
     # Optional Grok Build card sharing. Leave disabled unless you've independently verified

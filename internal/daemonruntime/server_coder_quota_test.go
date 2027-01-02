@@ -522,20 +522,40 @@ func TestCoderQuotaRoutesWithCopilot(t *testing.T) {
 	}
 }
 
-// Muse Code's allowance is not read: a refresh says so in a note, never in an error, stores no
-// quota, and starts no muse process (`muse usage` cannot carry the mandatory `-c` settings).
+// Six coders: Muse Code's allowance is read via `muse usage --json` under MuseEnv, persisted in
+// usage.db, preserved across transient notes/errors (`server_sent_no_usage`, missing sign-in,
+// broken upstream), and cleared when the account confirms `api_key` or `no_allowance`.
 func TestCoderQuotaRoutesWithMuse(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script stand-in")
 	}
-	paths := testRuntimePaths(t.TempDir())
-	binDir := t.TempDir()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+
+	paths := testRuntimePaths(filepath.Join(root, "state"))
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	modePath := filepath.Join(binDir, "mode")
 	seen := filepath.Join(binDir, "seen")
+	envFile := filepath.Join(binDir, "env")
+	usageJSON := `{"schemaVersion":1,"allowance":{"tier":"Muse Code Everyday Usage","window":{"usedPercent":6,"resetsAtMs":1798909186000},"weekly":{"usedPercent":2,"resetsAtMs":1799020800000},"asOfMs":1798891308161,"source":"mint"},"reason":null,"hint":null}`
 	script := "#!/bin/sh\n" +
+		"[ \"$#\" = 2 ] && [ \"$1\" = usage ] && [ \"$2\" = --json ] || exit 64\n" +
 		"printf '%s\\n' \"$*\" >> '" + seen + "'\n" +
+		"env > '" + envFile + "'\n" +
 		"case \"$(cat '" + modePath + "' 2>/dev/null)\" in\n" +
-		"signedin) printf '{\"anything\":1}\\n' ;;\n" +
+		"signedin) printf '%s\\n' '" + usageJSON + "' ;;\n" +
+		"no-usage) printf '%s\\n' '{\"schemaVersion\":1,\"allowance\":null,\"reason\":\"server_sent_no_usage\",\"hint\":null}' ;;\n" +
+		"api-key) printf '%s\\n' '{\"schemaVersion\":1,\"allowance\":null,\"reason\":\"api_key\",\"hint\":null}' ;;\n" +
+		"no-allowance) printf '%s\\n' '{\"schemaVersion\":1,\"allowance\":null,\"reason\":\"no_allowance\",\"hint\":null}' ;;\n" +
 		"broken) echo 'muse usage: the service did not answer' >&2; exit 1 ;;\n" +
 		"*) echo 'muse usage: not logged in: run `muse login` first' >&2; exit 1 ;;\n" +
 		"esac\n"
@@ -543,6 +563,7 @@ func TestCoderQuotaRoutesWithMuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("SERVICE_SECRET", "do-not-leak")
 	origEnv := coderEnvFromSettings
 	t.Cleanup(func() { coderEnvFromSettings = origEnv })
 	coderEnvFromSettings = func(settings agentsettings.Reader) shellenv.CoderEnv {
@@ -564,22 +585,75 @@ func TestCoderQuotaRoutesWithMuse(t *testing.T) {
 		}
 		return payload
 	}
+	setMode := func(mode string) {
+		t.Helper()
+		if err := os.WriteFile(modePath, []byte(mode), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	payload := call(http.MethodGet, "/stats/coder/quota")
 	if len(payload.Available) != 6 || !payload.Available["muse"] || payload.Available["codex"] {
 		t.Fatalf("GET = %+v", payload)
 	}
-	// Whatever the CLI would say, it is not asked.
-	for _, mode := range []string{"", "signedin", "broken"} {
-		if err := os.WriteFile(modePath, []byte(mode), 0o644); err != nil {
-			t.Fatal(err)
+	if _, err := os.Stat(seen); !os.IsNotExist(err) {
+		t.Fatalf("GET started muse: %v", err)
+	}
+
+	// Signed-in refresh stores and returns both allowance windows, under MuseEnv.
+	setMode("signedin")
+	payload = call(http.MethodPost, "/stats/coder/quota/refresh")
+	if len(payload.Quotas) != 1 || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
+		t.Fatalf("signedin refresh = %+v", payload)
+	}
+	q := payload.Quotas[0]
+	if q.Backend != coderusage.BackendMuse || q.Plan != "Muse Code Everyday Usage" || len(q.Windows) != 2 ||
+		q.Windows[0].Kind != "window" || q.Windows[0].WindowMinutes != 300 || *q.Windows[0].UsedPercent != 6 ||
+		q.Windows[1].Kind != "weekly" || q.Windows[1].WindowMinutes != 10080 || *q.Windows[1].UsedPercent != 2 {
+		t.Fatalf("muse quota = %+v", q)
+	}
+	seenEnvBytes, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seenEnv := "\n" + string(seenEnvBytes)
+	if !strings.Contains(seenEnv, "\nMUSE_NO_AUTO_UPDATE=1\n") || !strings.Contains(seenEnv, "\nTBH_DISABLE_TELEMETRY=1\n") || strings.Contains(seenEnv, "SERVICE_SECRET") {
+		t.Fatalf("muse env = %s", seenEnv)
+	}
+
+	// No usage yet, not signed in, and transient errors preserve cached tanks.
+	setMode("no-usage")
+	payload = call(http.MethodPost, "/stats/coder/quota/refresh")
+	if payload.Notes["muse"] != coderusage.ErrMuseNoUsageYet.Error() || len(payload.Errors) != 0 || len(payload.Quotas) != 1 {
+		t.Fatalf("no-usage refresh = %+v", payload)
+	}
+	setMode("")
+	payload = call(http.MethodPost, "/stats/coder/quota/refresh")
+	if payload.Notes["muse"] != coderusage.ErrMuseSignIn.Error() || strings.Contains(payload.Notes["muse"], "`") || len(payload.Errors) != 0 || len(payload.Quotas) != 1 {
+		t.Fatalf("signed-out refresh = %+v", payload)
+	}
+	setMode("broken")
+	payload = call(http.MethodPost, "/stats/coder/quota/refresh")
+	if !strings.Contains(payload.Errors["muse"], "service did not answer") || len(payload.Notes) != 0 || len(payload.Quotas) != 1 {
+		t.Fatalf("broken refresh = %+v", payload)
+	}
+
+	// api_key and no_allowance clear stale saved tanks from usage.db.
+	for _, tc := range []struct {
+		mode string
+		want string
+	}{
+		{"api-key", coderusage.ErrMuseAPIKey.Error()},
+		{"no-allowance", coderusage.ErrMuseNoAllowance.Error()},
+	} {
+		setMode("signedin")
+		if seeded := call(http.MethodPost, "/stats/coder/quota/refresh"); len(seeded.Quotas) != 1 {
+			t.Fatalf("reseed before %s = %+v", tc.mode, seeded)
 		}
+		setMode(tc.mode)
 		payload = call(http.MethodPost, "/stats/coder/quota/refresh")
-		if payload.Notes["muse"] != coderusage.ErrMuseNoQuota.Error() || payload.Errors["muse"] != "" || len(payload.Quotas) != 0 {
-			t.Fatalf("mode %q refresh = %+v", mode, payload)
-		}
-		if raw, err := os.ReadFile(seen); !os.IsNotExist(err) {
-			t.Fatalf("mode %q: muse was started with %q (%v): a quota refresh may start no muse process", mode, raw, err)
+		if payload.Notes["muse"] != tc.want || len(payload.Errors) != 0 || len(payload.Quotas) != 0 {
+			t.Fatalf("%s refresh = %+v", tc.mode, payload)
 		}
 	}
 }

@@ -2323,9 +2323,16 @@ func TestRunCoderTurnClaudeMidTurnQuotaMergedIntoUsageDB(t *testing.T) {
 	}
 }
 
-// runFakeIntegrationMuse stands in for `muse`: `muse acp -c ...` as an ACP agent, and a record of
-// any other invocation (`muse usage --json`), which no turn may make.
+// runFakeIntegrationMuse stands in for `muse`: `muse acp -c ...` as an ACP agent and
+// `muse usage --json` for post-run quota reads; any other invocation is logged and fails.
 func runFakeIntegrationMuse(args []string) {
+	if len(args) == 2 && args[0] == "usage" && args[1] == "--json" {
+		if logPath := os.Getenv("MM_MUSE_USAGE_LOG"); logPath != "" {
+			_ = os.WriteFile(logPath, []byte(strings.Join(args, " ")+"\n"+os.Getenv("MUSE_NO_AUTO_UPDATE")+os.Getenv("TBH_DISABLE_TELEMETRY")+os.Getenv("MUSE_EXPERIMENTAL_CUA")+"\n"), 0o600)
+		}
+		fmt.Println(`{"schemaVersion":1,"allowance":{"tier":"Muse Code Everyday Usage","window":{"usedPercent":6,"resetsAtMs":1798909186000},"weekly":{"usedPercent":2,"resetsAtMs":1799020800000},"asOfMs":1798891308161,"source":"mint"},"reason":null,"hint":null}`)
+		os.Exit(0)
+	}
 	if len(args) == 0 || args[0] != "acp" {
 		if logPath := os.Getenv("MM_MUSE_OTHER_LOG"); logPath != "" {
 			_ = os.WriteFile(logPath, []byte(strings.Join(args, " ")+"\n"), 0o600)
@@ -2398,13 +2405,16 @@ func runFakeIntegrationMuse(args []string) {
 }
 
 // A Muse Code turn runs over `muse acp`, records the tokens the turn reports under Muse's own
-// usage host, and reads no quota: `muse usage` is never started by a turn.
+// usage host, and refreshes subscription allowance post-turn via `muse usage --json` under MuseEnv
+// (skipping the quota read when the session is not signed in).
 func TestRunCoderTurnMuse(t *testing.T) {
 	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
 	logDir := t.TempDir()
 	otherLog := filepath.Join(logDir, "other.log")
 	launchLog := filepath.Join(logDir, "launch.log")
-	env := map[string]string{"MM_MUSE_OTHER_LOG": otherLog, "MM_MUSE_LAUNCH_LOG": launchLog}
+	usageLog := filepath.Join(logDir, "usage.log")
+	unauthUsageLog := filepath.Join(logDir, "unauth-usage.log")
+	env := map[string]string{"MM_MUSE_OTHER_LOG": otherLog, "MM_MUSE_LAUNCH_LOG": launchLog, "MM_MUSE_USAGE_LOG": usageLog}
 
 	res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
 		Backend:         "muse",
@@ -2422,13 +2432,17 @@ func TestRunCoderTurnMuse(t *testing.T) {
 	if res.Usage.Backend != coderusage.BackendMuse || len(res.Usage.Models) != 1 || res.Usage.Models[0].InputTokens != 150 || res.Usage.Models[0].OutputTokens != 25 {
 		t.Fatalf("res.Usage = %+v", res.Usage)
 	}
-	if res.Quota != nil {
-		t.Fatalf("res.Quota = %+v, want none", res.Quota)
+	if res.Quota == nil || res.Quota.Backend != coderusage.BackendMuse || res.Quota.Plan != "Muse Code Everyday Usage" || len(res.Quota.Windows) != 2 {
+		t.Fatalf("res.Quota = %+v, want Muse quota", res.Quota)
 	}
 	launch, err := os.ReadFile(launchLog)
 	wantLaunch := "acp -c feature_config.enabled=false -c local_session_messaging.enabled=false -c tools.cua.enabled=false -c telemetry.enabled=false -c tui.feedback_enabled=false -c tui.diagnostic_upload_enabled=false\n110\n"
 	if err != nil || string(launch) != wantLaunch {
 		t.Fatalf("launch = %q, %v, want %q", launch, err, wantLaunch)
+	}
+	usageCall, err := os.ReadFile(usageLog)
+	if err != nil || string(usageCall) != "usage --json\n110\n" {
+		t.Fatalf("usageCall = %q, %v, want \"usage --json\\n110\\n\"", usageCall, err)
 	}
 
 	store, err := llmstats.OpenUsageStore(context.Background(), rt.snapshot().Paths.UsageDBPath, llmstats.UsageStoreOptions{})
@@ -2436,29 +2450,33 @@ func TestRunCoderTurnMuse(t *testing.T) {
 		t.Fatalf("OpenUsageStore() error = %v", err)
 	}
 	defer store.Close()
-	if quotas, err := coderusage.LoadQuotas(context.Background(), store); err != nil || len(quotas) != 0 {
-		t.Fatalf("saved quotas = %+v, %v, want none", quotas, err)
+	if quotas, err := coderusage.LoadQuotas(context.Background(), store); err != nil || len(quotas) != 1 || quotas[0].Backend != coderusage.BackendMuse || len(quotas[0].Windows) != 2 {
+		t.Fatalf("saved quotas = %+v, %v, want persisted muse quota", quotas, err)
 	}
 
-	// Asking mode, and a turn that reports no tokens: no usage is made up.
+	// Asking mode, and a turn that reports no tokens: no token usage is made up, while post-turn quota still reads cleanly.
 	res, err = rt.RunCoderTurn(context.Background(), CoderTurnRequest{Backend: "muse", Prompt: "hello", TopicID: "topic-muse-ask", Env: env})
 	if err != nil || res.Output != "muse[onRequest]:hello" {
 		t.Fatalf("asking turn: res=%+v err=%v", res, err)
 	}
-	if len(res.Usage.Models) != 0 || res.Quota != nil {
-		t.Fatalf("asking turn usage = %+v quota = %+v, want none", res.Usage, res.Quota)
+	if len(res.Usage.Models) != 0 || res.Quota == nil || res.Quota.Backend != coderusage.BackendMuse {
+		t.Fatalf("asking turn usage = %+v quota = %+v", res.Usage, res.Quota)
 	}
 
 	unauthRes, unauthErr := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
 		Backend: "muse", Prompt: "hello", TopicID: "topic-muse-unauth", BypassApprovals: true,
-		Env: map[string]string{"MM_MUSE_AUTH": "missing", "MM_MUSE_OTHER_LOG": otherLog},
+		Env: map[string]string{"MM_MUSE_AUTH": "missing", "MM_MUSE_OTHER_LOG": otherLog, "MM_MUSE_USAGE_LOG": unauthUsageLog},
 	})
 	if unauthErr == nil || !unauthRes.Usage.NotSignedIn || !strings.Contains(unauthErr.Error(), "muse login") {
 		t.Fatalf("unauth turn: res=%+v err=%v, want NotSignedIn", unauthRes, unauthErr)
 	}
+	if _, statErr := os.Stat(unauthUsageLog); !os.IsNotExist(statErr) {
+		raw, _ := os.ReadFile(unauthUsageLog)
+		t.Fatalf("unauth turn should not run muse usage: %q", raw)
+	}
 	if _, statErr := os.Stat(otherLog); !os.IsNotExist(statErr) {
 		raw, _ := os.ReadFile(otherLog)
-		t.Fatalf("a turn started muse outside `muse acp`: %q", raw)
+		t.Fatalf("a turn started muse with unexpected args: %q", raw)
 	}
 }
 

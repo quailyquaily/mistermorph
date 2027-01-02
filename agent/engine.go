@@ -444,6 +444,7 @@ func New(client llm.Client, registry *tools.Registry, cfg Config, spec PromptSpe
 			Usage:            coderusage.Default,
 			ReadAgyQuota:     readAgyQuota,
 			ReadCopilotQuota: readCopilotQuota,
+			ReadMuseQuota:    readMuseQuota,
 		},
 		modelProfiles,
 	)

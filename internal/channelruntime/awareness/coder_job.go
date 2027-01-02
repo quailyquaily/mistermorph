@@ -567,8 +567,9 @@ func runDirectCoderAwarenessTask(ctx context.Context, d Dependencies, opts aware
 				usageQuota = &read
 			}
 		case coderusage.BackendMuse:
-			// No quota is read after a Muse Code run: its allowance is not read
-			// (coderusage.ReadMuseQuota says why), so there is nothing to ask for.
+			if read, quotaErr := coderusage.ReadMuseQuota(context.WithoutCancel(runCtx), command, env); quotaErr == nil {
+				usageQuota = &read
+			}
 		}
 	}
 	usageWriter.recordTurn(runCtx, usageRun, usageQuota)

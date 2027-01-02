@@ -82,6 +82,8 @@ type coderToolDeps struct {
 	ReadAgyQuota func(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error)
 	// ReadCopilotQuota reads GitHub Copilot CLI's quota after a copilot run; nil reads none.
 	ReadCopilotQuota func(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error)
+	// ReadMuseQuota reads Muse Code's quota after a muse run; nil reads none.
+	ReadMuseQuota func(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error)
 	// Roles is EngineToolsConfig.workerRoles: with a role set the tool offers and requires `role`.
 	Roles func() *WorkerRoleSet
 	// MaxConcurrency is the normalized per-task worker concurrency limit in effect for the run.

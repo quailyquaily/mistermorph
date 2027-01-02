@@ -24,7 +24,7 @@ const agyWarnUsedPercent = 90
 
 // ErrAgySignIn says the Antigravity CLI has no sign-in to run with. Headless, it prints a sign-in
 // link and waits a minute for it; nothing here waits that out.
-var ErrAgySignIn = errors.New("agy is not signed in: run `agy` once in a terminal and sign in with a Google account, then try again")
+var ErrAgySignIn = errors.New("agy is not signed in: run agy once in a terminal and sign in with a Google account, then try again")
 
 // IsAgyAuthPrompt reports whether a line of the CLI's stderr is its sign-in prompt
 // ("Authentication required. Please visit the URL to log in:", "Waiting for authentication …").

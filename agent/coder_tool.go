@@ -3,12 +3,14 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
@@ -228,7 +230,7 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 				req.Progress("", strings.TrimRight(output, "\n")+"\n", "")
 			}
 
-			usage := t.reportUsage(runCtx, req, run, quota)
+			usage := t.reportUsage(runCtx, req, run, quota, runErr)
 			if runErr != nil {
 				out := FailedSubtaskResult("", runErr)
 				out.OutputKind = SubtaskOutputKindText
@@ -262,21 +264,24 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 
 // reportUsage records what a run used and the coder's quota, and says both in a line for the
 // result and the activity: Claude Code reports its quota during the task; Codex's is read from its
-// app server and the Antigravity CLI's from its /usage after the task (no quota used); a Grok Build
+// app server, the Antigravity CLI's from its /usage, GitHub Copilot CLI's from `account.getQuota`,
+// and Muse Code's from `muse usage --json` after a completed task (no quota used); a Grok Build
 // run reports none and none is read after it (its plan's limit is read on a refresh of the quota
-// routes), so its line has no quota part; neither does a Muse Code run's, whose allowance is not
-// read at all (coderusage.ReadMuseQuota). A quota that
+// routes), so its line has no quota part. A quota that
 // cannot be read is left out: nothing is made up, and the run's own outcome stands. It returns ""
 // when there is nothing to say.
-func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coderusage.Run, quota *coderusage.Quota) string {
+func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coderusage.Run, quota *coderusage.Quota, runErr error) string {
 	var recorder *coderusage.Recorder
 	if t.deps.Usage != nil {
 		recorder = t.deps.Usage()
 	}
 	run.Backend = req.Backend
 	recorder.RecordRun(ctx, run)
-	// A run that found no sign-in has no quota to read (and the read would meet the same prompt).
-	if quota == nil && !run.NotSignedIn {
+	// A run that found no sign-in, was canceled, timed out, or failed to acquire the session scope
+	// has no post-run quota refresh to run.
+	if req.Command != "" && quota == nil && !run.NotSignedIn &&
+		ctx.Err() == nil && !errors.Is(runErr, context.Canceled) &&
+		!errors.Is(runErr, context.DeadlineExceeded) && !errors.Is(runErr, codersessions.ErrScopeBusy) {
 		switch req.Backend {
 		case coderBackendAgy:
 			if t.deps.ReadAgyQuota != nil {
@@ -291,8 +296,11 @@ func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coder
 				}
 			}
 		case coderBackendMuse:
-			// No quota is read after a Muse Code run: its allowance is not read
-			// (coderusage.ReadMuseQuota says why), so there is nothing to ask for.
+			if t.deps.ReadMuseQuota != nil {
+				if read, err := t.deps.ReadMuseQuota(context.WithoutCancel(ctx), req.CoderEnv); err == nil {
+					quota = &read
+				}
+			}
 		}
 	}
 	if quota != nil {
@@ -331,6 +339,15 @@ func readCopilotQuota(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusa
 		return coderusage.Quota{}, err
 	}
 	return coderusage.ReadCopilotQuota(ctx, command, env)
+}
+
+// readMuseQuota reads Muse Code's quota from `muse usage --json`, finding muse as the coder tool does.
+func readMuseQuota(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error) {
+	command, env, err := coderEnv.Command(coderBackendMuse)
+	if err != nil {
+		return coderusage.Quota{}, err
+	}
+	return coderusage.ReadMuseQuota(ctx, command, env)
 }
 
 // roleCoderBackend is the coding agent a role names ("coder:<backend>" as its model profile), ""

@@ -408,6 +408,92 @@ func TestCoderCopilotRunReadsAndPersistsQuota(t *testing.T) {
 	}
 }
 
+func TestCoderMuseRunReadsAndPersistsQuota(t *testing.T) {
+	ctx := context.Background()
+	usagePath := filepath.Join(t.TempDir(), "usage.db")
+	recorder := coderusage.NewRecorder(usagePath, nil)
+	defer func() { _ = recorder.Close() }()
+	quotaReads := 0
+	used5h := 6.0
+	used7d := 2.0
+	tool := newCoderTool(coderToolDeps{
+		Runner: &execDirectSubtaskRunner{},
+		Env:    fakeCoderEnv(t),
+		Usage:  func() *coderusage.Recorder { return recorder },
+		RunSessions: func(_ context.Context, req CoderRequest) (string, error) {
+			req.Report(coderusage.Run{
+				Turns:  1,
+				Models: []coderusage.ModelUsage{{Model: "muse-spark-1.3", InputTokens: 400, CachedInputTokens: 100, OutputTokens: 40}},
+			}, nil)
+			return "done", nil
+		},
+		ReadMuseQuota: func(context.Context, shellenv.CoderEnv) (coderusage.Quota, error) {
+			quotaReads++
+			return coderusage.Quota{
+				Backend: coderusage.BackendMuse,
+				Plan:    "Muse Code Everyday Usage",
+				Status:  coderusage.StatusAllowed,
+				Source:  coderusage.SourceRead,
+				Windows: []coderusage.Window{
+					{Kind: "window", WindowMinutes: 300, UsedPercent: &used5h, Status: coderusage.StatusAllowed},
+					{Kind: "weekly", WindowMinutes: 10080, UsedPercent: &used7d, Status: coderusage.StatusAllowed},
+				},
+			}, nil
+		},
+	})
+	raw, err := tool.Execute(ctx, map[string]any{"coder": "muse", "task": "test", "cwd": t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result SubtaskResult
+	if err = json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	if quotaReads != 1 || !strings.Contains(result.Usage, "muse run: 400 in") || !strings.Contains(result.Usage, "muse quota: 5h 6% used, 7d 2% used") {
+		t.Fatalf("usage = %q, quotaReads = %d", result.Usage, quotaReads)
+	}
+	store, err := llmstats.OpenUsageStore(ctx, usagePath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	records, err := store.Records(ctx, 10)
+	if err != nil || len(records) != 1 || records[0].APIHost != "muse-code" {
+		t.Fatalf("records = %+v, %v", records, err)
+	}
+	quotas, err := coderusage.LoadQuotas(ctx, store)
+	if err != nil || len(quotas) != 1 || quotas[0].Backend != coderusage.BackendMuse || quotas[0].Plan != "Muse Code Everyday Usage" || len(quotas[0].Windows) != 2 {
+		t.Fatalf("quotas = %+v, %v", quotas, err)
+	}
+
+	// NotSignedIn and canceled runs skip the post-run quota read.
+	skippedReads := 0
+	skipTool := newCoderTool(coderToolDeps{
+		Runner: &execDirectSubtaskRunner{},
+		Env:    fakeCoderEnv(t),
+		RunSessions: func(_ context.Context, req CoderRequest) (string, error) {
+			if req.Task == "cancel" {
+				req.Report(coderusage.Run{}, nil)
+				return "", context.Canceled
+			}
+			req.Report(coderusage.Run{NotSignedIn: true}, nil)
+			return "", errors.New("not signed in")
+		},
+		ReadMuseQuota: func(context.Context, shellenv.CoderEnv) (coderusage.Quota, error) {
+			skippedReads++
+			return coderusage.Quota{}, nil
+		},
+	})
+	for _, task := range []string{"unauth", "cancel"} {
+		if _, err := skipTool.Execute(ctx, map[string]any{"coder": "muse", "task": task, "cwd": t.TempDir()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if skippedReads != 0 {
+		t.Fatalf("skippedReads = %d, want 0", skippedReads)
+	}
+}
+
 func TestCoderToolPersistsAndMergesMidTurnClaudeQuotaBeforeCompletion(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake shell executable uses /bin/sh")
