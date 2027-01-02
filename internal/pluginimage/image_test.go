@@ -378,6 +378,8 @@ func TestCanvasDirectGenerateEditLineagePreviewsAndConfinement(t *testing.T) {
 		mimeType:  "image/png",
 	}
 	configured := false
+	genEnabled := true
+	editEnabled := true
 
 	store := plugins.NewStore(stateDir).WithImageOp(pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.CanvasConfig {
 		return pluginimage.CanvasConfig{
@@ -387,8 +389,8 @@ func TestCanvasDirectGenerateEditLineagePreviewsAndConfinement(t *testing.T) {
 				Provider:   "openai",
 				Model:      "gpt-image-1",
 			},
-			GenerateEnabled: true,
-			EditEnabled:     true,
+			GenerateEnabled: genEnabled,
+			EditEnabled:     editEnabled,
 			Roots:           roots,
 			Client:          client,
 		}
@@ -493,6 +495,46 @@ func TestCanvasDirectGenerateEditLineagePreviewsAndConfinement(t *testing.T) {
 	if state.Items[1].ThumbnailDataURL == "" || state.Items[1].PreviewDataURL != "" {
 		t.Fatalf("expected non-selected item to carry thumbnail only")
 	}
+
+	// 3b. Verify gallery.json on disk never persists preview data URLs or transient projection fields,
+	// and verify generate_enabled=false / edit_enabled=false directly reject Canvas generate/edit actions.
+	rawGalleryOnDisk, err := os.ReadFile(filepath.Join(store.DataDir("image-studio"), "gallery.json"))
+	if err != nil {
+		t.Fatalf("read gallery.json: %v", err)
+	}
+	for _, forbidden := range []string{"thumbnail_data_url", "preview_data_url", "data:image/", `"width"`, `"height"`, `"missing"`} {
+		if bytes.Contains(rawGalleryOnDisk, []byte(forbidden)) {
+			t.Fatalf("gallery.json must not persist transient preview/projection field %s", forbidden)
+		}
+	}
+
+	genCallsBeforeDisable := client.genCalls
+	genEnabled = false
+	if _, err := store.CanvasAction(ctx, plugins.CanvasActionRequest{
+		Name:   "image-studio",
+		Action: "generate",
+		Args:   json.RawMessage(`{"prompt":"blocked when generate disabled"}`),
+	}, nil); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("expected generate-disabled rejection, got: %v", err)
+	}
+	if client.genCalls != genCallsBeforeDisable {
+		t.Fatalf("GenerateImage should not run when generate_enabled=false")
+	}
+	genEnabled = true
+
+	editCallsBeforeDisable := client.editCalls
+	editEnabled = false
+	if _, err := store.CanvasAction(ctx, plugins.CanvasActionRequest{
+		Name:   "image-studio",
+		Action: "edit",
+		Args:   editArgs,
+	}, nil); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("expected edit-disabled rejection, got: %v", err)
+	}
+	if client.editCalls != editCallsBeforeDisable {
+		t.Fatalf("EditImage should not run when edit_enabled=false")
+	}
+	editEnabled = true
 
 	// 4. On-demand `preview` action switches the 1024px preview to `first.ID`.
 	prevArgs, _ := json.Marshal(map[string]any{"id": first.ID})
@@ -615,6 +657,72 @@ func TestCanvasDirectGenerateEditLineagePreviewsAndConfinement(t *testing.T) {
 	}
 }
 
+func TestCanvasEditStopsWithClearErrorWhenPluginProfileIsMissing(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	cacheDir := t.TempDir()
+	sourcePath := filepath.Join(cacheDir, "images", "source.png")
+	if err := os.MkdirAll(filepath.Dir(sourcePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sourcePath, makeSolidPNGBytes(t, 32, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	if err := v.ReadConfig(strings.NewReader(`
+file_state_dir: ` + stateDir + `
+file_cache_dir: ` + cacheDir + `
+llm:
+  provider: openai
+  api_key: valid-default-key
+  model: gpt-5.4
+`)); err != nil {
+		t.Fatal(err)
+	}
+
+	store := plugins.NewStore(stateDir).WithImageOp(pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.CanvasConfig {
+		return toolsutil.LoadCanvasImageConfig(v, stateDir, cacheDir, "", nil)
+	}))
+	if err := store.SetConfig(ctx, "image-studio", plugins.ConfigUpdate{
+		Values: map[string]any{
+			"generate_enabled": true,
+			"edit_enabled":     true,
+			"profile":          "deleted_private_artist",
+		},
+	}); err != nil {
+		t.Fatalf("SetConfig(image-studio) = %v", err)
+	}
+
+	refreshRes, err := store.CanvasAction(ctx, plugins.CanvasActionRequest{
+		Name:   "image-studio",
+		Action: "refresh",
+		Args:   json.RawMessage(`{}`),
+	}, nil)
+	if err != nil {
+		t.Fatalf("CanvasAction(refresh) = %v", err)
+	}
+	var state struct {
+		Status pluginimage.RouteStatus `json:"status"`
+	}
+	if err := json.Unmarshal(refreshRes.State.State, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Status.Configured || !strings.Contains(state.Status.Error, "deleted_private_artist") {
+		t.Fatalf("expected unconfigured status with explicit profile error, got: %+v", state.Status)
+	}
+
+	if _, err := store.CanvasAction(ctx, plugins.CanvasActionRequest{
+		Name:   "image-studio",
+		Action: "edit",
+		Args:   json.RawMessage(`{"prompt":"brighten sky","input_path":"file_cache_dir/images/source.png"}`),
+	}, nil); err == nil || !strings.Contains(err.Error(), "deleted_private_artist") {
+		t.Fatalf("expected Canvas edit to stop with deleted_private_artist error instead of falling back, got: %v", err)
+	}
+}
+
 func TestWebPPreviewAndSixtyItemCanvasStateBudget(t *testing.T) {
 	plugins.BuiltinsForTest(t)
 	ctx := context.Background()
@@ -679,26 +787,37 @@ func TestWebPPreviewAndSixtyItemCanvasStateBudget(t *testing.T) {
 			CreatedAt: "2027-01-02T12:00:01Z",
 		},
 	}
+	// Build max-length (~8 KiB) prompts & revised prompts with JSON-escaped characters (<, >, &, quotes, newlines)
+	// so 60 records' text metadata alone would push uncapped state.json well past MaxCanvasStateBytes (1 MiB).
+	longPromptChunk := `watercolor "alpine" <cabin> &晨雾 landscape\n`
+	longPrompt := strings.Repeat(longPromptChunk, (8000)/len(longPromptChunk))
+	longRevised := "revised: " + strings.Repeat(longPromptChunk, (8000)/len(longPromptChunk))
+
 	for i := 0; i < 58; i++ {
 		name := filepath.Join(imagesDir, "noisy_"+string(rune('a'+(i/26)))+string(rune('a'+(i%26)))+".jpg")
 		if err := os.WriteFile(name, noisyBytes, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		entries = append(entries, pluginimage.GalleryEntry{
-			ID:        "img_noisy_" + filepath.Base(name),
-			Path:      "file_cache_dir/images/" + filepath.Base(name),
-			MIMEType:  "image/jpeg",
-			Bytes:     len(noisyBytes),
-			Source:    "image_generate",
-			Prompt:    "high frequency noise pattern",
-			CreatedAt: "2027-01-02T12:01:00Z",
+			ID:            "img_noisy_" + filepath.Base(name),
+			Path:          "file_cache_dir/images/" + filepath.Base(name),
+			MIMEType:      "image/jpeg",
+			Bytes:         len(noisyBytes),
+			Source:        "image_generate",
+			Prompt:        longPrompt,
+			RevisedPrompt: longRevised,
+			CreatedAt:     "2027-01-02T12:01:00Z",
 		})
 	}
 
+	client := &stubImageClient{assetData: noisyBytes, mimeType: "image/jpeg"}
 	store := plugins.NewStore(stateDir).WithImageOp(pluginimage.CanvasImageOp(func(_ *plugins.Plugin) pluginimage.CanvasConfig {
 		return pluginimage.CanvasConfig{
-			Status: pluginimage.RouteStatus{Configured: true, Provider: "openai", Model: "gpt-image-1"},
-			Roots:  roots,
+			Status:          pluginimage.RouteStatus{Configured: true, Provider: "openai", Model: "gpt-image-1"},
+			GenerateEnabled: true,
+			EditEnabled:     true,
+			Roots:           roots,
+			Client:          client,
 		}
 	}))
 	dataDir := store.DataDir("image-studio")
@@ -710,13 +829,15 @@ func TestWebPPreviewAndSixtyItemCanvasStateBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Request on-demand preview for a tail item (#59, well past the thumbnail budget) with 60 long-prompt items.
+	tailID := entries[len(entries)-1].ID
 	res, err := store.CanvasAction(ctx, plugins.CanvasActionRequest{
 		Name:   "image-studio",
 		Action: "refresh",
-		Args:   json.RawMessage(`{"selected_id":"img_noisy_noisy_aa.jpg"}`),
+		Args:   json.RawMessage(`{"selected_id":"` + tailID + `"}`),
 	}, nil)
 	if err != nil {
-		t.Fatalf("CanvasAction(refresh 60 noisy items) = %v", err)
+		t.Fatalf("CanvasAction(refresh 60 long-prompt noisy items) = %v", err)
 	}
 	if len(res.State.State) >= plugins.MaxCanvasStateBytes {
 		t.Fatalf("canvas state %d bytes exceeded MaxCanvasStateBytes (%d)", len(res.State.State), plugins.MaxCanvasStateBytes)
@@ -735,5 +856,40 @@ func TestWebPPreviewAndSixtyItemCanvasStateBudget(t *testing.T) {
 	}
 	if state.Items[1].Missing || state.Items[1].ThumbnailDataURL != "" {
 		t.Fatalf("expected unsupported WebP to keep missing=false and empty thumbnail, got: %+v", state.Items[1])
+	}
+	tailProjected := state.Items[len(state.Items)-1]
+	if tailProjected.ID != tailID || tailProjected.PreviewDataURL == "" || tailProjected.Prompt != longPrompt {
+		t.Fatalf("expected selected tail item %q to receive 1024px PreviewDataURL and keep full prompt: preview=%v promptLen=%d", tailID, tailProjected.PreviewDataURL != "", len(tailProjected.Prompt))
+	}
+
+	// Also verify direct syncCanvasStateLocked (written during tool/Canvas generate) stays under MaxCanvasStateBytes.
+	reg := tools.NewRegistry()
+	pluginimage.RegisterTools(reg, pluginimage.ToolConfig{
+		GenerateEnabled: true,
+		Client:          client,
+		Provider:        "openai",
+		Model:           "gpt-image-1",
+		Roots:           roots,
+	})
+	genTool, ok := reg.Get("image_generate")
+	if !ok {
+		t.Fatal("image_generate not registered")
+	}
+	if _, err := genTool.Execute(ctx, map[string]any{"prompt": longPrompt}); err != nil {
+		t.Fatalf("genTool.Execute(longPrompt) = %v", err)
+	}
+	diskState, err := os.ReadFile(filepath.Join(dataDir, plugins.CanvasStateFile))
+	if err != nil {
+		t.Fatalf("read synced state.json: %v", err)
+	}
+	if len(diskState) >= plugins.MaxCanvasStateBytes {
+		t.Fatalf("synced state.json %d bytes exceeded MaxCanvasStateBytes (%d)", len(diskState), plugins.MaxCanvasStateBytes)
+	}
+	diskGallery, err := os.ReadFile(filepath.Join(dataDir, "gallery.json"))
+	if err != nil {
+		t.Fatalf("read gallery.json after 60-item write: %v", err)
+	}
+	if bytes.Contains(diskGallery, []byte("data:image/")) {
+		t.Fatal("gallery.json must never contain embedded preview data URLs")
 	}
 }

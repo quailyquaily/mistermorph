@@ -164,6 +164,7 @@ interface RouteStatus {
   profile?: string;
   provider?: string;
   model?: string;
+  error?: string;
 }
 
 interface GalleryItem {
@@ -189,6 +190,7 @@ interface GalleryItem {
 interface StudioState {
   status?: RouteStatus;
   items?: GalleryItem[];
+  preview_id?: string;
   selected_id?: string;
   refreshed_at?: string;
 }
@@ -226,6 +228,21 @@ function snippet(text: string | undefined, max = 56): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+function needsInitialRefresh(next: StudioState): boolean {
+  if (next.status === undefined) return true;
+  const list = Array.isArray(next.items) ? next.items : [];
+  const nonMissing = list.filter((item) => !item.missing);
+  if (nonMissing.length === 0) return false;
+  // Pre-upgrade state.json records contain raw gallery metadata without projected thumbnails or dimensions.
+  return !nonMissing.some(
+    (item) =>
+      Boolean(item.thumbnail_data_url) ||
+      Boolean(item.preview_data_url) ||
+      Boolean(item.width) ||
+      Boolean(item.height),
+  );
+}
+
 function ImageStudioCanvas() {
   const state = signal<StudioState>({});
   const declaredActions = signal<string[]>([]);
@@ -244,18 +261,24 @@ function ImageStudioCanvas() {
   const pathOpen = signal(false);
 
   let selectNewestOnState = false;
+  let awaitingRefreshState = false;
   let lastAppliedStateSelection = "";
-  const requestedPreviews = new Set<string>();
+  let inFlightPreviewTargetId = "";
+  const previewSettled = signal(0);
+  const unpreviewableIds = new Set<string>();
 
   const post = (msg: Record<string, unknown>) => host.post("canvas.message", JSON.stringify(msg));
 
   function refresh() {
     if (refreshing() || submitting()) return;
+    unpreviewableIds.clear();
+    inFlightPreviewTargetId = "";
+    awaitingRefreshState = true;
     batch(() => {
       refreshing.set(true);
       error.set("");
+      previewSettled.set(untracked(previewSettled) + 1);
     });
-    requestedPreviews.clear();
     const currentSel = untracked(selectedId);
     post({
       action: "refresh",
@@ -264,14 +287,32 @@ function ImageStudioCanvas() {
   }
 
   function applyState(next: StudioState) {
+    awaitingRefreshState = false;
     const nextItems = Array.isArray(next.items) ? next.items : [];
     for (const item of nextItems) {
       if (item.preview_data_url) {
-        requestedPreviews.add(item.id);
+        unpreviewableIds.delete(item.id);
+      }
+    }
+    let settledPreview = false;
+    if (inFlightPreviewTargetId) {
+      const targetId = inFlightPreviewTargetId;
+      const expectedTargetId =
+        next.preview_id === "first" && nextItems.length > 0 ? nextItems[0].id : String(next.preview_id || "");
+      if (!expectedTargetId || expectedTargetId === targetId) {
+        const target = nextItems.find((item) => item.id === targetId);
+        if (target && !target.missing && !target.preview_data_url) {
+          unpreviewableIds.add(targetId);
+        }
+        inFlightPreviewTargetId = "";
+        settledPreview = true;
       }
     }
     batch(() => {
       state.set(next);
+      if (settledPreview) {
+        previewSettled.set(untracked(previewSettled) + 1);
+      }
       const currentEditId = untracked(editSourceId);
       if (currentEditId && !nextItems.some((item) => item.id === currentEditId)) {
         editSourceId.set("");
@@ -302,23 +343,43 @@ function ImageStudioCanvas() {
         declaredActions.set(msg.actions.map((a: unknown) => String(a)));
       }
       const next = (msg.state && typeof msg.state === "object" ? msg.state : {}) as StudioState;
-      applyState(next);
-      if (!untracked(autoLoaded) && next.status === undefined) {
+      const shouldAutoRefresh = !untracked(autoLoaded) && needsInitialRefresh(next);
+      if (msg.type === "init" || shouldAutoRefresh) {
         autoLoaded.set(true);
-        refresh();
+      }
+      if (shouldAutoRefresh) {
+        batch(() => {
+          applyState(next);
+          refresh();
+        });
+      } else {
+        applyState(next);
       }
     } else if (msg.type === "action") {
       const act = String(msg.action || "");
       if (act === "refresh") {
+        if (!msg.ok) {
+          awaitingRefreshState = false;
+        }
         refreshing.set(false);
+      } else if (act === "preview") {
+        if (!msg.ok && inFlightPreviewTargetId) {
+          if (msg.code !== "busy") {
+            unpreviewableIds.add(inFlightPreviewTargetId);
+          }
+          inFlightPreviewTargetId = "";
+          previewSettled.set(untracked(previewSettled) + 1);
+        }
       } else if (act === "clear_history") {
         clearing.set(false);
         if (msg.ok) {
+          unpreviewableIds.clear();
+          inFlightPreviewTargetId = "";
           batch(() => {
             selectedId.set("");
             editSourceId.set("");
+            previewSettled.set(untracked(previewSettled) + 1);
           });
-          requestedPreviews.clear();
         }
       } else if (act === "generate" || act === "edit") {
         submitting.set("");
@@ -345,6 +406,7 @@ function ImageStudioCanvas() {
 
   const items = computed<GalleryItem[]>(() => (Array.isArray(state().items) ? state().items! : []));
   const routeStatus = computed<RouteStatus>(() => state().status ?? {});
+  const routeError = computed<string>(() => String(routeStatus().error || "").trim());
   const configured = computed<boolean>(() => routeStatus().configured === true);
   const busy = computed<boolean>(() => !!submitting() || refreshing() || clearing());
 
@@ -411,16 +473,21 @@ function ImageStudioCanvas() {
     return true;
   });
 
-  // Upgrade the selected gallery item to a crisp on-demand 1024px preview when needed.
+  // Upgrade the selected gallery item to a crisp on-demand 1024px preview when needed
+  // (including items past the thumbnail budget or re-selected after another preview replaced theirs).
   effect(() => {
+    void previewSettled();
     const sel = selected();
     const currentSubmitting = submitting();
+    const currentRefreshing = refreshing();
+    const currentClearing = clearing();
     const actions = declaredActions();
-    if (!sel || currentSubmitting) return;
-    if (sel.missing || sel.preview_data_url || !sel.thumbnail_data_url) return;
+    if (!sel || currentSubmitting || currentRefreshing || currentClearing) return;
+    if (awaitingRefreshState || selectNewestOnState || inFlightPreviewTargetId) return;
+    if (sel.missing || sel.preview_data_url) return;
     if (actions.length > 0 && !actions.includes("preview")) return;
-    if (requestedPreviews.has(sel.id)) return;
-    requestedPreviews.add(sel.id);
+    if (unpreviewableIds.has(sel.id)) return;
+    inFlightPreviewTargetId = sel.id;
     post({ action: "preview", args: { id: sel.id } });
   });
 
@@ -474,10 +541,11 @@ function ImageStudioCanvas() {
     if (!text || submitting()) return;
     if (!configured()) {
       error.set(
-        tr(
-          "No image model configured — set the Image route in Settings › Models.",
-          "尚未配置图像模型 — 请在 设置 › 模型 中配置 Image 路由。",
-        ),
+        routeError() ||
+          tr(
+            "No image model configured — set the Image route in Settings › Models.",
+            "尚未配置图像模型 — 请在 设置 › 模型 中配置 Image 路由。",
+          ),
       );
       return;
     }
@@ -518,9 +586,12 @@ function ImageStudioCanvas() {
   const routeSummary = computed(() => {
     const st = routeStatus();
     if (!st.configured) {
-      return tr(
-        "No image model configured — set the Image route in Settings › Models",
-        "尚未配置图像模型 — 请在 设置 › 模型 中配置 Image 路由",
+      return (
+        routeError() ||
+        tr(
+          "No image model configured — set the Image route in Settings › Models",
+          "尚未配置图像模型 — 请在 设置 › 模型 中配置 Image 路由",
+        )
       );
     }
     const base = [st.provider || "llm", st.model || ""].filter(Boolean).join(" / ");
@@ -661,12 +732,18 @@ function ImageStudioCanvas() {
 
           {/* Unconfigured Route Guidance */}
           <If when={!configured() && !refreshing()}>
-            <View class="rounded-lg border border-line-soft bg-muted px-3 py-2" testID="image-studio-unconfigured">
-              <Text class="text-(--text-xs) text-muted-foreground">
-                {tr(
-                  "Set the Image route in Settings › Models to enable image generation and editing.",
-                  "请先前往 设置 › 模型 配置 Image 图像路由，即可启用生成与改图。",
-                )}
+            <View
+              class={`rounded-lg border px-3 py-2 ${
+                routeError() ? "border-danger/40 bg-close" : "border-line-soft bg-muted"
+              }`}
+              testID="image-studio-unconfigured"
+            >
+              <Text class={`text-(--text-xs) ${routeError() ? "text-danger" : "text-muted-foreground"}`}>
+                {routeError() ||
+                  tr(
+                    "Set the Image route in Settings › Models to enable image generation and editing.",
+                    "请先前往 设置 › 模型 配置 Image 图像路由，即可启用生成与改图。",
+                  )}
               </Text>
             </View>
           </If>

@@ -1,6 +1,7 @@
 package toolsutil
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -65,6 +66,64 @@ func LoadImageToolsRegisterConfigFromReader(r runtimeRegisterConfigReader) Image
 			Cloudflare: loadImageOptionsMap(r, "llm.image.options.cloudflare"),
 		},
 	}
+	resolved := resolveImageRouteFromReader(r, studio.Profile)
+	cfg.Profile = resolved.profile
+	return ApplyImageToolLLMConfig(cfg, resolved.llmCfg)
+}
+
+type resolvedImageRoute struct {
+	profile   string
+	values    llmutil.RuntimeValues
+	llmCfg    ImageToolLLMConfig
+	routeErr  string
+	hasValues bool
+}
+
+// resolveImageRouteFromReader resolves the image LLM configuration for image-studio's explicit
+// `profile` setting or `llm.routes.image`. When an explicit profile or image route fails to
+// resolve, it stops with routeErr and an unconfigured ImageToolLLMConfig instead of silently
+// falling back to the default `llm.*` provider/credentials.
+func resolveImageRouteFromReader(r runtimeRegisterConfigReader, studioProfile string) resolvedImageRoute {
+	studioProfile = strings.TrimSpace(studioProfile)
+	if r == nil {
+		return resolvedImageRoute{profile: studioProfile}
+	}
+	if reader, ok := r.(llmutil.ConfigReader); ok {
+		values, err := llmutil.RuntimeValuesFromReader(reader)
+		if err != nil {
+			routeProfile := firstNonEmptyTrimmed(r.GetString("llm.routes.image"), r.GetString("llm.routes.image.profile"))
+			effectiveProfile := firstNonEmptyTrimmed(studioProfile, routeProfile)
+			return resolvedImageRoute{
+				profile:  effectiveProfile,
+				routeErr: formatImageRouteResolutionError(studioProfile, routeProfile, err),
+			}
+		}
+		routeProfile := strings.TrimSpace(values.Routes.Image.Profile)
+		effectiveProfile := firstNonEmptyTrimmed(studioProfile, routeProfile)
+		imageValues, err := llmutil.ImageRouteValuesWithProfile(values, values, studioProfile)
+		if err != nil {
+			return resolvedImageRoute{
+				profile:  effectiveProfile,
+				routeErr: formatImageRouteResolutionError(studioProfile, routeProfile, err),
+			}
+		}
+		return resolvedImageRoute{
+			profile:   effectiveProfile,
+			values:    imageValues,
+			llmCfg:    ImageToolLLMConfigFromValues(imageValues),
+			hasValues: true,
+		}
+	}
+
+	routeProfile := firstNonEmptyTrimmed(r.GetString("llm.routes.image"), r.GetString("llm.routes.image.profile"))
+	effectiveProfile := firstNonEmptyTrimmed(studioProfile, routeProfile)
+	if effectiveProfile != "" {
+		err := fmt.Errorf("missing profile %q", effectiveProfile)
+		return resolvedImageRoute{
+			profile:  effectiveProfile,
+			routeErr: formatImageRouteResolutionError(studioProfile, routeProfile, err),
+		}
+	}
 	llmCfg := ImageToolLLMConfig{
 		Provider:            r.GetString("llm.provider"),
 		APIKey:              r.GetString("llm.api_key"),
@@ -72,18 +131,36 @@ func LoadImageToolsRegisterConfigFromReader(r runtimeRegisterConfigReader) Image
 		CloudflareAccountID: r.GetString("llm.cloudflare.account_id"),
 		CloudflareAPIToken:  r.GetString("llm.cloudflare.api_token"),
 	}
-	// With image-studio `profile` or llm.routes.image set, availability depends on that profile.
-	if reader, ok := r.(llmutil.ConfigReader); ok {
-		if values, err := llmutil.RuntimeValuesFromReader(reader); err == nil {
-			if cfg.Profile == "" {
-				cfg.Profile = strings.TrimSpace(values.Routes.Image.Profile)
-			}
-			if imageValues, err := llmutil.ImageRouteValuesWithProfile(values, values, studio.Profile); err == nil {
-				llmCfg = ImageToolLLMConfigFromValues(imageValues)
-			}
+	return resolvedImageRoute{
+		values: llmutil.RuntimeValues{
+			Provider:            llmCfg.Provider,
+			APIKey:              llmCfg.APIKey,
+			Model:               llmCfg.Model,
+			CloudflareAccountID: llmCfg.CloudflareAccountID,
+			CloudflareAPIToken:  llmCfg.CloudflareAPIToken,
+		},
+		llmCfg:    llmCfg,
+		hasValues: true,
+	}
+}
+
+func firstNonEmptyTrimmed(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
 		}
 	}
-	return ApplyImageToolLLMConfig(cfg, llmCfg)
+	return ""
+}
+
+func formatImageRouteResolutionError(studioProfile, routeProfile string, err error) string {
+	if trimmed := strings.TrimSpace(studioProfile); trimmed != "" {
+		return fmt.Sprintf("Image Studio profile %q could not be resolved (%v) — update Profile in Image Studio settings or Settings › Models.", trimmed, err)
+	}
+	if trimmed := strings.TrimSpace(routeProfile); trimmed != "" {
+		return fmt.Sprintf("Image route profile %q could not be resolved (%v) — update the Image route in Settings › Models.", trimmed, err)
+	}
+	return fmt.Sprintf("Image route configuration is invalid (%v) — check the Image route in Settings › Models.", err)
 }
 
 // LoadCanvasImageConfig builds the live `pluginimage.CanvasConfig` for standalone and chat-docked
@@ -133,56 +210,31 @@ func LoadCanvasImageConfig(
 		return out
 	}
 
+	resolved := resolveImageRouteFromReader(r, studio.Profile)
 	regCfg := ImageToolsRegisterConfig{
 		GenerateEnabled: out.GenerateEnabled,
 		EditEnabled:     out.EditEnabled,
 		FileCacheDir:    cacheDir,
 		FileStateDir:    stateDir,
-		Profile:         studio.Profile,
+		Profile:         resolved.profile,
 		Options: llm.ImageProviderOptions{
 			OpenAI:     loadImageOptionsMap(r, "llm.image.options.openai"),
 			Gemini:     loadImageOptionsMap(r, "llm.image.options.gemini"),
 			Cloudflare: loadImageOptionsMap(r, "llm.image.options.cloudflare"),
 		},
 	}
-	llmCfg := ImageToolLLMConfig{
-		Provider:            r.GetString("llm.provider"),
-		APIKey:              r.GetString("llm.api_key"),
-		Model:               r.GetString("llm.model"),
-		CloudflareAccountID: r.GetString("llm.cloudflare.account_id"),
-		CloudflareAPIToken:  r.GetString("llm.cloudflare.api_token"),
-	}
-	imageValues := llmutil.RuntimeValues{
-		Provider:            llmCfg.Provider,
-		APIKey:              llmCfg.APIKey,
-		Model:               llmCfg.Model,
-		CloudflareAccountID: llmCfg.CloudflareAccountID,
-		CloudflareAPIToken:  llmCfg.CloudflareAPIToken,
-	}
-	if reader, ok := r.(llmutil.ConfigReader); ok {
-		if values, err := llmutil.RuntimeValuesFromReader(reader); err == nil {
-			if regCfg.Profile == "" {
-				regCfg.Profile = strings.TrimSpace(values.Routes.Image.Profile)
-			}
-			if resolvedImageValues, err := llmutil.ImageRouteValuesWithProfile(values, values, studio.Profile); err == nil {
-				imageValues = resolvedImageValues
-				llmCfg = ImageToolLLMConfigFromValues(resolvedImageValues)
-			} else {
-				imageValues = values
-			}
-		}
-	}
-	regCfg = ApplyImageToolLLMConfig(regCfg, llmCfg)
-	configured := regCfg.Configured && strings.TrimSpace(regCfg.Model) != ""
+	regCfg = ApplyImageToolLLMConfig(regCfg, resolved.llmCfg)
+	configured := resolved.routeErr == "" && resolved.hasValues && regCfg.Configured && strings.TrimSpace(regCfg.Model) != ""
 	out.Status = pluginimage.RouteStatus{
 		Configured: configured,
 		Profile:    strings.TrimSpace(regCfg.Profile),
 		Provider:   strings.TrimSpace(regCfg.Provider),
 		Model:      strings.TrimSpace(regCfg.Model),
+		Error:      strings.TrimSpace(resolved.routeErr),
 	}
 	out.Options = cloneImageOptions(regCfg.Options)
 	if configured {
-		capturedValues := imageValues
+		capturedValues := resolved.values
 		capturedUsageDB := strings.TrimSpace(usageDBPath)
 		out.NewClient = func() (llm.ImageClient, error) {
 			client, err := llmutil.ImageClientFromValues(capturedValues)

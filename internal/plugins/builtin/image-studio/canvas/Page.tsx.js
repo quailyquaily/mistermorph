@@ -1,4 +1,4 @@
-// precompiled:0.10.1:3b7e68ac8a25cdb3450e78ccc45a76ee6bc52b6ef497bd6c0f94b514553c4ea1
+// precompiled:0.10.1:9fa74ddb7c4470d49cbc9239cd0e2cb2051b91f965360fb978150d49207771dc
 import { element as _$element, append as _$append, insert as _$insert, prop as _$prop, bindProp as _$bindProp, component as _$component, cond as _$cond, each as _$each, template as _$template, clone as _$clone } from "nsh:rt";
 const __nsh_ht0 = _$template([
 	"text",
@@ -268,6 +268,14 @@ function snippet(text, max = 56) {
 	if (!clean) return "";
 	return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
+function needsInitialRefresh(next) {
+	if (next.status === undefined) return true;
+	const list = Array.isArray(next.items) ? next.items : [];
+	const nonMissing = list.filter((item) => !item.missing);
+	if (nonMissing.length === 0) return false;
+	// Pre-upgrade state.json records contain raw gallery metadata without projected thumbnails or dimensions.
+	return !nonMissing.some((item) => Boolean(item.thumbnail_data_url) || Boolean(item.preview_data_url) || Boolean(item.width) || Boolean(item.height));
+}
 function ImageStudioCanvas() {
 	const state = signal({});
 	const declaredActions = signal([]);
@@ -284,16 +292,22 @@ function ImageStudioCanvas() {
 	const revisedOpen = signal(false);
 	const pathOpen = signal(false);
 	let selectNewestOnState = false;
+	let awaitingRefreshState = false;
 	let lastAppliedStateSelection = "";
-	const requestedPreviews = new Set();
+	let inFlightPreviewTargetId = "";
+	const previewSettled = signal(0);
+	const unpreviewableIds = new Set();
 	const post = (msg) => host.post("canvas.message", JSON.stringify(msg));
 	function refresh() {
 		if (refreshing() || submitting()) return;
+		unpreviewableIds.clear();
+		inFlightPreviewTargetId = "";
+		awaitingRefreshState = true;
 		batch(() => {
 			refreshing.set(true);
 			error.set("");
+			previewSettled.set(untracked(previewSettled) + 1);
 		});
-		requestedPreviews.clear();
 		const currentSel = untracked(selectedId);
 		post({
 			action: "refresh",
@@ -301,14 +315,31 @@ function ImageStudioCanvas() {
 		});
 	}
 	function applyState(next) {
+		awaitingRefreshState = false;
 		const nextItems = Array.isArray(next.items) ? next.items : [];
 		for (const item of nextItems) {
 			if (item.preview_data_url) {
-				requestedPreviews.add(item.id);
+				unpreviewableIds.delete(item.id);
+			}
+		}
+		let settledPreview = false;
+		if (inFlightPreviewTargetId) {
+			const targetId = inFlightPreviewTargetId;
+			const expectedTargetId = next.preview_id === "first" && nextItems.length > 0 ? nextItems[0].id : String(next.preview_id || "");
+			if (!expectedTargetId || expectedTargetId === targetId) {
+				const target = nextItems.find((item) => item.id === targetId);
+				if (target && !target.missing && !target.preview_data_url) {
+					unpreviewableIds.add(targetId);
+				}
+				inFlightPreviewTargetId = "";
+				settledPreview = true;
 			}
 		}
 		batch(() => {
 			state.set(next);
+			if (settledPreview) {
+				previewSettled.set(untracked(previewSettled) + 1);
+			}
 			const currentEditId = untracked(editSourceId);
 			if (currentEditId && !nextItems.some((item) => item.id === currentEditId)) {
 				editSourceId.set("");
@@ -338,23 +369,43 @@ function ImageStudioCanvas() {
 				declaredActions.set(msg.actions.map((a) => String(a)));
 			}
 			const next = msg.state && typeof msg.state === "object" ? msg.state : {};
-			applyState(next);
-			if (!untracked(autoLoaded) && next.status === undefined) {
+			const shouldAutoRefresh = !untracked(autoLoaded) && needsInitialRefresh(next);
+			if (msg.type === "init" || shouldAutoRefresh) {
 				autoLoaded.set(true);
-				refresh();
+			}
+			if (shouldAutoRefresh) {
+				batch(() => {
+					applyState(next);
+					refresh();
+				});
+			} else {
+				applyState(next);
 			}
 		} else if (msg.type === "action") {
 			const act = String(msg.action || "");
 			if (act === "refresh") {
+				if (!msg.ok) {
+					awaitingRefreshState = false;
+				}
 				refreshing.set(false);
+			} else if (act === "preview") {
+				if (!msg.ok && inFlightPreviewTargetId) {
+					if (msg.code !== "busy") {
+						unpreviewableIds.add(inFlightPreviewTargetId);
+					}
+					inFlightPreviewTargetId = "";
+					previewSettled.set(untracked(previewSettled) + 1);
+				}
 			} else if (act === "clear_history") {
 				clearing.set(false);
 				if (msg.ok) {
+					unpreviewableIds.clear();
+					inFlightPreviewTargetId = "";
 					batch(() => {
 						selectedId.set("");
 						editSourceId.set("");
+						previewSettled.set(untracked(previewSettled) + 1);
 					});
-					requestedPreviews.clear();
 				}
 			} else if (act === "generate" || act === "edit") {
 				submitting.set("");
@@ -380,6 +431,7 @@ function ImageStudioCanvas() {
 	post({ type: "ready" });
 	const items = computed(() => Array.isArray(state().items) ? state().items : []);
 	const routeStatus = computed(() => state().status ?? {});
+	const routeError = computed(() => String(routeStatus().error || "").trim());
 	const configured = computed(() => routeStatus().configured === true);
 	const busy = computed(() => !!submitting() || refreshing() || clearing());
 	const generatedCount = computed(() => items().filter((i) => i.source === "image_generate").length);
@@ -430,16 +482,21 @@ function ImageStudioCanvas() {
 		if (src && src.missing) return false;
 		return true;
 	});
-	// Upgrade the selected gallery item to a crisp on-demand 1024px preview when needed.
+	// Upgrade the selected gallery item to a crisp on-demand 1024px preview when needed
+	// (including items past the thumbnail budget or re-selected after another preview replaced theirs).
 	effect(() => {
+		void previewSettled();
 		const sel = selected();
 		const currentSubmitting = submitting();
+		const currentRefreshing = refreshing();
+		const currentClearing = clearing();
 		const actions = declaredActions();
-		if (!sel || currentSubmitting) return;
-		if (sel.missing || sel.preview_data_url || !sel.thumbnail_data_url) return;
+		if (!sel || currentSubmitting || currentRefreshing || currentClearing) return;
+		if (awaitingRefreshState || selectNewestOnState || inFlightPreviewTargetId) return;
+		if (sel.missing || sel.preview_data_url) return;
 		if (actions.length > 0 && !actions.includes("preview")) return;
-		if (requestedPreviews.has(sel.id)) return;
-		requestedPreviews.add(sel.id);
+		if (unpreviewableIds.has(sel.id)) return;
+		inFlightPreviewTargetId = sel.id;
 		post({
 			action: "preview",
 			args: { id: sel.id }
@@ -488,7 +545,7 @@ function ImageStudioCanvas() {
 		const text = promptDraft().trim();
 		if (!text || submitting()) return;
 		if (!configured()) {
-			error.set(tr("No image model configured — set the Image route in Settings › Models.", "尚未配置图像模型 — 请在 设置 › 模型 中配置 Image 路由。"));
+			error.set(routeError() || tr("No image model configured — set the Image route in Settings › Models.", "尚未配置图像模型 — 请在 设置 › 模型 中配置 Image 路由。"));
 			return;
 		}
 		const source = editSource();
@@ -530,7 +587,7 @@ function ImageStudioCanvas() {
 	const routeSummary = computed(() => {
 		const st = routeStatus();
 		if (!st.configured) {
-			return tr("No image model configured — set the Image route in Settings › Models", "尚未配置图像模型 — 请在 设置 › 模型 中配置 Image 路由");
+			return routeError() || tr("No image model configured — set the Image route in Settings › Models", "尚未配置图像模型 — 请在 设置 › 模型 中配置 Image 路由");
 		}
 		const base = [st.provider || "llm", st.model || ""].filter(Boolean).join(" / ");
 		return st.profile ? `${base} (${tr("profile", "配置")}: ${st.profile})` : base;
@@ -739,11 +796,11 @@ function ImageStudioCanvas() {
 					})(),
 					_$cond(() => !configured() && !refreshing(), () => (() => {
 						const __nsh_hv32 = _$element("view");
-						_$prop(__nsh_hv32, "class", "rounded-lg border border-line-soft bg-muted px-3 py-2");
+						_$bindProp(__nsh_hv32, "class", () => `rounded-lg border px-3 py-2 ${routeError() ? "border-danger/40 bg-close" : "border-line-soft bg-muted"}`);
 						_$prop(__nsh_hv32, "testID", "image-studio-unconfigured");
 						const __nsh_hv33 = _$element("text");
-						_$prop(__nsh_hv33, "class", "text-(--text-xs) text-muted-foreground");
-						_$insert(__nsh_hv33, () => tr("Set the Image route in Settings › Models to enable image generation and editing.", "请先前往 设置 › 模型 配置 Image 图像路由，即可启用生成与改图。"));
+						_$bindProp(__nsh_hv33, "class", () => `text-(--text-xs) ${routeError() ? "text-danger" : "text-muted-foreground"}`);
+						_$insert(__nsh_hv33, () => routeError() || tr("Set the Image route in Settings › Models to enable image generation and editing.", "请先前往 设置 › 模型 配置 Image 图像路由，即可启用生成与改图。"));
 						_$append(__nsh_hv32, __nsh_hv33);
 						return __nsh_hv32;
 					})()),

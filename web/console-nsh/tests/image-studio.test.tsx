@@ -44,8 +44,10 @@ interface StudioCanvasState {
     profile?: string;
     provider?: string;
     model?: string;
+    error?: string;
   };
   items?: StudioGalleryItem[];
+  preview_id?: string;
   selected_id?: string;
   refreshed_at?: string;
 }
@@ -541,4 +543,199 @@ test("Console standalone /plugins/image-studio route executes direct generate an
     { action: "edit", topic_id: "" },
   ]);
   expect(items.map((i) => i.id)).toEqual(["img_2", "img_1"]);
+});
+
+test("on-demand preview loads for budget-exhausted items without thumbnail, reloads across A -> B -> A switches, and does not loop on undecodable items", async () => {
+  const itemA: StudioGalleryItem = {
+    id: "img_a",
+    path: "file_cache_dir/images/a.png",
+    mime_type: "image/png",
+    bytes: 16384,
+    width: 1024,
+    height: 1024,
+    thumbnail_data_url: THUMB_DATA_URL,
+    preview_data_url: PREVIEW_DATA_URL,
+    source: "image_generate",
+    prompt: "item A aurora",
+    created_at: "2027-01-02T14:03:00Z",
+  };
+  const itemB: StudioGalleryItem = {
+    id: "img_b",
+    path: "file_cache_dir/images/b.png",
+    mime_type: "image/png",
+    bytes: 16384,
+    width: 1024,
+    height: 1024,
+    thumbnail_data_url: THUMB_DATA_URL,
+    source: "image_generate",
+    prompt: "item B canyon",
+    created_at: "2027-01-02T14:02:00Z",
+  };
+  // Simulates a decodable item past the 60-item thumbnail budget (no thumbnail_data_url yet).
+  const itemPastBudget: StudioGalleryItem = {
+    id: "img_past_budget",
+    path: "file_cache_dir/images/tail.jpg",
+    mime_type: "image/jpeg",
+    bytes: 24576,
+    width: 1024,
+    height: 768,
+    source: "image_generate",
+    prompt: "tail item beyond thumbnail budget",
+    created_at: "2027-01-02T14:01:00Z",
+  };
+  // Simulates an undecodable file on disk (missing=false, backend returns no preview_data_url).
+  const itemUndecodable: StudioGalleryItem = {
+    id: "img_undecodable",
+    path: "file_cache_dir/images/anim.webp",
+    mime_type: "image/webp",
+    bytes: 4096,
+    source: "image_generate",
+    prompt: "animated webp without raster preview",
+    created_at: "2027-01-02T14:00:00Z",
+  };
+
+  const { app, flush, stop, sentActions } = await openStudioPage({
+    chat: false,
+    initialState: {
+      status: { configured: true, provider: "openai", model: "gpt-image-1" },
+      items: [itemA, itemB, itemPastBudget, itemUndecodable],
+    },
+    onAction: (action, args, prev) => {
+      if (action === "preview") {
+        const targetId = String(args.id || "");
+        return {
+          ...prev,
+          preview_id: targetId,
+          items: (prev.items ?? []).map((item) => {
+            if (item.id === targetId && item.id !== "img_undecodable") {
+              return {
+                ...item,
+                thumbnail_data_url: item.thumbnail_data_url || THUMB_DATA_URL,
+                preview_data_url: PREVIEW_DATA_URL,
+              };
+            }
+            // Like projectGalleryEntries on the backend, only the target item carries preview_data_url.
+            return {
+              ...item,
+              preview_data_url: undefined,
+            };
+          }),
+        };
+      }
+      return prev;
+    },
+  });
+
+  // Initially itemA already has preview_data_url, so no preview request is sent.
+  expect(sentActions).toEqual([]);
+
+  // 1. Selecting an item whose thumbnail was omitted by the budget still requests its on-demand 1024px preview.
+  await app.press("id:image-studio-item-img_past_budget");
+  await flush();
+  await app.waitFor("id:image-studio-preview-image");
+  expect(sentActions).toEqual([{ action: "preview", args: { id: "img_past_budget" } }]);
+  expect(findTreeNode(app.layoutTree(), "image-studio-preview-image")?.type).toBe("image");
+
+  // 2. Switching A -> B -> A reloads each item's large preview whenever a later preview evicted it.
+  await app.press("id:image-studio-item-img_a");
+  await flush();
+  expect(sentActions.at(-1)).toEqual({ action: "preview", args: { id: "img_a" } });
+
+  await app.press("id:image-studio-item-img_b");
+  await flush();
+  expect(sentActions.at(-1)).toEqual({ action: "preview", args: { id: "img_b" } });
+
+  await app.press("id:image-studio-item-img_a");
+  await flush();
+  expect(sentActions.at(-1)).toEqual({ action: "preview", args: { id: "img_a" } });
+  expect(findTreeNode(app.layoutTree(), "image-studio-preview-image")?.type).toBe("image");
+
+  // 3. Selecting an undecodable item tries preview once, renders fallback notice, and never loops.
+  const countBeforeUndecodable = sentActions.length;
+  await app.press("id:image-studio-item-img_undecodable");
+  await flush();
+  await app.waitFor("id:image-studio-preview-unavailable");
+  await flush();
+  expect(sentActions.slice(countBeforeUndecodable)).toEqual([
+    { action: "preview", args: { id: "img_undecodable" } },
+  ]);
+
+  await stop();
+});
+
+test("first load auto-refreshes pre-upgrade gallery state without thumbnails and surfaces explicit profile resolution errors", async () => {
+  // 1. Pre-existing state.json from before visual preview projection (status defined, items lack thumbnails/dimensions).
+  const legacyItems: StudioGalleryItem[] = [
+    {
+      id: "img_legacy_1",
+      path: "file_cache_dir/images/legacy1.png",
+      mime_type: "image/png",
+      bytes: 15000,
+      source: "image_generate",
+      prompt: "pre-upgrade botanical sketch",
+      provider: "openai",
+      model: "gpt-image-1",
+      created_at: "2026-12-30T08:00:00Z",
+    },
+    {
+      id: "img_legacy_2",
+      path: "file_cache_dir/images/legacy2.png",
+      mime_type: "image/png",
+      bytes: 17000,
+      source: "image_generate",
+      prompt: "pre-upgrade harbor dusk",
+      provider: "openai",
+      model: "gpt-image-1",
+      created_at: "2026-12-30T07:50:00Z",
+    },
+  ];
+
+  const { app, flush, stop, sentActions } = await openStudioPage({
+    chat: false,
+    initialState: {
+      status: { configured: true, provider: "openai", model: "gpt-image-1" },
+      items: legacyItems,
+    },
+    onAction: (action, _args, prev) => {
+      if (action === "refresh") {
+        return {
+          ...prev,
+          preview_id: "img_legacy_1",
+          items: legacyItems.map((item, idx) => ({
+            ...item,
+            width: 512,
+            height: 512,
+            thumbnail_data_url: THUMB_DATA_URL,
+            ...(idx === 0 ? { preview_data_url: PREVIEW_DATA_URL } : {}),
+          })),
+        };
+      }
+      return prev;
+    },
+  });
+
+  await flush();
+  await app.waitFor("id:image-studio-preview-image");
+  expect(sentActions).toEqual([{ action: "refresh", args: {} }]);
+  expect(findTreeNode(app.layoutTree(), "image-studio-thumb-img_legacy_1")?.type).toBe("image");
+  expect(findTreeNode(app.layoutTree(), "image-studio-thumb-img_legacy_2")?.type).toBe("image");
+  expect(findTreeNode(app.layoutTree(), "image-studio-preview-image")?.type).toBe("image");
+  await stop();
+
+  // 2. Explicit broken profile error from RouteStatus.error disables submit and surfaces the clear error message.
+  const brokenMsg =
+    'Image Studio profile "deleted_art" could not be resolved (missing profile "deleted_art") — update Profile in Image Studio settings or Settings › Models.';
+  const { app: brokenApp, stop: brokenStop } = await openStudioPage({
+    chat: false,
+    initialState: {
+      status: { configured: false, profile: "deleted_art", error: brokenMsg },
+      items: [],
+    },
+  });
+
+  expect(brokenApp.texts().filter((t) => t === brokenMsg).length).toBe(2);
+  expect(brokenApp.shows("id:image-studio-unconfigured >> text:/deleted_art/")).toBe(true);
+  await brokenApp.type("id:image-studio-prompt", "should stay disabled");
+  expect(brokenApp.enabled("id:image-studio-submit")).toBe(false);
+  await brokenStop();
 });

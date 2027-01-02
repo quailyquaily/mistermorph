@@ -416,6 +416,7 @@ export interface ImageRouteStatus {
   profile?: string;
   provider?: string;
   model?: string;
+  error?: string;
 }
 
 export interface ImageGenerateRequest {

@@ -8,6 +8,7 @@ async function writeHistoryState(host, { previewId = "", selectedId = "" } = {})
   await host.canvas.writeState({
     status,
     items,
+    ...(previewId ? { preview_id: previewId } : {}),
     ...(selectedId ? { selected_id: selectedId } : {}),
     refreshed_at: new Date().toISOString(),
   });
@@ -34,7 +35,10 @@ export async function onAction(host, { action, args }) {
       }
       const status = await host.image.status();
       if (!status?.configured) {
-        throw new Error("No image model configured — set the Image route in Settings › Models.");
+        throw new Error(
+          String(status?.error || "").trim() ||
+            "No image model configured — set the Image route in Settings › Models.",
+        );
       }
       const res = await host.image.generate({ prompt });
       const createdId = String(res?.entry_id || res?.active_image_id || "").trim();
@@ -55,7 +59,10 @@ export async function onAction(host, { action, args }) {
       }
       const status = await host.image.status();
       if (!status?.configured) {
-        throw new Error("No image model configured — set the Image route in Settings › Models.");
+        throw new Error(
+          String(status?.error || "").trim() ||
+            "No image model configured — set the Image route in Settings › Models.",
+        );
       }
       const res = await host.image.edit({ prompt, input_path: inputPath });
       const createdId = String(res?.entry_id || res?.active_image_id || "").trim();

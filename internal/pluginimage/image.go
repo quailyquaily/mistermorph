@@ -111,6 +111,7 @@ type RouteStatus struct {
 	Profile    string `json:"profile,omitempty"`
 	Provider   string `json:"provider,omitempty"`
 	Model      string `json:"model,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // GalleryEntry is one generated or edited image tracked in the studio gallery.
@@ -480,6 +481,9 @@ func resolveCanvasToolConfig(cfg CanvasConfig, isGenerate bool) (ToolConfig, int
 		}
 	}
 	if !cfg.Status.Configured || strings.TrimSpace(cfg.Status.Model) == "" {
+		if msg := strings.TrimSpace(cfg.Status.Error); msg != "" {
+			return ToolConfig{}, http.StatusBadRequest, errors.New(msg)
+		}
 		return ToolConfig{}, http.StatusBadRequest, errors.New("no image model configured — set the Image route in Settings › Models")
 	}
 	if strings.TrimSpace(cfg.Roots.FileCacheDir) == "" && strings.TrimSpace(cfg.Roots.WorkspaceDir) == "" {
@@ -746,13 +750,17 @@ func clearHistory(p *plugins.Plugin, status RouteStatus) error {
 }
 
 func syncCanvasStateLocked(dataDir string, status RouteStatus, roots pathroots.PathRoots, items []GalleryEntry) {
-	projected := projectGalleryEntries(roots, items, "")
+	previewID := ""
+	if len(items) > 0 {
+		previewID = "first"
+	}
+	projected := projectGalleryEntries(roots, items, previewID)
 	payload := map[string]any{
 		"status":       status,
 		"items":        projected,
 		"refreshed_at": time.Now().UTC().Format(time.RFC3339),
 	}
-	if raw, err := json.MarshalIndent(payload, "", "  "); err == nil {
+	if raw, err := marshalBoundedCanvasState(payload); err == nil {
 		_ = fsstore.WriteTextAtomic(filepath.Join(dataDir, plugins.CanvasStateFile), string(raw), fsstore.FileOptions{DirPerm: 0o700, FilePerm: 0o600})
 	}
 }

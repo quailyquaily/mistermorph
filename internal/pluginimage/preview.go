@@ -3,6 +3,8 @@ package pluginimage
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -10,9 +12,11 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/internal/imagemime"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 )
@@ -30,11 +34,15 @@ const (
 	fallbackPreviewQuality   = 65
 	maxSinglePreviewRawBytes = 180 * 1024
 
-	// Keep total embedded data-URL bytes in state.json / history() well below MaxCanvasStateBytes (1 MB).
-	maxTotalPreviewDataURLBytes = 720 * 1024
-	maxPreviewSourceBytes       = maxInputBytes
-	maxDecodeDimension          = 16384
-	maxDecodePixels             = 64 * 1024 * 1024
+	// Keep the full serialized state.json (metadata, prompts, thumbnails, and on-demand preview)
+	// strictly below plugins.MaxCanvasStateBytes (1 MiB), reserving wrapper headroom for status/selected_id/refreshed_at.
+	maxCanvasStateBudgetBytes  = 960 * 1024
+	maxCanvasBaseMetadataBytes = 640 * 1024
+	thumbFieldJSONOverhead     = len(`,"thumbnail_data_url":""`)
+	previewFieldJSONOverhead   = len(`,"preview_data_url":""`)
+	maxPreviewSourceBytes      = maxInputBytes
+	maxDecodeDimension         = 16384
+	maxDecodePixels            = 64 * 1024 * 1024
 
 	maxThumbCacheEntries = 128
 )
@@ -88,6 +96,7 @@ func cleanGalleryEntryForDisk(e GalleryEntry) GalleryEntry {
 
 // projectGalleryEntries resolves confined files under roots and attaches bounded thumbnail data URLs
 // (and an on-demand large preview for previewID; previewID == "first" selects items[0]).
+// Full serialized JSON size (including prompts and metadata) is bounded below plugins.MaxCanvasStateBytes.
 // Missing, unreadable, oversize, or path-escaping files never fail the projection; they set Missing=true
 // with empty preview fields.
 func projectGalleryEntries(roots pathroots.PathRoots, items []GalleryEntry, previewID string) []GalleryEntry {
@@ -95,21 +104,25 @@ func projectGalleryEntries(roots pathroots.PathRoots, items []GalleryEntry, prev
 		return []GalleryEntry{}
 	}
 	out := make([]GalleryEntry, len(items))
+	thumbURLs := make([]string, len(items))
 	targetPreviewID := strings.TrimSpace(previewID)
 	if targetPreviewID == "first" && len(items) > 0 {
 		targetPreviewID = strings.TrimSpace(items[0].ID)
 	}
 
-	budgetUsed := 0
-	// Reserve headroom for the selected item's on-demand large preview first when requested.
-	const reservedLargePreviewBudget = 250 * 1024
+	selectedIdx := -1
+	if targetPreviewID != "" {
+		for i := range items {
+			if strings.TrimSpace(items[i].ID) == targetPreviewID {
+				selectedIdx = i
+				break
+			}
+		}
+	}
 
-	var selectedIdx = -1
+	var selectedLargeURL string
 	for i := range items {
 		entry := cleanGalleryEntryForDisk(items[i])
-		if targetPreviewID != "" && entry.ID == targetPreviewID {
-			selectedIdx = i
-		}
 		realPath, info, ok := resolveConfinedPreviewFile(roots, entry.Path)
 		if !ok {
 			entry.Missing = true
@@ -125,13 +138,25 @@ func projectGalleryEntries(roots pathroots.PathRoots, items []GalleryEntry, prev
 		if cached, hit := getCachedThumb(realPath, cacheKey); hit {
 			entry.Width = cached.width
 			entry.Height = cached.height
-			thumbBudgetLimit := maxTotalPreviewDataURLBytes
-			if targetPreviewID != "" && selectedIdx != i {
-				thumbBudgetLimit -= reservedLargePreviewBudget
-			}
-			if cached.thumbnailDataURL != "" && budgetUsed+len(cached.thumbnailDataURL) <= thumbBudgetLimit {
-				entry.ThumbnailDataURL = cached.thumbnailDataURL
-				budgetUsed += len(cached.thumbnailDataURL)
+			thumbURLs[i] = cached.thumbnailDataURL
+			if i == selectedIdx {
+				if srcImg, w, h, readable, decoded := decodeConfinedImage(realPath, mimeType); readable && decoded {
+					entry.Width = w
+					entry.Height = h
+					selectedLargeURL = encodeScaledJPEGDataURL(
+						srcImg,
+						maxPreviewEdge,
+						previewJPEGQuality,
+						fallbackPreviewEdge,
+						fallbackPreviewQuality,
+						maxSinglePreviewRawBytes,
+					)
+				} else if !readable {
+					entry.Missing = true
+					entry.Width = 0
+					entry.Height = 0
+					thumbURLs[i] = ""
+				}
 			}
 			out[i] = entry
 			continue
@@ -164,16 +189,9 @@ func projectGalleryEntries(roots pathroots.PathRoots, items []GalleryEntry, prev
 			height:           h,
 			thumbnailDataURL: thumbURL,
 		})
-		thumbBudgetLimit := maxTotalPreviewDataURLBytes
-		if targetPreviewID != "" && selectedIdx != i {
-			thumbBudgetLimit -= reservedLargePreviewBudget
-		}
-		if thumbURL != "" && budgetUsed+len(thumbURL) <= thumbBudgetLimit {
-			entry.ThumbnailDataURL = thumbURL
-			budgetUsed += len(thumbURL)
-		}
-		if selectedIdx == i {
-			largeURL := encodeScaledJPEGDataURL(
+		thumbURLs[i] = thumbURL
+		if i == selectedIdx {
+			selectedLargeURL = encodeScaledJPEGDataURL(
 				srcImg,
 				maxPreviewEdge,
 				previewJPEGQuality,
@@ -181,41 +199,133 @@ func projectGalleryEntries(roots pathroots.PathRoots, items []GalleryEntry, prev
 				fallbackPreviewQuality,
 				maxSinglePreviewRawBytes,
 			)
-			if largeURL != "" && budgetUsed+len(largeURL) <= maxTotalPreviewDataURLBytes {
-				entry.PreviewDataURL = largeURL
-				budgetUsed += len(largeURL)
-			}
 		}
 		out[i] = entry
 	}
 
-	// If the selected item had a thumbnail cache hit above, generate its on-demand large preview now.
-	if selectedIdx >= 0 && !out[selectedIdx].Missing && out[selectedIdx].PreviewDataURL == "" {
-		if realPath, _, ok := resolveConfinedPreviewFile(roots, out[selectedIdx].Path); ok {
-			if mimeType := detectSupportedPreviewMIME(realPath, out[selectedIdx].MIMEType); mimeType != "" {
-				if srcImg, w, h, readable, decoded := decodeConfinedImage(realPath, mimeType); readable && decoded {
-					out[selectedIdx].Width = w
-					out[selectedIdx].Height = h
-					largeURL := encodeScaledJPEGDataURL(
-						srcImg,
-						maxPreviewEdge,
-						previewJPEGQuality,
-						fallbackPreviewEdge,
-						fallbackPreviewQuality,
-						maxSinglePreviewRawBytes,
-					)
-					if largeURL != "" && budgetUsed+len(largeURL) <= maxTotalPreviewDataURLBytes {
-						out[selectedIdx].PreviewDataURL = largeURL
-					}
-				} else if !readable {
-					out[selectedIdx].Missing = true
-					out[selectedIdx].ThumbnailDataURL = ""
-				}
-			}
+	out, thumbURLs, selectedIdx, baseBytes := capProjectedMetadataJSON(out, thumbURLs, selectedIdx, maxCanvasBaseMetadataBytes)
+	remainingBudget := maxCanvasStateBudgetBytes - baseBytes
+	if remainingBudget <= 0 {
+		return out
+	}
+
+	// Prioritize the selected item's on-demand large preview and thumbnail before filling gallery thumbnails.
+	if selectedIdx >= 0 && selectedIdx < len(out) && !out[selectedIdx].Missing {
+		if selectedLargeURL != "" && previewFieldJSONOverhead+len(selectedLargeURL) <= remainingBudget {
+			out[selectedIdx].PreviewDataURL = selectedLargeURL
+			remainingBudget -= previewFieldJSONOverhead + len(selectedLargeURL)
+		}
+		if thumbURLs[selectedIdx] != "" && thumbFieldJSONOverhead+len(thumbURLs[selectedIdx]) <= remainingBudget {
+			out[selectedIdx].ThumbnailDataURL = thumbURLs[selectedIdx]
+			remainingBudget -= thumbFieldJSONOverhead + len(thumbURLs[selectedIdx])
+		}
+	}
+
+	for i := range out {
+		if i == selectedIdx || out[i].Missing || thumbURLs[i] == "" {
+			continue
+		}
+		cost := thumbFieldJSONOverhead + len(thumbURLs[i])
+		if cost <= remainingBudget {
+			out[i].ThumbnailDataURL = thumbURLs[i]
+			remainingBudget -= cost
 		}
 	}
 
 	return out
+}
+
+func marshaledItemsBytes(items []GalleryEntry) int {
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return maxCanvasStateBudgetBytes + 1
+	}
+	return len(raw)
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	const ellipsis = "…"
+	if maxBytes <= len(ellipsis) {
+		return ellipsis[:maxBytes]
+	}
+	limit := maxBytes - len(ellipsis)
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return strings.ToValidUTF8(s[:limit], "") + ellipsis
+}
+
+func capProjectedMetadataJSON(
+	items []GalleryEntry,
+	thumbURLs []string,
+	selectedIdx int,
+	maxBytes int,
+) ([]GalleryEntry, []string, int, int) {
+	size := marshaledItemsBytes(items)
+	if size <= maxBytes {
+		return items, thumbURLs, selectedIdx, size
+	}
+
+	// Pass 1: trim secondary revised_prompt fields first so primary prompts stay intact.
+	for i := range items {
+		items[i].RevisedPrompt = truncateUTF8Bytes(items[i].RevisedPrompt, 512)
+	}
+	if size = marshaledItemsBytes(items); size <= maxBytes {
+		return items, thumbURLs, selectedIdx, size
+	}
+
+	// Pass 2: drop revised_prompt and cap non-selected prompts, preserving the selected item's full prompt.
+	for i := range items {
+		items[i].RevisedPrompt = ""
+		if i != selectedIdx {
+			items[i].Prompt = truncateUTF8Bytes(items[i].Prompt, 2048)
+		}
+	}
+	if size = marshaledItemsBytes(items); size <= maxBytes {
+		return items, thumbURLs, selectedIdx, size
+	}
+
+	// Pass 3: tighten all projected prompts when JSON escaping or extreme lengths still exceed maxBytes.
+	for _, capLen := range []int{1024, 256} {
+		for i := range items {
+			items[i].Prompt = truncateUTF8Bytes(items[i].Prompt, capLen)
+		}
+		if size = marshaledItemsBytes(items); size <= maxBytes {
+			return items, thumbURLs, selectedIdx, size
+		}
+	}
+
+	// Pass 4: ultimate safeguard — drop oldest tail records (keeping selectedIdx if present) until under maxBytes.
+	for len(items) > 1 && size > maxBytes {
+		dropIdx := len(items) - 1
+		if dropIdx == selectedIdx {
+			dropIdx = len(items) - 2
+		}
+		items = append(items[:dropIdx], items[dropIdx+1:]...)
+		thumbURLs = append(thumbURLs[:dropIdx], thumbURLs[dropIdx+1:]...)
+		if selectedIdx > dropIdx {
+			selectedIdx--
+		}
+		size = marshaledItemsBytes(items)
+	}
+	return items, thumbURLs, selectedIdx, size
+}
+
+func marshalBoundedCanvasState(payload map[string]any) ([]byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > plugins.MaxCanvasStateBytes {
+		return nil, fmt.Errorf("canvas state %d bytes exceeds %d limit", len(raw), plugins.MaxCanvasStateBytes)
+	}
+	return raw, nil
 }
 
 func resolveConfinedPreviewFile(roots pathroots.PathRoots, rawPath string) (string, os.FileInfo, bool) {

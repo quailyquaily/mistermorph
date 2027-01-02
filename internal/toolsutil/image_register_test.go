@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/viper"
@@ -498,4 +499,134 @@ llm:
 	if err != nil || client == nil {
 		t.Fatalf("NewClient() = (%v, %v), want non-nil client", client, err)
 	}
+}
+
+func TestLoadImageConfigRejectsBrokenProfileOrRouteWithoutDefaultFallback(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	ctx := context.Background()
+
+	t.Run("deleted plugin profile does not fall back to default or image route", func(t *testing.T) {
+		stateDir := t.TempDir()
+		cacheDir := t.TempDir()
+		store := plugins.NewStore(stateDir)
+		if err := store.SetConfig(ctx, "image-studio", plugins.ConfigUpdate{
+			Values: map[string]any{
+				"generate_enabled": true,
+				"edit_enabled":     true,
+				"profile":          "deleted_studio_profile",
+			},
+		}); err != nil {
+			t.Fatalf("SetConfig(image-studio) = %v", err)
+		}
+
+		v := viper.New()
+		v.SetConfigType("yaml")
+		if err := v.ReadConfig(strings.NewReader(`
+file_state_dir: ` + stateDir + `
+file_cache_dir: ` + cacheDir + `
+llm:
+  provider: openai
+  api_key: valid-default-openai-key
+  model: gpt-5.4
+  profiles:
+    painter:
+      provider: gemini
+      api_key: valid-gemini-key
+      model: imagen-4
+  routes:
+    image: painter
+`)); err != nil {
+			t.Fatalf("ReadConfig() error = %v", err)
+		}
+
+		regCfg := LoadImageToolsRegisterConfigFromReader(v)
+		if regCfg.Configured {
+			t.Fatalf("LoadImageToolsRegisterConfigFromReader() Configured = true, want false when explicit plugin profile is missing: %+v", regCfg)
+		}
+		if regCfg.Profile != "deleted_studio_profile" || regCfg.Provider != "" || regCfg.Model != "" {
+			t.Fatalf("unexpected fallback fields in RegisterConfig: %+v", regCfg)
+		}
+
+		canvasCfg := LoadCanvasImageConfig(v, stateDir, cacheDir, "", nil)
+		if canvasCfg.Status.Configured || canvasCfg.NewClient != nil {
+			t.Fatalf("LoadCanvasImageConfig() fell back to default provider: status=%+v hasClient=%v", canvasCfg.Status, canvasCfg.NewClient != nil)
+		}
+		if canvasCfg.Status.Profile != "deleted_studio_profile" {
+			t.Fatalf("Status.Profile = %q, want deleted_studio_profile", canvasCfg.Status.Profile)
+		}
+		if !strings.Contains(canvasCfg.Status.Error, "deleted_studio_profile") {
+			t.Fatalf("Status.Error = %q, want clear message naming deleted_studio_profile", canvasCfg.Status.Error)
+		}
+	})
+
+	t.Run("deleted llm.routes.image profile does not fall back to default", func(t *testing.T) {
+		stateDir := t.TempDir()
+		cacheDir := t.TempDir()
+
+		v := viper.New()
+		v.SetConfigType("yaml")
+		if err := v.ReadConfig(strings.NewReader(`
+file_state_dir: ` + stateDir + `
+file_cache_dir: ` + cacheDir + `
+llm:
+  provider: openai
+  api_key: valid-default-openai-key
+  model: gpt-5.4
+  routes:
+    image: deleted_route_profile
+`)); err != nil {
+			t.Fatalf("ReadConfig() error = %v", err)
+		}
+
+		regCfg := LoadImageToolsRegisterConfigFromReader(v)
+		if regCfg.Configured {
+			t.Fatalf("LoadImageToolsRegisterConfigFromReader() Configured = true, want false when llm.routes.image profile is missing: %+v", regCfg)
+		}
+		if regCfg.Profile != "deleted_route_profile" {
+			t.Fatalf("Profile = %q, want deleted_route_profile", regCfg.Profile)
+		}
+
+		canvasCfg := LoadCanvasImageConfig(v, stateDir, cacheDir, "", nil)
+		if canvasCfg.Status.Configured || canvasCfg.NewClient != nil {
+			t.Fatalf("LoadCanvasImageConfig() fell back to default provider: status=%+v", canvasCfg.Status)
+		}
+		if !strings.Contains(canvasCfg.Status.Error, "deleted_route_profile") {
+			t.Fatalf("Status.Error = %q, want clear message naming deleted_route_profile", canvasCfg.Status.Error)
+		}
+	})
+
+	t.Run("invalid llm.routes.image candidates policy does not fall back to default", func(t *testing.T) {
+		stateDir := t.TempDir()
+		cacheDir := t.TempDir()
+
+		v := viper.New()
+		v.SetConfigType("yaml")
+		if err := v.ReadConfig(strings.NewReader(`
+file_state_dir: ` + stateDir + `
+file_cache_dir: ` + cacheDir + `
+llm:
+  provider: openai
+  api_key: valid-default-openai-key
+  model: gpt-5.4
+  profiles:
+    painter:
+      provider: gemini
+      api_key: valid-gemini-key
+      model: imagen-4
+  routes:
+    image:
+      candidates:
+        - painter
+`)); err != nil {
+			t.Fatalf("ReadConfig() error = %v", err)
+		}
+
+		if regCfg := LoadImageToolsRegisterConfigFromReader(v); regCfg.Configured {
+			t.Fatalf("expected Configured=false on invalid llm.routes.image policy, got: %+v", regCfg)
+		}
+		canvasCfg := LoadCanvasImageConfig(v, stateDir, cacheDir, "", nil)
+		if canvasCfg.Status.Configured || canvasCfg.NewClient != nil || !strings.Contains(canvasCfg.Status.Error, "llm.routes.image") {
+			t.Fatalf("expected unconfigured CanvasConfig with route policy error, got: %+v", canvasCfg.Status)
+		}
+	})
 }
