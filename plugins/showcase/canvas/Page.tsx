@@ -1,6 +1,6 @@
 import { computed, host, locale, mount, Scroll, signal, Text, View } from "nsh";
 import { Collapsible, Slider, Switch, TextView, Toggle, ToggleGroup } from "nsh/base";
-import { Button, Card, Checkbox, Empty, Input, Progress, Tabs, playMedia, stopMedia, theme, token } from "morph/ui";
+import { Button, Card, Checkbox, Empty, Input, Progress, Select, Tabs, playMedia, stopMedia, theme, token } from "morph/ui";
 
 type Item = { id: string; title: string; done: boolean };
 type Row = Record<string, any>;
@@ -318,10 +318,12 @@ function Showcase() {
 
   const items = signal<Item[]>([]);
   const filter = signal("all");
+  const taskQuery = signal("");
   const draft = signal("");
   const uiKitOpen = signal(true);
   const compactTasks = signal(false);
   const previewScale = signal(60);
+  const previewTabStyle = signal<"line" | "segmented">("line");
 
   const category = signal("idea");
   const note = signal("");
@@ -359,9 +361,14 @@ function Showcase() {
 
   const completed = computed(() => items().filter((item) => item.done).length);
   const openCount = computed(() => items().length - completed());
-  const visible = computed(() =>
-    items().filter((item) => filter() === "all" || item.done === (filter() === "done")),
-  );
+  const visible = computed(() => {
+    const q = taskQuery().trim().toLowerCase();
+    return items().filter(
+      (item) =>
+        (filter() === "all" || item.done === (filter() === "done")) &&
+        (!q || item.title.toLowerCase().includes(q)),
+    );
+  });
   const consoleSessions = computed(() => sessions().filter(isOpenableConsoleSession));
 
   const appearanceSummary = computed(() => {
@@ -575,9 +582,9 @@ function Showcase() {
   }
 
   const filterTabs = computed(() => [
-    { id: "all", label: `${labels.all} (${items().length})` },
-    { id: "open", label: `${labels.open} (${openCount()})` },
-    { id: "done", label: `${labels.done} (${completed()})` },
+    { id: "all", label: labels.all, count: items().length },
+    { id: "open", label: labels.open, count: openCount() },
+    { id: "done", label: labels.done, count: completed() },
   ]);
 
   const armed = () => String(state().armed_mode || "none");
@@ -655,7 +662,24 @@ function Showcase() {
                 testID="showcase-add"
               />
             </View>
-            <Tabs items={filterTabs()} value={filter()} onChange={(id) => filter.set(id)} />
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <Tabs
+                variant={previewTabStyle()}
+                items={filterTabs()}
+                value={filter()}
+                onChange={(id) => filter.set(id)}
+                testID="showcase-filter"
+              />
+              <Input
+                type="search"
+                size="sm"
+                class="min-w-[180px] flex-1"
+                value={taskQuery()}
+                placeholder={tr("Filter tasks…", "筛选任务…")}
+                onChange={({ value }) => taskQuery.set(value)}
+                testID="showcase-task-search"
+              />
+            </View>
             <View class="rounded-(--radius-control) border border-line-faint overflow-hidden">
               <Each of={visible()} key={(row) => row.id}>
                 {(row, index) => (
@@ -695,10 +719,22 @@ function Showcase() {
                 <View class="gap-3 border-t border-line-faint pt-3" testID="showcase-uikit-body">
                   <Text class="text-(--text-xs) text-muted-foreground">
                     {tr(
-                      "Combines themed morph/ui controls (Card, Tabs, Input, Button, Checkbox, Progress, theme, token) with native nsh/base primitives (Switch, Slider, ToggleGroup, Collapsible, TextView).",
-                      "同时展示 morph/ui 主题组件（Card、Tabs、Input、Button、Checkbox、Progress、theme、token）与 nsh/base 原生组件（Switch、Slider、ToggleGroup、Collapsible、TextView）。",
+                      "Combines themed morph/ui controls (Card, Tabs, Select, Input, Button, Checkbox, Progress, theme, token) with native nsh/base primitives (Switch, Slider, ToggleGroup, Collapsible, TextView).",
+                      "同时展示 morph/ui 主题组件（Card、Tabs、Select、Input、Button、Checkbox、Progress、theme、token）与 nsh/base 原生组件（Switch、Slider、ToggleGroup、Collapsible、TextView）。",
                     )}
                   </Text>
+
+                  <Select
+                    size="sm"
+                    label={tr("Checklist filter Tabs style (morph/ui Select)", "清单筛选标签样式（morph/ui Select）")}
+                    items={[
+                      { value: "line", label: tr("Line (SagRule dipping hairline)", "下沉细线（默认 line）") },
+                      { value: "segmented", label: tr("Segmented (muted capsule)", "分段胶囊（segmented）") },
+                    ]}
+                    value={previewTabStyle()}
+                    onChange={(next) => previewTabStyle.set(next === "segmented" ? "segmented" : "line")}
+                    testID="showcase-tab-style"
+                  />
 
                   <NativeSwitch
                     label={tr("Compact task rows (nsh/base Switch)", "紧凑任务行距（nsh/base Switch）")}
@@ -821,12 +857,14 @@ function Showcase() {
               "通过 bash 同步执行且不消耗模型轮次；JSON Schema 会在执行前拦截非法参数。",
             )}
           >
-            <ChipChoices
+            <Select
+              size="sm"
               label={tr("Note category", "笔记分类")}
-              values={NOTE_CATEGORIES.map((id) => ({ id, label: id }))}
+              items={NOTE_CATEGORIES.map((id) => ({ value: id, label: id }))}
               value={category()}
               disabled={!!pending()}
               onChange={(id) => category.set(id)}
+              testID="showcase-note-category"
             />
             <View class="flex-row items-center gap-2">
               <Input

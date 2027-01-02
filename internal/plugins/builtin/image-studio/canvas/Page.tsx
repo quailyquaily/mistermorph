@@ -227,15 +227,17 @@ function ImageStudioCanvas() {
         <View class="flex-row flex-wrap items-center gap-3">
           <Tabs
             items={[
-              { id: "all", label: `${tr("All", "全部")} · ${items().length}` },
-              { id: "generate", label: `${tr("Generated", "生成")} · ${generatedCount()}` },
-              { id: "edit", label: `${tr("Edited", "改图")} · ${editedCount()}` },
+              { id: "all", label: tr("All", "全部"), count: items().length },
+              { id: "generate", label: tr("Generated", "生成"), count: generatedCount() },
+              { id: "edit", label: tr("Edited", "改图"), count: editedCount() },
             ]}
             value={filter()}
             onChange={(id) => filter.set(id as "all" | "generate" | "edit")}
             testID="image-studio-filter"
           />
           <Input
+            type="search"
+            size="sm"
             class="min-w-[200px] flex-1"
             value={query()}
             placeholder={tr("Search prompt, path, or model…", "搜索提示词、文件路径或模型…")}

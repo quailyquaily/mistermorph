@@ -1,7 +1,7 @@
 import type { JSX } from "nsh";
 import { batch, computed, host, locale, mount, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
-import { Button as Pressable, Input as BaseInput, Menu, MenuItem, Slider, Tooltip } from "nsh/base";
-import { Empty, token } from "morph/ui";
+import { Button as Pressable, Slider, Tooltip } from "nsh/base";
+import { Button, Empty, Input, Select, Tabs, token } from "morph/ui";
 
 type Sort = "cost" | "input" | "output" | "context";
 
@@ -535,172 +535,6 @@ function RequestFader(props: {
   );
 }
 
-/** Console's `SelectField` (`components/ui.tsx`), backed by `nsh/base` `Menu` + `MenuItem`. */
-function SelectField(props: {
-  items: { value: string; label: string }[];
-  value: string | null;
-  placeholder?: string;
-  accessibilityLabel?: string;
-  size?: "md" | "sm";
-  class?: string;
-  onChange: (value: string) => void;
-  testID: string;
-}) {
-  const open = signal(false);
-  const triggerWidth = signal(0);
-  const current = () => props.items.find((item) => item.value === props.value);
-  const height = () => (props.size === "md" ? "h-11" : "h-9.5");
-  return (
-    <View class={props.class ?? ""}>
-      <Menu
-        placement="bottom"
-        align="end"
-        offset={8}
-        onOpenChange={({ open: next }) => open.set(next)}
-        popupClass="max-h-80 min-w-55 rounded-(--radius-card) border border-line-faint bg-dialog py-2 shadow-md transition duration-120"
-        popupStyle={{ minWidth: Math.max(220, triggerWidth()) }}
-        popupStartingClass="opacity-0 -translate-y-1"
-        popupEndingClass="opacity-0"
-        trigger={
-          <View
-            testID={props.testID}
-            accessibilityLabel={props.accessibilityLabel || props.placeholder}
-            accessibilityValue={{ text: current()?.label ?? "" }}
-            onLayout={(event) => triggerWidth.set(event.bounds.size.width)}
-            class={`${height()} group flex-row items-center justify-between gap-2 rounded-(--radius-control) border bg-field pl-[12.8px] pr-2 transition-colors duration-180 ${
-              open() ? "border-ring" : "border-input"
-            }`}
-          >
-            <Text
-              class={`flex-1 line-clamp-1 text-sm text-(--text-sm) ${
-                current() ? "text-foreground" : "text-placeholder"
-              }`}
-            >
-              {current()?.label ?? props.placeholder ?? ""}
-            </Text>
-            <Text
-              accessibilityElementsHidden
-              class={`text-(--text-xs) text-muted-foreground opacity-55 transition duration-180 group-hover:opacity-100 ${
-                open() ? "rotate-180" : ""
-              }`}
-            >
-              ▾
-            </Text>
-          </View>
-        }
-      >
-        <Scroll class="shrink">
-          <Each of={props.items} key={(item) => item.value}>
-            {(item) => (
-              <MenuItem
-                checked={item().value === props.value}
-                indicator={<View />}
-                indicatorClass="hidden"
-                onSelect={() => props.onChange(item().value)}
-                testID={`${props.testID}-item-${item().value}`}
-                class="mx-2 rounded-(--radius-control) px-2 py-2.5 hover:bg-hover focus:bg-hover"
-              >
-                <Text class="text-sm text-(--text-sm) leading-(--leading-20) text-foreground">{item().label}</Text>
-              </MenuItem>
-            )}
-          </Each>
-        </Scroll>
-      </Menu>
-    </View>
-  );
-}
-
-/** Console's `TextField` (`components/ui.tsx`), matching `SelectField` height (`h-9.5` / `h-11`). */
-function SearchField(props: {
-  value: string;
-  placeholder: string;
-  clearLabel: string;
-  size?: "md" | "sm";
-  class?: string;
-  onChange: (value: string) => void;
-  testID: string;
-}) {
-  const focused = signal(false);
-  const height = () => (props.size === "md" ? "h-11" : "h-9.5");
-  return (
-    <View
-      class={`${height()} flex-row items-center gap-2 rounded-(--radius-control) border bg-field pl-3 pr-2 transition-colors duration-180 ${
-        focused() ? "border-ring" : "border-input"
-      } ${props.class ?? ""}`}
-    >
-      <Text accessibilityElementsHidden class="text-(--text-sm) text-muted-foreground">
-        ⌕
-      </Text>
-      <BaseInput
-        class="min-w-0 flex-1 self-stretch text-sm text-(--text-sm) text-foreground placeholder:text-placeholder caret-blue"
-        value={props.value}
-        placeholder={props.placeholder}
-        accessibilityLabel={props.placeholder}
-        testID={props.testID}
-        onFocus={() => focused.set(true)}
-        onBlur={() => focused.set(false)}
-        onChange={({ value }) => props.onChange(value)}
-      />
-      <If when={props.value.length > 0}>
-        <Pressable
-          accessibilityLabel={props.clearLabel}
-          testID={`${props.testID}-clear`}
-          onPress={() => props.onChange("")}
-          class="size-6 items-center justify-center rounded-full hover:bg-hover"
-        >
-          <Text class="text-(--text-xs) text-muted-foreground">✕</Text>
-        </Pressable>
-      </If>
-    </View>
-  );
-}
-
-/** Console's `Tabs narrow` strip for the list header (`components/ui.tsx`). */
-function SortTabs(props: {
-  items: { id: Sort; label: string }[];
-  value: Sort;
-  accessibilityLabel: string;
-  onChange: (id: Sort) => void;
-  testID: string;
-}) {
-  return (
-    <View
-      role="tablist"
-      accessibilityLabel={props.accessibilityLabel}
-      testID={props.testID}
-      class="flex-row items-center"
-    >
-      <Each of={props.items} key={(item) => item.id}>
-        {(item) => {
-          const active = () => props.value === item().id;
-          return (
-            <Pressable
-              role="tab"
-              selected={active()}
-              accessibilityLabel={item().label}
-              testID={`${props.testID}-${item().id}`}
-              onPress={() => props.onChange(item().id)}
-              class="group relative h-9 shrink-0 flex-row items-center justify-center rounded-(--radius-control) px-2.5 focus-visible:bg-hover"
-            >
-              <Text
-                class={`text-xs text-(--text-xs) font-medium transition-colors duration-120 ${
-                  active() ? "text-ink" : "text-muted-foreground group-hover:text-foreground"
-                }`}
-                style={{ numberOfLines: 1 }}
-              >
-                {item().label}
-              </Text>
-              <If when={active()}>
-                <View class="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-foreground/65" />
-              </If>
-            </Pressable>
-          );
-        }}
-      </Each>
-    </View>
-  );
-}
-
 /** Console's `ObserveSection variant="boxed"` (`components/observe/parts.tsx`). */
 function BoxedSection(props: {
   padding?: number;
@@ -1214,17 +1048,14 @@ function ModelsCanvas() {
         >
           {t("title")}
         </Text>
-        <Pressable
+        <Button
+          variant="plain"
+          size="sm"
+          label={refreshing() ? t("refreshing") : t("refresh")}
           disabled={refreshing()}
           onPress={triggerRefresh}
-          accessibilityLabel={refreshing() ? t("refreshing") : t("refresh")}
           testID="models-refresh"
-          class="h-8 flex-row items-center justify-center rounded-(--radius-control) px-2.5 hover:bg-hover active:bg-press disabled:opacity-50"
-        >
-          <Text class="text-xs text-(--text-xs) font-medium text-subtle">
-            {refreshing() ? t("refreshing") : t("refresh")}
-          </Text>
-        </Pressable>
+        />
       </View>
 
       <Scroll class="flex-1">
@@ -1259,7 +1090,7 @@ function ModelsCanvas() {
             <View class="flex-row flex-wrap items-end gap-x-6 gap-y-3" testID="models-request">
               <View class={`gap-2 ${wide() ? CONTROL_COLUMN : "w-full"}`}>
                 <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("request")}</Text>
-                <SelectField
+                <Select
                   accessibilityLabel={t("request")}
                   placeholder={t("preset_custom")}
                   items={REQUEST_PRESETS.map((item) => ({ value: item.id, label: t(`preset_${item.id}`) }))}
@@ -1301,7 +1132,7 @@ function ModelsCanvas() {
             {/* Generations dropdown + Search + Provider legend pills */}
             <View class="gap-3" testID="models-filter">
               <View class="flex-row flex-wrap items-center gap-x-6 gap-y-3">
-                <SelectField
+                <Select
                   placeholder={t("scope")}
                   accessibilityLabel={t("scope")}
                   items={[
@@ -1321,11 +1152,12 @@ function ModelsCanvas() {
                   class={wide() ? CONTROL_COLUMN : "min-w-0 grow shrink basis-[200px]"}
                   testID="models-scope"
                 />
-                <SearchField
+                <Input
+                  type="search"
                   size={controlSize()}
                   class="min-w-0 grow shrink basis-[200px]"
                   value={query()}
-                  onChange={(value) => query.set(value)}
+                  onChange={({ value }) => query.set(value)}
                   placeholder={t("search")}
                   clearLabel={t("clear")}
                   testID="models-search"
@@ -1396,11 +1228,12 @@ function ModelsCanvas() {
                       ? t("count", { count: total() })
                       : t("count_of", { count: library().rows.length, total: total() })}
                   </Text>
-                  <SortTabs
+                  <Tabs
+                    narrow
                     accessibilityLabel={t("sort")}
                     items={sortItems()}
                     value={sort()}
-                    onChange={(id) => sort.set(id)}
+                    onChange={(id) => sort.set(id as Sort)}
                     testID="models-sort"
                   />
                 </View>

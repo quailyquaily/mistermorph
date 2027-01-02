@@ -834,10 +834,11 @@ See the [type declarations](../assets/schema/morph-plugin-ui.d.ts), the [starter
 
 | Export | Main props |
 | --- | --- |
-| `Button` | `label`, `onPress`, `disabled`, `variant` (primary, outlined, plain or danger) |
-| `Input` | `value`, `placeholder`, `onChange={({ value }) => …}`, `onSubmit`, `readonly`, `maxLength` |
-| `Card` | `children` and optional layout classes |
-| `Tabs` | `items` with `id` and `label`, selected `value`, `onChange(id)` |
+| `Button` | `label`, `onPress`, `disabled`, `variant` (`primary`, `outlined`, `plain` or `danger`), `size` (`md` or `sm`), `pill` |
+| `Input` | `value`, `placeholder`, `onChange={({ value }) => …}`, `onSubmit`, `type` (`text` or `search`), `size` (`md` or `sm`), `pill`, `clearable`, `clearLabel`, `onClear`, `label`, `hint`, `error`, `invalid`, `disabled`, `readonly`, `maxLength`, `multiline`, `rows` |
+| `Select` | `items` (`{ value, label, description?, disabled? }[]`), `value`, `onChange(value)`, `label`, `accessibilityLabel`, `placeholder`, `disabled`, `size` (`md`, `sm` or `xs`) |
+| `Card` | `children`, `style`, `onPress` and optional layout classes |
+| `Tabs` | `items` (`{ id, label, count?, disabled?, testID? }[]`), selected `value`, `onChange(id)`, `variant` (`line` default or `segmented`), `narrow`, `accessibilityLabel` |
 | `Checkbox` | `label`, `checked`, `disabled`, `onChange(checked)` |
 | `Progress` | `value` from 0 to 1 |
 | `Empty` | `title` |

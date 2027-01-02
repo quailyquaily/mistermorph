@@ -52,6 +52,7 @@ fn compile(source: &str) -> Result<String, String> {
             "Button"
                 | "Card"
                 | "Input"
+                | "Select"
                 | "Tabs"
                 | "Checkbox"
                 | "Progress"
@@ -91,15 +92,23 @@ mod tests {
         let js = compile(
             r#"
             // 页面
-            import { Card as Panel } from "morph/ui";
-            import { Button, token } from 'morph/ui';
+            import { Card as Panel, Select } from "morph/ui";
+            import { Button, Input, Tabs, token } from 'morph/ui';
             import { mount } from "nsh";
-            mount(() => <Panel><Button label="Add" onPress={() => token("primary")} /></Panel>);
+            mount(() => (
+              <Panel>
+                <Select items={[{ value: "a", label: "A" }]} value="a" onChange={() => {}} />
+                <Input type="search" value="" onChange={() => {}} />
+                <Tabs items={[{ id: "a", label: "A" }]} value="a" onChange={() => {}} />
+                <Button size="sm" pill label="Add" onPress={() => token("primary")} />
+              </Panel>
+            ));
         "#,
         )
         .unwrap();
         assert!(!js.contains("morph/ui"));
         assert!(js.contains("Panel = __morphUI.Card"));
+        assert!(js.contains("Select = __morphUI.Select"));
         assert!(
             !compile("import { mount } from 'nsh';")
                 .unwrap()
@@ -110,15 +119,68 @@ mod tests {
     }
 
     #[test]
-    fn compiles_showcase_canvas_page() {
-        for source in [
-            include_str!("../../../plugins/showcase/canvas/Page.tsx"),
-            include_str!("../../../assets/schema/morph-plugin-ui.example.tsx"),
+    fn compiles_native_canvas_pages_and_matches_precompiled_bundles() {
+        for (name, source, expected) in [
+            (
+                "showcase",
+                include_str!("../../../plugins/showcase/canvas/Page.tsx"),
+                &["__morphUI.Select", "__morphUI.Input", "__morphUI.Tabs", "__morphUI.theme", "__morphUI.token"][..],
+            ),
+            (
+                "ui.example",
+                include_str!("../../../assets/schema/morph-plugin-ui.example.tsx"),
+                &["__morphUI.Select", "__morphUI.Input", "__morphUI.Tabs", "__morphUI.theme", "__morphUI.token"][..],
+            ),
+            (
+                "models",
+                include_str!("../../../internal/plugins/builtin/models/canvas/Page.tsx"),
+                &["__morphUI.Select", "__morphUI.Input", "__morphUI.Tabs", "__morphUI.Button", "__morphUI.token"][..],
+            ),
+            (
+                "image-studio",
+                include_str!("../../../internal/plugins/builtin/image-studio/canvas/Page.tsx"),
+                &["__morphUI.Button", "__morphUI.Card", "__morphUI.Input", "__morphUI.Tabs"][..],
+            ),
         ] {
-            let js = compile(source).unwrap();
-            assert!(!js.contains("from \"morph/ui\"") && !js.contains("from 'morph/ui'"));
-            assert!(js.contains("__morphUI.theme"));
-            assert!(js.contains("__morphUI.token"));
+            let js = compile(source).unwrap_or_else(|e| panic!("{name} failed to compile: {e}"));
+            assert!(
+                !js.contains("from \"morph/ui\"") && !js.contains("from 'morph/ui'"),
+                "{name} still references morph/ui"
+            );
+            for symbol in expected {
+                assert!(js.contains(symbol), "{name} missing {symbol}");
+            }
+            if name == "models" {
+                for ch in ['⌕', '✕', '▾'] {
+                    assert!(!source.contains(ch), "models source still contains {ch}");
+                }
+            }
+        }
+
+        for (name, source, bundle) in [
+            (
+                "models",
+                include_str!("../../../internal/plugins/builtin/models/canvas/Page.tsx"),
+                include_str!("../../../internal/plugins/builtin/models/canvas/Page.tsx.js"),
+            ),
+            (
+                "image-studio",
+                include_str!("../../../internal/plugins/builtin/image-studio/canvas/Page.tsx"),
+                include_str!("../../../internal/plugins/builtin/image-studio/canvas/Page.tsx.js"),
+            ),
+        ] {
+            let (header, body) = bundle
+                .split_once('\n')
+                .unwrap_or_else(|| panic!("{name} bundle missing header line"));
+            assert!(
+                header.starts_with("// precompiled:0.10.1:"),
+                "{name} unexpected header: {header}"
+            );
+            let compiled = compile(source).unwrap();
+            assert_eq!(
+                body, compiled,
+                "{name} precompiled Page.tsx.js is out of date with compiler output"
+            );
         }
     }
 }
