@@ -871,7 +871,7 @@ test("pressing a Context compacted notice opens its checkpoint Markdown in the d
   ).toEqual(["code:read_file", "path:agent/engine.go", "id:89ce6c8c", "url:https://docs.example.com/spec"]);
 
   const compactWithCheckpoint = task("t_compact_1", {
-    task: "/ctx compact",
+    task: "/compact",
     status: "done",
     finished_at: NOW,
     result: {
@@ -897,7 +897,7 @@ test("pressing a Context compacted notice opens its checkpoint Markdown in the d
     },
   });
   const compactLegacy = task("t_compact_old", {
-    task: "/ctx compact",
+    task: "/compact",
     status: "done",
     finished_at: NOW,
     result: { final: { output: "Context compacted." } },

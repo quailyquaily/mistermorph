@@ -349,7 +349,7 @@ test("another page: the field is gone with the chat", async () => {
 /* ---------- what Escape is for first ---------- */
 
 test("suggestions: Escape closes them, the next one stops", async () => {
-  const { app, rt } = await openRunning();
+  const { app, rt } = await openRunning({ api: { "GET /commands": { body: { items: [{ value: "/compact" }] } } } });
   await app.type(INPUT, "/");
   await app.waitFor("id:chat-composer-suggestions");
   await escape(app);
