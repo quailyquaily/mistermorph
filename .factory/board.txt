@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
 3 at your gates | 6 with the agent | 401 done | 123 sent back
-Drawn Jan 2, 21:01 | https://github.com/quailyquaily/mistermorph
+Drawn Jan 2, 21:02 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
@@ -11,11 +11,11 @@ NEW (6)                                     avg stay 1h
                  standalone generate/edit workflows
     FT424    1h  Allow attachment-only sends in AI composer and leave file-only
                  incoming shares blank
-    FT425   49m  Extend mobile standalone plugin Canvas full-height behind
+    FT425   50m  Extend mobile standalone plugin Canvas full-height behind
                  floating bottom nav with bottom inset clearance
-    FT426   41m  Upgrade morph/ui controls to match Console UI (Input, Select,
+    FT426   43m  Upgrade morph/ui controls to match Console UI (Input, Select,
                  SagRule Tabs, Button) and adopt across native plugins
-    FT427   36m  Simplify MobileBottomNav to fixed icon-only capsule and remove
+    FT427   37m  Simplify MobileBottomNav to fixed icon-only capsule and remove
                  scroll-driven resize animation
     FT428    1m  Implement real Muse Code (`muse usage --json`) quota reader,
                  post-run refresh, and plain-text quota notes
@@ -30,7 +30,7 @@ READY (3) [!]                               avg stay 3h
   * FT421    2h  Restore Mixin encrypted-only policy and guide plain senders
                  with APP_CARD
                  > Check, then ship
-  * FT422   55m  Add missing full-bleed plugin logos, fix circular/cut-corner
+  * FT422   57m  Add missing full-bleed plugin logos, fix circular/cut-corner
                  logos, and tighten verbose plugin config copy
                  > Check, then ship
 
