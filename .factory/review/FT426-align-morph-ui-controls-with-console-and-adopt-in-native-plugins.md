@@ -1,3 +1,7 @@
+---
+branch: factory/FT426-align-morph-ui-controls-with-console-and-adopt-in-native-plugins
+round: 1
+---
 # Upgrade morph/ui controls to match Console UI (Input, Select, SagRule Tabs, Button) and adopt across native plugins
 
 ## factory · 2027-01-02 20:17
@@ -47,3 +51,20 @@ Built-in and installable native TSX Canvas plugins (`models`, `image-studio`, `s
 - `morph/ui` provides Console-authentic `Input` (including pill search with vector icons), `Select`, `Tabs` (with `SagRule` dipping baseline), `Button`, and `Card`.
 - `models`, `image-studio`, and `showcase` use `morph/ui` directly, with no hand-rolled Unicode `⌕`/`▾`/`✕` inputs/dropdowns or flat-bar tab substitutes in `models`.
 - `cargo test` in `cmd/morph-plugin-compiler`, `factory.toml` `test` (`gofmt`, `go vet ./...`, `go test ./...`), `nsh check`, and `web/console-nsh/scripts/test.sh` all pass.
+
+## factory · plan · 2027-01-02 23:33
+Behaviour: existing plugin pages keep working with old props; new Input search mode shows a magnifier and a clear button (clear calls onChange("") and onClear when given); Select opens a menu (or a bottom sheet on android/ios) and choosing calls onChange and closes; Tabs line variant shows the sag hairline under the active tab and switches on press; segmented variant unchanged from today.
+Design: morph/ui stays the single include_str!'d module in ui.tsx; main.rs allowlist is the export contract and morph-plugin-ui.d.ts mirrors it. Icons are drawn as nsh <Canvas> vector paths tinted with token() colors because Console's ICONS image assets do not exist in plugin scope. SagRule ports the profile/measurement from web/console-nsh/components/motion/Sag.tsx and ui.tsx Tabs (onLayout boxes, center=x+w/2, half=max(16,0.7*min(w,64)), DEPTH=3 from Console actuals, not the item's 4.5). No new host methods.
+Scope: cmd/morph-plugin-compiler/{src/ui.tsx,src/main.rs}, assets/schema/morph-plugin-ui.d.ts, assets/schema/morph-plugin-ui.example.tsx, docs/plugins.md (morph/ui section), models + image-studio Page.tsx/Page.tsx.js, plugins/showcase/canvas/Page.tsx, Rust + Go parity tests. Out: web/console-nsh Console files (reference only), host APIs, other plugins.
+Decisions: Tabs defaults to variant="line" with segmented opt-in; Input focus uses focusWithinStyle (borderColor token("ring")) plus a focused signal flipping border-input to border-ring; Select mobile sheet uses Sheet from nsh/base when platform.os is android/ios (nsh core exports no Sheet); Input clear testID is `${testID}-clear`.
+Checking: cargo test in cmd/morph-plugin-compiler; gofmt clean + go vet ./... + go test ./...; byte-parity recompile of both precompiled bundles; nsh check in web/console-nsh. Full web/console-nsh/scripts/test.sh skipped (no Console app files changed). Live browser eyeball not done (headless).
+
+## factory · 2027-01-02 23:33
+Built on factory/FT426-align-morph-ui-controls-with-console-and-adopt-in-native-plugins at ac695cf9b (one commit: feat(plugins): align morph/ui controls with Console UI and adopt in native plugins).
+morph/ui Input gained size/type/pill/clearable/clearLabel/onClear/label/hint/error/invalid/disabled/multiline/rows, superellipse corners for non-pill, rounded-full for pill search, and vector <Canvas> magnifier (15pt) and clear (16pt) icons; clear emits onChange({value:""}) plus onClear and testID `${testID}-clear`. New Select export (main.rs allowlist + morph-plugin-ui.d.ts): Console trigger (bg-field, border ring when open, chevron rotating 180 degrees), Menu dropdown at minWidth max(220,triggerWidth) with hidden check indicator, and a bottom Sheet on android/ios via nsh/base Sheet + platform. Tabs gained variant="line" (default) porting Console's SagRule ((1-u^2)^2 profile, DEPTH=3, animated glide, Scroll only on overflow, narrow auto below 380pt, count badge) and variant="segmented" keeping the old box. Button/Card gained superellipse continuous corners; Button gained size and pill. models deleted its hand-rolled SelectField/SearchField/SortTabs (no Unicode glyphs left) and uses Select/Input type="search"/Tabs narrow with testIDs models-presets, models-scope, models-search, models-search-clear, models-sort preserved; image-studio adopted line Tabs with counts and search Input; showcase and morph-plugin-ui.example demonstrate Select, search Input and line Tabs. Both precompiled Page.tsx.js bundles regenerated (sha256 headers verified, bodies byte-identical to a fresh compiler run by manager).
+Decisions: as in plan (<Canvas> vector icons from the exact Phosphor svg coordinates because Console ICONS assets unavailable in plugin scope; Sheet from nsh/base since nsh core exports none; focusWithinStyle + focused-signal fallback).
+Installs: none.
+Tests: coder ran cargo test PASS (2/2), gofmt clean, bundle byte-parity PASS, nsh check PASS, go vet PASS, full go test ./... PASS (one unrelated pluginchannel timing flake under parallel load, clean on rerun). Manager re-ran gofmt clean, compiler byte-parity PASS on both bundles, go vet ./... PASS, go test ./internal/plugins/ ./cmd/... PASS.
+Not checked: live visual eyeball in a browser/device (verified via compiler tests, nsh check and headless tests); full web/console-nsh/scripts/test.sh skipped because no shared Console app files changed.
+Written outside dir: none in /tmp (before/after diff empty); coder's own log under ~/.gemini (not factory output).
+
