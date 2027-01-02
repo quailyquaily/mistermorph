@@ -55,3 +55,12 @@ Decisions: caption removed entirely; bare?:boolean on CapsuleNavSlot; pre-existi
 Installs: none.
 Tests: nsh check passed; web/console-nsh/scripts/test.sh passed (277 files, 0 failed); factory test gofmt+go vet+go test ./... passed (coder run 3m8s; manager re-verified gofmt+go vet). Removed-symbol grep = 0 hits.
 Not checked: live visual inspection on physical phone / keyboard resize on device / live screen reader; verified via headless nsh + Chrome suites. UI changed and was not looked at on a device.
+
+## factory · review · 2027-01-03 00:24
+head: 2294b8223c0c4b0e2715f7815e1a1f5e1464ddc2
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/frame/mobileBar.tsx:114: capsule nominal height is 58pt but outer frame is 59pt with 0.5pt borders top/bottom; matches baseline compact mode and tests assert 59pt, docs could distinguish the two sizes.
+- Second commit only fixes stale slash-command test stubs against base /compact and /commands interfaces; no production behaviour change. Old scroll-resize symbols have no remaining hits; never paths unchanged.
+- Tests in review: factory test (gofmt + go vet + go test ./...) passed (with GOTOOLCHAIN=auto selecting Go 1.27.5); nsh check passed; web/console-nsh/scripts/test.sh passed 277 files, 0 failed (208s; 6 files that failed first pass passed on rerun in-script); git diff --check passed. Worktree clean, HEAD unchanged.
+- Not checked: live visual inspection on a physical phone (same as build).
