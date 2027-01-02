@@ -204,9 +204,11 @@ func TestRuntimeAPIRejectsBadSubmissions(t *testing.T) {
 		req  daemonruntime.SubmitTaskRequest
 		want string
 	}{
-		"unknown topic":  {daemonruntime.SubmitTaskRequest{Task: "hi", TopicID: "missing"}, "topic not found"},
-		"attached files": {daemonruntime.SubmitTaskRequest{Task: "hi", FileReferences: []daemonruntime.FileReference{{}}}, "attached files"},
-		"bad timeout":    {daemonruntime.SubmitTaskRequest{Task: "hi", Timeout: "soon"}, "invalid timeout"},
+		"missing task":                {daemonruntime.SubmitTaskRequest{Task: "   "}, "missing task"},
+		"unknown topic":               {daemonruntime.SubmitTaskRequest{Task: "hi", TopicID: "missing"}, "topic not found"},
+		"attached files":              {daemonruntime.SubmitTaskRequest{Task: "hi", FileReferences: []daemonruntime.FileReference{{}}}, "attached files"},
+		"attached files without task": {daemonruntime.SubmitTaskRequest{Task: "", FileReferences: []daemonruntime.FileReference{{DirName: "file_cache_dir", Path: "shot.png"}}}, "attached files"},
+		"bad timeout":                 {daemonruntime.SubmitTaskRequest{Task: "hi", Timeout: "soon"}, "invalid timeout"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			status, raw := runtimeAPIRequest(t, srv, http.MethodPost, "/tasks", tc.req)

@@ -440,6 +440,77 @@ func TestTasksRouteSubmitReturnsTopicID(t *testing.T) {
 	}
 }
 
+func TestTasksRouteSubmitEmptyTaskRequiresFileReferences(t *testing.T) {
+	var submitted []SubmitTaskRequest
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, RoutesOptions{
+		Mode:      "console",
+		AuthToken: "token",
+		TaskTopic: TaskTopicRoutes{
+			Submit: func(_ context.Context, req SubmitTaskRequest) (SubmitTaskResponse, error) {
+				submitted = append(submitted, req)
+				return SubmitTaskResponse{ID: "task_att", Status: TaskQueued, TopicID: "topic_att"}, nil
+			},
+			Replace: func(_ context.Context, req ReplaceTaskRequest) (ReplaceTaskResponse, error) {
+				t.Fatalf("Replace called unexpectedly: %+v", req)
+				return ReplaceTaskResponse{}, nil
+			},
+		},
+	})
+
+	for _, tc := range []struct {
+		name     string
+		path     string
+		body     string
+		wantCode int
+	}{
+		{
+			name:     "empty task without files",
+			path:     "/tasks",
+			body:     `{"task":"   "}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "empty task with empty file_references",
+			path:     "/tasks",
+			body:     `{"task":"","file_references":[]}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "empty task with file_references",
+			path:     "/tasks",
+			body:     `{"task":"   ","file_references":[{"dir_name":"file_cache_dir","path":"shot.png"}]}`,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:     "replace endpoint still requires non-empty task",
+			path:     "/tasks/task_1/replace",
+			body:     `{"task":"   ","topic_id":"topic_att"}`,
+			wantCode: http.StatusBadRequest,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d (%s)", rec.Code, tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+
+	if len(submitted) != 1 {
+		t.Fatalf("len(submitted) = %d, want 1", len(submitted))
+	}
+	if submitted[0].Task != "" {
+		t.Fatalf("submitted[0].Task = %q, want empty string", submitted[0].Task)
+	}
+	if len(submitted[0].FileReferences) != 1 || submitted[0].FileReferences[0] != (FileReference{DirName: "file_cache_dir", Path: "shot.png"}) {
+		t.Fatalf("submitted[0].FileReferences = %#v", submitted[0].FileReferences)
+	}
+}
+
 func TestStopRoutesCallStopHandler(t *testing.T) {
 	var calls []StopTaskRequest
 	mux := http.NewServeMux()

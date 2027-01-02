@@ -608,7 +608,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		return preparedRuntimeRun{}, fmt.Errorf("task runtime is nil")
 	}
 	task := strings.TrimSpace(req.Task)
-	if task == "" {
+	hasDirectContent := runRequestHasDirectTurnContent(req)
+	if task == "" && !hasDirectContent && req.PromptAugment == nil {
 		return preparedRuntimeRun{}, fmt.Errorf("empty task")
 	}
 	routePurpose := strings.ToLower(strings.TrimSpace(req.RoutePurpose))
@@ -617,7 +618,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		task = thinkTask
 		routePurpose = llmutil.RoutePurposeThink
 		reasoningEffort = llmutil.ReasoningEffortXHigh
-		if task == "" {
+		if task == "" && !hasDirectContent && req.PromptAugment == nil {
 			return preparedRuntimeRun{}, fmt.Errorf("empty task")
 		}
 	}
@@ -960,6 +961,9 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	if req.PromptAugment != nil {
 		req.PromptAugment(&promptSpec, reg)
+	}
+	if task == "" && !hasDirectContent && !promptBlocksHaveFileReferences(promptSpec.Blocks) {
+		return preparedRuntimeRun{}, fmt.Errorf("empty task")
 	}
 	if imageRetained {
 		rt.appendImageSessionBlock(ctx, logger, req.ImageToolScope, &promptSpec)
@@ -1615,6 +1619,45 @@ func cloneMeta(meta map[string]any) map[string]any {
 		return nil
 	}
 	return out
+}
+
+func runRequestHasDirectTurnContent(req RunRequest) bool {
+	return messageHasNonTextParts(req.CurrentMessage) || notesHaveFileReferences(req.AfterHistoryNotes)
+}
+
+func messageHasNonTextParts(msg *llm.Message) bool {
+	if msg == nil {
+		return false
+	}
+	for _, part := range msg.Parts {
+		if strings.TrimSpace(part.Type) != "" && part.Type != llm.PartTypeText {
+			return true
+		}
+	}
+	return false
+}
+
+func isTaskFileReferencesPromptNote(content string) bool {
+	trimmed := strings.TrimSpace(content)
+	return strings.HasPrefix(trimmed, "## Task File References\n") && strings.Contains(trimmed, `"file_references"`)
+}
+
+func notesHaveFileReferences(notes []string) bool {
+	for _, note := range notes {
+		if isTaskFileReferencesPromptNote(note) {
+			return true
+		}
+	}
+	return false
+}
+
+func promptBlocksHaveFileReferences(blocks []agent.PromptBlock) bool {
+	for _, block := range blocks {
+		if isTaskFileReferencesPromptNote(block.Content) {
+			return true
+		}
+	}
+	return false
 }
 
 func imageToolRegistrationTask(task string, current *llm.Message) string {

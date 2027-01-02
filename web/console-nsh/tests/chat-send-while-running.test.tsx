@@ -192,8 +192,9 @@ test("a message being sent keeps Send busy until the runtime answers; a refused 
   expect(stops(calls)).toBe(0);
 });
 
-test("with only files in the draft Send stays as it is without a running task: shown, not Stop, and not sending", async () => {
+test("with only files in the draft Send stays as it is without a running task: shown, not Stop, blocked until ready, then sending", async () => {
   const posts: any[] = [];
+  let failUpload = true;
   const running = task("t1", "Write a report", { status: "running" });
   const { app, calls } = await openConsole({
     location: CHAT,
@@ -203,18 +204,29 @@ test("with only files in the draft Send stays as it is without a running task: s
       "GET /proxy:/tasks/t1": { body: running },
       "POST /proxy:/tasks": (request: ApiRequest) => {
         posts.push(request.json);
-        return { body: { id: "s1", status: "running", topic_id: "topic-1", steer_target_task_id: "t1" } };
+        return { body: { id: "s1", status: "queued", topic_id: "topic-1" } };
       },
-      "GET /proxy:/tasks/s1": { body: task("s1", "see the notes", { status: "running", steer_target_task_id: "t1" }) },
+      "GET /proxy:/tasks/s1": {
+        body: task("s1", "", {
+          status: "queued",
+          file_references: [{ dir_name: "workspace_dir", path: "notes.txt" }],
+        }),
+      },
     },
     host: {
       "morph.file.pick": () => [{ id: "p1", name: "notes.txt", size: 10, type: "text/plain", preview: "" }],
-      "morph.file.upload": () => ({
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        body: JSON.stringify({ files: [{ name: "notes.txt", dir_name: "workspace_dir", path: "notes.txt" }] }),
-      }),
+      "morph.file.upload": () => {
+        if (failUpload) {
+          failUpload = false;
+          return { ok: false, status: 500, statusText: "Internal Server Error", body: JSON.stringify({ error: "disk full" }) };
+        }
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          body: JSON.stringify({ files: [{ name: "notes.txt", dir_name: "workspace_dir", path: "notes.txt" }] }),
+        };
+      },
       "morph.file.release": null,
     },
   });
@@ -222,21 +234,22 @@ test("with only files in the draft Send stays as it is without a running task: s
   await app.waitFor("id:chat-composer-beam");
   await app.press("id:chat-composer-add");
   await app.press("Upload Files");
-  await app.waitFor("label:Preview file: notes.txt");
-  // A file alone is not a message (as with no task running): Send is shown, and cannot send.
-  await sleep(300);
+  await app.waitUntil(() => app.texts().some((text) => text.startsWith("disk full")));
+  // A failed upload holds Send back (never Stop), and Enter sends nothing.
   expect(app.count(SEND_LABEL)).toBe(1);
   expect(app.count("label:Stop Task")).toBe(0);
   expect(app.enabled(SEND)).toBe(false);
-  expect(sendLook(app)).toBe("ready");
+  expect(sendLook(app)).toBe("empty");
   await app.submit(INPUT);
   expect(posts.length).toBe(0);
-  // With words, the file goes with them.
-  await app.type(INPUT, "see the notes");
-  await app.waitUntil(() => app.enabled(SEND));
+  // Once the file is ready, it sends on its own without words and without stopping the running task.
+  await app.press("role:button[Retry upload]");
+  await app.waitUntil(() => !app.texts().some((text) => text.startsWith("disk full")) && app.enabled(SEND));
+  expect(app.count("label:Stop Task")).toBe(0);
+  expect(sendLook(app)).toBe("ready");
   await app.press(SEND);
   await app.waitUntil(() => posts.length === 1);
-  expect(posts[0].task).toBe("see the notes");
+  expect(posts[0].task).toBe("");
   expect(JSON.stringify(posts[0])).toContain("notes.txt");
   expect(stops(calls)).toBe(0);
 });

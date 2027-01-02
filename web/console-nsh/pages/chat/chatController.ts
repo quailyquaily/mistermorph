@@ -624,6 +624,7 @@ export function createChatController() {
   const composerFiles = signal<ComposerFileItem[]>([]);
   const composerUploading = computed(() => composerFiles().some((item) => item.status === "uploading"));
   const composerFilesPending = computed(() => composerFiles().some((item) => item.status !== "ready"));
+  const composerHasReadyAttachment = computed(() => composerFiles().some((item) => item.status === "ready") && !composerFilesPending());
   // The file preview dialog (components/chat/filePreview.ts): the composer's attachments preview
   // from the device first, sent files from the agent, and files the agent sent (`received`) from
   // the console's attachment route, saying why one cannot show.
@@ -750,7 +751,7 @@ export function createChatController() {
     }
     return null;
   });
-  const composerHasInput = computed(() => String(taskInput() || "").trim() !== "");
+  const composerHasInput = computed(() => String(taskInput() || "").trim() !== "" || (!messageEdit() && composerHasReadyAttachment()));
   // A reply under way changes nothing about Send: a message sent meanwhile goes to the runtime as
   // any other, which steers the running task with it (or starts the next one once that finished).
   // The frame shows the reply runs (its border beam); Send stays Send.
@@ -2435,8 +2436,7 @@ export function createChatController() {
    *
    * The words: an empty draft becomes them; a draft that has text keeps it and gets them after
    * it, on a line of their own. They are text whatever they hold: a link is not fetched,
-   * previewed or checked. Only a share without words gets the default ones, and only in an
-   * empty draft.
+   * previewed or checked. A share without words leaves the draft as it is.
    *
    * What the host keeps of the share: its files stay there until each is sent or removed
    * (`PickedFile.shared`), and a caption with them, so a restart of the app before Send brings
@@ -2455,12 +2455,12 @@ export function createChatController() {
     } else {
       syncMobileTopicView({ preferChat: true });
     }
-    // The destination's own draft comes back first: a file-only share gets words only where none wait.
+    // The destination's own draft comes back first: shared words join it, and a file-only share leaves it as it is.
     await Promise.resolve();
     if (!viewActive) return;
     const words = shareText(share);
     const draft = String(untracked(taskInput) || "");
-    if (!draft.trim()) setTaskInput(words || t("chat_share_default_message"));
+    if (!draft.trim() && words) setTaskInput(words);
     else if (words) setTaskInput(`${draft}${draft.endsWith("\n") ? "" : "\n"}${words}`);
     if (share.files.length === 0) {
       discardShare(share);
@@ -5044,7 +5044,8 @@ export function createChatController() {
     }
     const draftText = direct ? String(options.text) : String(untracked(taskInput) || "");
     const task = draftText.trim();
-    if (!task || untracked(sending) || (!direct && untracked(composerFilesPending))) return false;
+    const hasReadyAttachment = !direct && untracked(composerHasReadyAttachment);
+    if ((!task && !hasReadyAttachment) || untracked(sending) || (!direct && untracked(composerFilesPending))) return false;
     // Images the model cannot take would fail the task (or not be shown): the draft stays to fix.
     const imageLimit = direct || untracked(messageEdit) ? "" : draftImageLimitMessage(untracked(composerFiles), (key, values) => t(key, values));
     if (imageLimit) {
@@ -5073,6 +5074,7 @@ export function createChatController() {
       topicID: targetTopicID,
       workspaceDir: usesTopics ? pendingWorkspace : "",
     }) as { requestBody: Record<string, any>; submittedFiles: any[]; fileReferences: any[] };
+    if (!task && fileReferences.length === 0) return false;
     // Marks a task the chat watches, so the agent may ask its questions here.
     requestBody.trigger = CONSOLE_CHAT_TRIGGER;
     if (selectedCoder) {

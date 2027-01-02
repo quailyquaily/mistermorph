@@ -87,7 +87,7 @@ func (r *consoleLocalRuntime) submitTaskViaBusWithOptions(ctx context.Context, g
 			avatar = topic.Avatar
 		}
 		if cardTitle == "" {
-			cardTitle = seedConsoleTopicTitle(task, topicTitle)
+			cardTitle = seedConsoleTopicTitleFromFiles(task, topicTitle, fileReferences)
 		}
 		display := ownertools.DisplayPath(job.WorkspaceDir, workspace.HostHomeDir())
 		if cardErr := r.writeSoloThreadCard(daemonruntime.SoloThread{
@@ -214,9 +214,11 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 		validatedWorkspaceDir = dir
 	}
 	// A new topic is named after its first task; so is an existing one still without a title,
-	// such as one made empty with POST /topics. maybeRefreshTopicTitle leaves named topics alone.
+	// such as one made empty with POST /topics, or one whose prior turns were attachment-only and
+	// still hold their file-seeded title. maybeRefreshTopicTitle leaves named topics alone.
 	// Direct-coder topics keep their seed title without calling an outer LLM.
-	autoRenameTopic := directCoderBackend == "" && explicitTopicTitle == "" && (topicID == "" || r.topicAwaitsTitle(topicID))
+	autoRenameTopic := directCoderBackend == "" && explicitTopicTitle == "" &&
+		(topicID == "" || r.topicAwaitsTitle(topicID) || r.topicHasUnrefreshedFileSeedTitle(topicID, ""))
 	topicTitle = explicitTopicTitle
 	resolvedWorkspaceDir := ""
 	createdTopic := false
@@ -229,7 +231,7 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 		resolvedWorkspaceDir = dir
 	}
 	if topicID == "" {
-		topicTitle = seedConsoleTopicTitle(task, explicitTopicTitle)
+		topicTitle = seedConsoleTopicTitleFromFiles(task, explicitTopicTitle, fileReferences)
 		if directCoderBackend != "" {
 			if daemonruntime.IsSoloTopicID(startedFrom) {
 				r.ensureSoloTopic()
@@ -423,9 +425,18 @@ func (r *consoleLocalRuntime) publishConsoleInbound(ctx context.Context, job con
 	if userDisplayName == "" {
 		userDisplayName = consoleDisplayName
 	}
+	// The bus envelope requires a non-empty canonical string; handleConsoleBusInbound reads the
+	// task from the pending job / task store, where attachment-only turns keep Task == "".
+	envelopeText := strings.TrimSpace(job.Task)
+	if envelopeText == "" && len(job.FileReferences) > 0 {
+		envelopeText = seedConsoleTopicTitleFromFiles("", "", job.FileReferences)
+		if envelopeText == "" {
+			envelopeText = "[attachment]"
+		}
+	}
 	payloadBase64, err := busruntime.EncodeMessageEnvelope(busruntime.TopicChatMessage, busruntime.MessageEnvelope{
 		MessageID: strings.TrimSpace(job.TaskID),
-		Text:      strings.TrimSpace(job.Task),
+		Text:      envelopeText,
 		SentAt:    job.CreatedAt.UTC().Format(time.RFC3339),
 		SessionID: sessionID,
 	})
@@ -523,7 +534,8 @@ func (r *consoleLocalRuntime) handleConsoleBusInbound(ctx context.Context, msg b
 		}
 		autoRename := false
 		if topic, ok := r.store.GetTopic(stored.TopicID); ok && topic != nil && topic.Coder == nil {
-			autoRename = shouldAutoRenameConsoleTopic(stored.TopicID, strings.TrimSpace(stored.Task), strings.TrimSpace(topic.Title))
+			autoRename = shouldAutoRenameConsoleTopic(stored.TopicID, strings.TrimSpace(stored.Task), stored.FileReferences, strings.TrimSpace(topic.Title)) ||
+				r.topicHasUnrefreshedFileSeedTitle(stored.TopicID, stored.ID)
 		}
 		job = consoleLocalTaskJob{
 			TaskID:          stored.ID,
@@ -585,17 +597,58 @@ func parseConsoleTaskTimeout(raw string, fallback time.Duration) time.Duration {
 	return timeout
 }
 
-func shouldAutoRenameConsoleTopic(topicID string, task string, currentTitle string) bool {
+func shouldAutoRenameConsoleTopic(topicID string, task string, fileReferences []daemonruntime.FileReference, currentTitle string) bool {
 	topicID = strings.TrimSpace(topicID)
 	if topicID == "" || daemonruntime.IsReservedTopicID(topicID) {
 		return false
 	}
-	task = strings.TrimSpace(task)
 	currentTitle = strings.TrimSpace(currentTitle)
-	if task == "" || currentTitle == "" {
+	if currentTitle == "" {
 		return false
 	}
-	return currentTitle == seedConsoleTopicTitle(task, "")
+	seed := seedConsoleTopicTitleFromFiles(task, "", fileReferences)
+	if seed == "" {
+		return false
+	}
+	return currentTitle == seed
+}
+
+// topicHasUnrefreshedFileSeedTitle reports whether topicID still holds the file-seeded title of an
+// attachment-only start and has had no prior text turn to generate an LLM title from.
+func (r *consoleLocalRuntime) topicHasUnrefreshedFileSeedTitle(topicID string, excludeTaskID string) bool {
+	if r == nil || r.store == nil {
+		return false
+	}
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" || daemonruntime.IsReservedTopicID(topicID) {
+		return false
+	}
+	topic, ok := r.store.GetTopic(topicID)
+	if !ok || topic == nil || topic.DeletedAt != nil || topic.Coder != nil ||
+		topic.TitleCustomized || topic.TitleRevision != 0 || topic.LLMTitleGeneratedAt != nil {
+		return false
+	}
+	currentTitle := strings.TrimSpace(topic.Title)
+	if currentTitle == "" {
+		return false
+	}
+	tasks := r.store.List(daemonruntime.TaskListOptions{TopicID: topicID, Limit: 20})
+	excludeTaskID = strings.TrimSpace(excludeTaskID)
+	var oldest *daemonruntime.TaskInfo
+	for i := range tasks {
+		item := &tasks[i]
+		if excludeTaskID != "" && strings.TrimSpace(item.ID) == excludeTaskID {
+			continue
+		}
+		if strings.TrimSpace(item.Task) != "" {
+			return false
+		}
+		oldest = item
+	}
+	if oldest == nil || len(oldest.FileReferences) == 0 {
+		return false
+	}
+	return currentTitle == seedConsoleTopicTitleFromFiles("", "", oldest.FileReferences)
 }
 
 // topicAwaitsTitle reports whether a topic exists with no title yet and nothing that names it.

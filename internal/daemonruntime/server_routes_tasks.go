@@ -169,7 +169,7 @@ func (routes *routeRegistration) registerTaskRoutes() {
 				return
 			}
 			req.Task = strings.TrimSpace(req.Task)
-			if req.Task == "" {
+			if req.Task == "" && len(req.FileReferences) == 0 {
 				http.Error(w, "missing task", http.StatusBadRequest)
 				return
 			}

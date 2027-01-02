@@ -188,7 +188,7 @@ func (a *runtimeAPI) overview(ctx context.Context) (map[string]any, error) {
 
 func (a *runtimeAPI) submit(_ context.Context, req daemonruntime.SubmitTaskRequest) (daemonruntime.SubmitTaskResponse, error) {
 	task := strings.TrimSpace(req.Task)
-	if task == "" {
+	if task == "" && len(req.FileReferences) == 0 {
 		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("missing task")
 	}
 	if len(req.FileReferences) > 0 {

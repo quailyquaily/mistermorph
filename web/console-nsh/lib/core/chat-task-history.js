@@ -620,16 +620,17 @@ function taskHistoryItems(task, t, options = {}) {
   }
   const items = [];
   const userText = String(task?.task || "").trim();
+  const userFiles = normalizeHistoryFileReferences(task?.file_references);
   const presentation = isContextCompactCommand(userText) ? "context-compact" : "";
   const locale = String(options.locale || "en-US");
   const now = options.now || new Date();
-  if (userText) {
+  if (userText || userFiles.length > 0) {
     items.push({
       id: `${taskID}:user`,
       role: "user",
       text: userText,
       reaction: String(task?.user_reaction || "").trim(),
-      files: normalizeHistoryFileReferences(task?.file_references),
+      files: userFiles,
       endpointRef: String(options.endpointRef || "").trim(),
       topicID: normalizeTopicID(task?.topic_id),
       status: "",

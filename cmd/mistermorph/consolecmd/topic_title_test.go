@@ -3,6 +3,8 @@ package consolecmd
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -246,4 +248,175 @@ func TestTopicAwaitsTitleOnlyForUntitledTopics(t *testing.T) {
 			t.Errorf("%s: topicAwaitsTitle = %v, want %v", tc.name, got, tc.want)
 		}
 	}
+}
+
+func TestSeedConsoleTopicTitleFromFiles(t *testing.T) {
+	longStem := strings.Repeat("a", consoleTopicTitleMaxChars+8)
+	for _, tc := range []struct {
+		name     string
+		task     string
+		explicit string
+		files    []daemonruntime.FileReference
+		want     string
+	}{
+		{
+			name:  "first filename without extension",
+			files: []daemonruntime.FileReference{{DirName: "file_cache_dir", Path: "screenshot.png"}, {DirName: "file_cache_dir", Path: "other.pdf"}},
+			want:  "screenshot",
+		},
+		{
+			name:  "nested path and irregular whitespace",
+			files: []daemonruntime.FileReference{{DirName: "workspace_dir", Path: "docs/Q4   Financial   Report.pdf"}},
+			want:  "Q4 Financial Report",
+		},
+		{
+			name:  "dotfile keeps clean stem",
+			files: []daemonruntime.FileReference{{DirName: "workspace_dir", Path: ".gitignore"}},
+			want:  "gitignore",
+		},
+		{
+			name:  "extensionless basename",
+			files: []daemonruntime.FileReference{{DirName: "workspace_dir", Path: "Makefile"}},
+			want:  "Makefile",
+		},
+		{
+			name:  "long filename truncates like text seed",
+			files: []daemonruntime.FileReference{{DirName: "file_cache_dir", Path: longStem + ".png"}},
+			want:  strings.Repeat("a", consoleTopicTitleMaxChars) + "...",
+		},
+		{
+			name:  "task text wins over filename",
+			task:  "inspect this chart",
+			files: []daemonruntime.FileReference{{DirName: "file_cache_dir", Path: "screenshot.png"}},
+			want:  "inspect this chart",
+		},
+		{
+			name:     "explicit title wins over task and filename",
+			task:     "inspect this chart",
+			explicit: "  Custom Title  ",
+			files:    []daemonruntime.FileReference{{DirName: "file_cache_dir", Path: "screenshot.png"}},
+			want:     "Custom Title",
+		},
+		{
+			name: "empty task and no files stays empty",
+			want: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := seedConsoleTopicTitleFromFiles(tc.task, tc.explicit, tc.files); got != tc.want {
+				t.Fatalf("seedConsoleTopicTitleFromFiles() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if got := seedConsoleTopicTitle("  hello   world ", ""); got != "hello world" {
+		t.Fatalf("seedConsoleTopicTitle() = %q, want %q", got, "hello world")
+	}
+}
+
+func TestAttachmentOnlyTopicSeedsFromFileAndRefreshesOnNextTextTurn(t *testing.T) {
+	store, err := daemonruntime.NewConsoleFileStore(daemonruntime.ConsoleFileStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cacheDir, "screenshot.png"), []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var llmCalls atomic.Int32
+	reader := viper.New()
+	reader.Set("file_cache_dir", cacheDir)
+	generation := &consoleLocalRuntimeGeneration{
+		reader: reader,
+		commonDeps: depsutil.CommonDependencies{
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+				return llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Model: "test-model"}}, nil
+			},
+			CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) {
+				return topicNamingClientFunc(func(_ context.Context, req llm.Request) (llm.Result, error) {
+					llmCalls.Add(1)
+					if !strings.Contains(req.Messages[1].Content, "explain the header layout bug") {
+						t.Errorf("unexpected naming prompt: %+v", req.Messages)
+					}
+					return llm.Result{Text: `{"title":"Header layout bug","icon":"code"}`}, nil
+				}), nil
+			},
+		},
+	}
+	rt := &consoleLocalRuntime{store: store, consoleExecutionState: newConsoleExecutionState(nil, nil)}
+	t.Cleanup(func() { rt.consoleExecutionState.close() })
+	rt.runner = runtimecore.NewConversationRunner[string, consoleLocalTaskJob](rt.workersCtx, make(chan struct{}, 2), 2,
+		func(_ context.Context, _ string, job consoleLocalTaskJob) {
+			if job.Generation != nil {
+				job.Generation.release()
+			}
+		},
+		runtimecore.ConversationRunnerOptions[string, consoleLocalTaskJob]{})
+
+	refs := []daemonruntime.FileReference{{DirName: "file_cache_dir", Path: "screenshot.png"}}
+	generation.acquire()
+	firstJob, _, err := rt.acceptTask(generation, "", "", "", time.Minute, "", "", "", refs, daemonruntime.TaskTrigger{Source: "ui"})
+	if err != nil {
+		t.Fatalf("acceptTask(first) error = %v", err)
+	}
+	storedFirst, ok := store.Get(firstJob.TaskID)
+	if !ok || storedFirst == nil || storedFirst.Task != "" {
+		t.Fatalf("storedFirst = %+v, want empty Task", storedFirst)
+	}
+	topic, ok := store.GetTopic(firstJob.TopicID)
+	if !ok || topic == nil || topic.Title != "screenshot" {
+		t.Fatalf("topic after attachment-only turn = %+v, want title %q", topic, "screenshot")
+	}
+	if !shouldAutoRenameConsoleTopic(firstJob.TopicID, "", refs, topic.Title) {
+		t.Fatal("shouldAutoRenameConsoleTopic did not recognize file-seeded title")
+	}
+	if shouldAutoRenameConsoleTopic(firstJob.TopicID, "", refs, "Renamed manually") {
+		t.Fatal("shouldAutoRenameConsoleTopic matched non-seed title")
+	}
+
+	if err := rt.addPendingJob(firstJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.handleConsoleBusInbound(context.Background(), busruntime.BusMessage{
+		Channel:       busruntime.ChannelConsole,
+		Direction:     busruntime.DirectionInbound,
+		CorrelationID: firstJob.TaskID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if llmCalls.Load() != 0 {
+		t.Fatalf("llmCalls after attachment-only turn = %d, want 0", llmCalls.Load())
+	}
+
+	// Second turn carries text: auto-rename recognizes the unrefreshed file-seeded title and refreshes it.
+	generation.acquire()
+	secondJob, _, err := rt.acceptTask(generation, "explain the header layout bug", "", "", time.Minute, firstJob.TopicID, "", "", nil, daemonruntime.TaskTrigger{Source: "ui"})
+	if err != nil {
+		t.Fatalf("acceptTask(second) error = %v", err)
+	}
+	if !secondJob.AutoRenameTopic {
+		t.Fatal("secondJob.AutoRenameTopic = false, want true for unrefreshed file-seeded topic")
+	}
+	if err := rt.addPendingJob(secondJob); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.handleConsoleBusInbound(context.Background(), busruntime.BusMessage{
+		Channel:       busruntime.ChannelConsole,
+		Direction:     busruntime.DirectionInbound,
+		CorrelationID: secondJob.TaskID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		updated, _ := store.GetTopic(firstJob.TopicID)
+		if updated != nil && updated.LLMTitleGeneratedAt != nil {
+			if updated.Title != "Header layout bug" || updated.Icon != "code" {
+				t.Fatalf("updated topic = %+v", updated)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("file-seeded topic title was not refreshed on text follow-up")
 }

@@ -21,7 +21,6 @@ const TOPICS = [
 ];
 const SOLO = { "mistermorph.chatMode": "solo" };
 const FEATURES = ["pickFile", "saveFile", "shareTarget"];
-const DEFAULT_WORDS = "Please review the attached files.";
 const file = (id: string, name: string, type = "application/pdf", size = 10, refused = "") => ({ id, name, type, size, preview: "", ...(refused ? { refused } : {}) });
 const SHARE_2 = { id: "share-2", files: [file("share-2/1", "report.pdf")] };
 const SHARE = { id: "share-1", files: [file("share-1/1", "report.pdf"), file("share-1/2", "notes.txt", "text/plain")] };
@@ -120,8 +119,8 @@ test("in Topics mode a share goes to a new topic, whatever topic is open, and is
   await app.waitUntil(() => app.enabled("id:chat-composer-send"));
   // The new topic's composer, not the open topic's.
   expect(lastLocation(app)).toBe("/e/default/chat");
-  // A file-only share has words to send, which the user may change.
-  expect(app.value("id:chat-composer-input")).toBe(DEFAULT_WORDS);
+  // A file-only share leaves the draft empty, ready to send as files alone.
+  expect(app.value("id:chat-composer-input")).toBe("");
   expect(app.texts().includes("report.pdf") && app.texts().includes("notes.txt")).toBe(true);
   // Uploaded into no topic: there is none yet.
   expect(uploads.map((upload) => [upload.id, upload.fields])).toEqual([
@@ -137,7 +136,7 @@ test("in Topics mode a share goes to a new topic, whatever topic is open, and is
   await app.press("id:chat-composer-send");
   await app.waitUntil(() => tasks.length === 1);
   expect(tasks[0].topic_id).toBeUndefined();
-  expect(tasks[0].task).toBe(DEFAULT_WORDS);
+  expect(tasks[0].task).toBe("");
   expect(tasks[0].file_references).toEqual([
     { dir_name: "file_cache_dir", path: "shared/report.pdf" },
     { dir_name: "file_cache_dir", path: "shared/notes.txt" },
@@ -152,10 +151,12 @@ test("in Solo mode a share goes to Solo's own conversation, also from a work thr
   await app.waitFor("id:chat-composer-files");
   await app.waitUntil(() => app.enabled("id:chat-composer-send"));
   expect(lastLocation(app)).toBe("/e/default/chat/_solo");
+  expect(app.value("id:chat-composer-input")).toBe("");
   expect(uploads.map((upload) => upload.fields)).toEqual([{ topic_id: "_solo" }, { topic_id: "_solo" }]);
   await app.press("id:chat-composer-send");
   await app.waitUntil(() => tasks.length === 1);
   expect(tasks[0].topic_id).toBe("_solo");
+  expect(tasks[0].task).toBe("");
   expect(tasks[0].started_from).toBeUndefined();
   expect(tasks[0].file_references).toHaveLength(2);
 });
@@ -237,12 +238,14 @@ test("removing every shared file sends nothing and makes no topic", async () => 
   const { app, tasks, released } = await open();
   await app.waitFor("id:chat-composer-files");
   await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  expect(app.value("id:chat-composer-input")).toBe("");
   expect(released).toEqual([]);
   await app.press("role:button[Remove from task: report.pdf]");
   await app.waitUntil(() => released.length === 1);
   expect(released).toEqual(["share-1/1"]);
   await app.press("role:button[Remove from task: notes.txt]");
   await app.waitUntil(() => released.length === 2);
+  expect(app.enabled("id:chat-composer-send")).toBe(false);
   expect(tasks).toHaveLength(0);
 });
 
@@ -373,7 +376,7 @@ test("in Solo mode shared text goes to Solo's own draft, also from a work thread
   expect(tasks[0].task).toBe("remember the milk");
 });
 
-test("a file with a caption: the caption is the draft's words, in place of the default ones, and the files attach", async () => {
+test("a file with a caption: the caption is the draft's words, and the files attach", async () => {
   const { app, tasks, released, uploads } = await open({ shares: [{ ...SHARE, text: "look at this" }] });
   await app.waitFor("id:chat-composer-files");
   await app.waitUntil(() => app.enabled("id:chat-composer-send"));
@@ -664,8 +667,10 @@ test("the phone app uploads a shared file from the native part's store and lets 
   await app.waitUntil(() => native("morph.share.release").length === 1);
   await app.wait(200);
   expect(native("morph.share.release").map((call) => call.id)).toEqual(["0001a2b3c4d5e6f7/2"]);
+  expect(app.value("id:chat-composer-input")).toBe("");
   await app.press("id:chat-composer-send");
   await app.waitUntil(() => tasks.length === 1);
+  expect(tasks[0].task).toBe("");
   expect(tasks[0].file_references).toEqual([{ dir_name: "file_cache_dir", path: "shared/report.pdf" }]);
   expect(tasks[0].topic_id).toBeUndefined();
   await app.waitUntil(() => native("morph.share.release").length === 2);

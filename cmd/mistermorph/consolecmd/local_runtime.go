@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1966,8 +1967,11 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	} else {
 		task = op.HistoryText()
 	}
-	if op.Kind == chatcommands.Think && op.Input == "" {
+	if op.Kind == chatcommands.Think && op.Input == "" && len(req.FileReferences) == 0 {
 		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("missing task for think")
+	}
+	if op.Kind == chatcommands.Prompt && task == "" && len(req.FileReferences) == 0 {
+		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("missing task")
 	}
 	if op.Kind == chatcommands.Compact && topicID == "" {
 		return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("topic_id is required for /compact")
@@ -3337,7 +3341,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		routePurpose = llmutil.RoutePurposeThink
 		reasoningEffort = llmutil.ReasoningEffortXHigh
 	}
-	if task == "" {
+	if task == "" && len(validatedFileReferences) == 0 {
 		return nil, nil, fmt.Errorf("empty console task")
 	}
 	bundle := generation.bundle
@@ -3882,6 +3886,39 @@ func seedConsoleTopicTitle(task string, explicit string) string {
 		title = strings.TrimSpace(title) + "..."
 	}
 	return strings.TrimSpace(title)
+}
+
+func seedConsoleTopicTitleFromFiles(task string, explicit string, references []daemonruntime.FileReference) string {
+	if title := seedConsoleTopicTitle(task, explicit); title != "" {
+		return title
+	}
+	for _, ref := range references {
+		if seed := fileReferenceSeedTitle(ref.Path); seed != "" {
+			return seedConsoleTopicTitle(seed, "")
+		}
+	}
+	return ""
+}
+
+func fileReferenceSeedTitle(rawPath string) string {
+	cleaned := strings.TrimSpace(strings.ReplaceAll(rawPath, "\\", "/"))
+	if cleaned == "" {
+		return ""
+	}
+	base := path.Base(cleaned)
+	if base == "" || base == "." || base == "/" {
+		return ""
+	}
+	stem := base
+	if ext := path.Ext(base); ext != "" && ext != base {
+		stem = strings.TrimSuffix(base, ext)
+	} else if strings.HasPrefix(base, ".") && len(base) > 1 {
+		stem = strings.TrimPrefix(base, ".")
+	}
+	if normalized := strings.Join(strings.Fields(stem), " "); normalized != "" {
+		return normalized
+	}
+	return strings.Join(strings.Fields(base), " ")
 }
 
 func sanitizeConsoleTopicTitle(raw string) string {

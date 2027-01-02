@@ -546,3 +546,190 @@ test("on the phone a cancelled sheet or picker keeps the draft, and a removed fi
   expect(app.count("label:Preview file: report.pdf")).toBe(1);
   expect(app.value("id:chat-composer-input")).toBe("keep me");
 });
+
+/* ---------- attachment-only sends ---------- */
+
+test("an attachment-only draft stays blocked while uploading or failed, sends via button once ready, and renders without a blank text block", async () => {
+  const posts: any[] = [];
+  const fail = new Set(["p1"]);
+  let storedTasks: any[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    api: {
+      "GET /proxy:/topics": {
+        body: {
+          items: [
+            { id: "topic-1", title: "Ops", created_at: NOW, updated_at: NOW },
+            { id: "topic-2", title: "Other", created_at: NOW, updated_at: NOW },
+          ],
+        },
+      },
+      "GET /proxy:/tasks": (request: ApiRequest) => ({
+        body: { items: String(request.uri || request.url || "").includes("topic_id=topic-2") ? [] : storedTasks },
+      }),
+      "GET /proxy:/tasks/task-att-1": () => ({
+        body: storedTasks[0] ?? {
+          id: "task-att-1",
+          task: "",
+          status: "done",
+          topic_id: "topic-1",
+          created_at: NOW,
+          finished_at: NOW,
+          file_references: [
+            { dir_name: "file_cache_dir", path: "1-red.png" },
+            { dir_name: "workspace_dir", path: "photo.png" },
+            { dir_name: "workspace_dir", path: "report.pdf" },
+          ],
+          result: { final: { output: "Reviewed all files." } },
+        },
+      }),
+      "POST /proxy:/files/upload": {
+        delay: 600,
+        body: { files: [{ name: "red.png", dir_name: "file_cache_dir", path: "1-red.png", size_bytes: 68 }] },
+      },
+      "POST /proxy:/tasks": (request: ApiRequest) => {
+        posts.push(request.json);
+        storedTasks = [
+          {
+            id: "task-att-1",
+            task: "",
+            status: "done",
+            topic_id: "topic-1",
+            created_at: NOW,
+            finished_at: NOW,
+            file_references: (request.json as any).file_references,
+            result: { final: { output: "Reviewed all files." } },
+          },
+        ];
+        return { body: { id: "task-att-1", status: "queued", topic_id: "topic-1" } };
+      },
+    },
+    host: {
+      "morph.file.pick": [
+        picked("p1", "photo.png", "image/png", "blob:host/p1"),
+        picked("p2", "report.pdf", "application/pdf"),
+      ],
+      "morph.file.upload": uploadAnswer({ p1: "photo.png", p2: "report.pdf" }, fail),
+      "morph.file.release": () => null,
+    },
+  });
+
+  await app.waitFor("id:chat-composer-input");
+  expect(app.enabled("id:chat-composer-send")).toBe(false);
+
+  // Start an upload over fetch with delay: while uploading, Send is disabled and Enter submits nothing.
+  await app.paste("id:chat-composer-input", { files: ["tests/fixtures/paste/red.png"] });
+  await app.waitFor("id:chat-composer-files");
+  expect(app.texts().includes("Uploading...")).toBe(true);
+  expect(app.value("id:chat-composer-input")).toBe("");
+  expect(app.enabled("id:chat-composer-send")).toBe(false);
+  expect(app.count("id:chat-composer-send-icon.PhPaperPlaneTilt.empty")).toBe(1);
+  await app.submit("id:chat-composer-input");
+  expect(posts).toHaveLength(0);
+
+  // Once the upload finishes, Send becomes ready with empty text.
+  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  expect(app.count("id:chat-composer-send-icon.PhPaperPlaneTilt.ready")).toBe(1);
+
+  // Pick two more files where the first fails and the second succeeds (mixed ready + failed): blocked again.
+  await app.press("id:chat-composer-add");
+  await app.press("Upload Files");
+  await app.waitUntil(() => app.texts().some((text) => text.startsWith("disk full")));
+  expect(app.enabled("id:chat-composer-send")).toBe(false);
+  expect(app.count("id:chat-composer-send-icon.PhPaperPlaneTilt.empty")).toBe(1);
+  await app.submit("id:chat-composer-input");
+  expect(posts).toHaveLength(0);
+
+  // Retry failed upload: once all attachments are ready, Send activates with empty text.
+  await app.press("role:button[Retry upload]");
+  await app.waitUntil(() => !app.texts().some((text) => text.startsWith("disk full")) && app.enabled("id:chat-composer-send"));
+  expect(app.count("id:chat-composer-send-icon.PhPaperPlaneTilt.ready")).toBe(1);
+  expect(app.value("id:chat-composer-input")).toBe("");
+
+  await app.press("id:chat-composer-send");
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0].task).toBe("");
+  expect(posts[0].file_references).toEqual([
+    { dir_name: "file_cache_dir", path: "1-red.png" },
+    { dir_name: "workspace_dir", path: "photo.png" },
+    { dir_name: "workspace_dir", path: "report.pdf" },
+  ]);
+
+  // Sent bubble shows only attachment pills, with no blank text block.
+  await app.waitFor("text:Reviewed all files.");
+  expect(app.count("id:chat-item-user >> id:chat-user-file")).toBe(3);
+  expect(app.count("id:chat-item-user >> id:chat-message-text")).toBe(0);
+
+  // Switching away and back reloads GET /tasks and preserves the attachment-only user bubble.
+  await app.press("id:chat-topic-topic-2");
+  await app.waitUntil(() => app.count("id:chat-item-user") === 0);
+  await app.press("id:chat-topic-topic-1");
+  await app.waitFor("text:Reviewed all files.");
+  expect(app.count("id:chat-item-user >> id:chat-user-file")).toBe(3);
+  expect(app.count("id:chat-item-user >> id:chat-message-text")).toBe(0);
+});
+
+test("pasted attachments with empty text submit on Enter and image-limit checks still block empty-text sends", async () => {
+  const posts: any[] = [];
+  let pickFourImages = false;
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    api: {
+      "GET /proxy:/topics": TOPICS,
+      "GET /proxy:/tasks": { body: { items: [] } },
+      "GET /proxy:/tasks/task-paste-1": {
+        body: {
+          id: "task-paste-1",
+          task: "",
+          status: "done",
+          topic_id: "topic-1",
+          created_at: NOW,
+          finished_at: NOW,
+          file_references: [{ dir_name: "file_cache_dir", path: "1-red.png" }],
+          result: { final: { output: "Got pasted image." } },
+        },
+      },
+      "POST /proxy:/files/upload": (request: ApiRequest) => {
+        const name = /filename="([^"]+)"/.exec(request.body ?? "")?.[1] ?? "file";
+        return { body: { files: [{ name, dir_name: "file_cache_dir", path: `1-${name}`, size_bytes: 68 }] } };
+      },
+      "POST /proxy:/tasks": (request: ApiRequest) => {
+        posts.push(request.json);
+        return { body: { id: "task-paste-1", status: "queued", topic_id: "topic-1" } };
+      },
+    },
+    host: {
+      "morph.file.pick": () =>
+        pickFourImages
+          ? [1, 2, 3, 4].map((n) => picked(`img-${n}`, `shot-${n}.png`, "image/png", `blob:host/img-${n}`))
+          : [],
+      "morph.file.upload": (data: any) => {
+        const num = String(data.id).split("-").pop();
+        const name = `shot-${num}.png`;
+        return { ok: true, status: 200, statusText: "OK", body: JSON.stringify({ files: [{ name, dir_name: "workspace_dir", path: name, size_bytes: 64 }] }) };
+      },
+      "morph.file.release": () => null,
+    },
+  });
+
+  await app.waitFor("id:chat-composer-input");
+  await app.paste("id:chat-composer-input", { files: ["tests/fixtures/paste/red.png"] });
+  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  expect(app.value("id:chat-composer-input")).toBe("");
+
+  await app.submit("id:chat-composer-input");
+  await app.waitUntil(() => posts.length === 1);
+  expect(posts[0].task).toBe("");
+  expect(posts[0].file_references).toEqual([{ dir_name: "file_cache_dir", path: "1-red.png" }]);
+  await app.waitFor("text:Got pasted image.");
+
+  // Exceeding the model's 3-image limit blocks attachment-only sends and retains the draft.
+  pickFourImages = true;
+  await app.press("id:chat-composer-add");
+  await app.press("Upload Files");
+  await app.waitUntil(() => app.count("id:chat-composer-file-preview") === 4 && app.enabled("id:chat-composer-send"));
+  await app.press("id:chat-composer-send");
+  expect(posts).toHaveLength(1);
+  expect(app.count("id:chat-composer-file-preview")).toBe(4);
+  expect(app.texts().some((text) => text.includes("has 4 images, and the model takes at most 3"))).toBe(true);
+});

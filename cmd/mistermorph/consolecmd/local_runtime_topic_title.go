@@ -3,6 +3,7 @@ package consolecmd
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
@@ -176,6 +177,18 @@ func consoleTopicTitleInput(tasks []daemonruntime.TaskInfo) string {
 	var input strings.Builder
 	for _, task := range tasks {
 		text := strings.TrimSpace(task.Task)
+		if text == "" && len(task.FileReferences) > 0 {
+			names := make([]string, 0, len(task.FileReferences))
+			for _, ref := range task.FileReferences {
+				cleaned := strings.TrimSpace(strings.ReplaceAll(ref.Path, "\\", "/"))
+				if base := path.Base(cleaned); base != "" && base != "." && base != "/" {
+					names = append(names, base)
+				}
+			}
+			if len(names) > 0 {
+				text = "[attached: " + strings.Join(names, ", ") + "]"
+			}
+		}
 		if text == "" {
 			continue
 		}

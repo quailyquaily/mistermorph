@@ -1182,3 +1182,43 @@ func TestDirectCoderTopicPluginTurnEndOutcomesAndUsage(t *testing.T) {
 		t.Fatalf("Direct Coder cancelled TurnEnd = %v", cancelPayload)
 	}
 }
+
+func TestDirectCoderTopicAttachmentOnlySend(t *testing.T) {
+	installFakeConsoleCoderCommand(t)
+
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("important notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := startSoloHarness(t, t.TempDir(), t.TempDir(), ws, nil)
+
+	var created daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		Task:           "",
+		Coder:          "codex",
+		WorkspaceDir:   ws,
+		FileReferences: []daemonruntime.FileReference{{DirName: "workspace_dir", Path: "notes.txt"}},
+		Trigger:        &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &created)
+	if created.TopicID == "" {
+		t.Fatalf("expected new topic_id, got %+v", created)
+	}
+
+	done := waitConsoleTaskTerminal(t, h.client, created.ID)
+	if done.Status != daemonruntime.TaskDone {
+		t.Fatalf("status = %s, error = %q", done.Status, done.Error)
+	}
+	if done.Task != "" {
+		t.Fatalf("stored TaskInfo.Task = %q, want empty", done.Task)
+	}
+	got := codexGot(t, done)
+	if !strings.HasPrefix(got, "Attached local files:\n- ") || !strings.HasSuffix(got, "notes.txt") {
+		t.Fatalf("direct coder prompt = %q, want Attached local files block", got)
+	}
+
+	var topic daemonruntime.TopicInfo
+	h.client.ok("GET", "/topics/"+created.TopicID, nil, &topic)
+	if topic.Title != "notes" {
+		t.Fatalf("topic.Title = %q, want file-seeded %q", topic.Title, "notes")
+	}
+}

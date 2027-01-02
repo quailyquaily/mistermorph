@@ -2986,3 +2986,169 @@ func newConsoleLifecyclePersistenceTestRuntime(t *testing.T) (*consoleLocalRunti
 	}
 	return runtime, store, client, job, journalDir
 }
+
+func TestConsoleLocalRuntimeRunTaskAttachmentOnly(t *testing.T) {
+	workspaceDir := t.TempDir()
+	cacheDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspaceDir, "report.pdf"), []byte("%PDF-1.4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "diagram.png"), tinyConsoleTestPNG(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	supportsImages := true
+	route := llmutil.ResolvedRoute{
+		ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-5.2"},
+		Values:       llmutil.RuntimeValues{SupportsImageParts: &supportsImages},
+	}
+	reader := viper.New()
+	reader.Set("file_cache_dir", cacheDir)
+	reader.Set("file_state_dir", t.TempDir())
+	reader.Set("workspace_dir", workspaceDir)
+
+	for _, tc := range []struct {
+		name      string
+		topicID   string
+		refs      []daemonruntime.FileReference
+		wantImage bool
+	}{
+		{
+			name:      "image and non-image in ordinary topic",
+			topicID:   "topic_att",
+			refs:      []daemonruntime.FileReference{{DirName: "file_cache_dir", Path: "diagram.png"}, {DirName: "workspace_dir", Path: "report.pdf"}},
+			wantImage: true,
+		},
+		{
+			name:      "non-image file alone in Solo",
+			topicID:   daemonruntime.ConsoleSoloTopicID,
+			refs:      []daemonruntime.FileReference{{DirName: "workspace_dir", Path: "report.pdf"}},
+			wantImage: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reqs []llm.Request
+			client := topicNamingClientFunc(func(_ context.Context, req llm.Request) (llm.Result, error) {
+				reqs = append(reqs, req)
+				return llm.Result{Text: `{"type":"final","output":"reviewed attached files","is_lightweight":false}`}, nil
+			})
+			commonDeps := depsutil.CommonDependencies{
+				Logger:          func() (*slog.Logger, error) { return slog.Default(), nil },
+				LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
+				ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return route, nil },
+				CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return client, nil },
+				Registry:        func() *tools.Registry { return tools.NewRegistry() },
+				PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+					return agent.DefaultPromptSpec(), nil, nil
+				},
+				RuntimeToolsConfig: toolsutil.LoadRuntimeToolsRegisterConfigFromReader(reader),
+			}
+			taskRuntime, err := taskruntime.Bootstrap(commonDeps, taskruntime.BootstrapOptions{
+				AgentConfig: agent.Config{MaxSteps: 2, ParseRetries: 0, ToolRepeatLimit: 2},
+			})
+			if err != nil {
+				t.Fatalf("Bootstrap() error = %v", err)
+			}
+			t.Cleanup(func() { _ = taskRuntime.Close() })
+
+			store, err := daemonruntime.NewConsoleFileStore(daemonruntime.ConsoleFileStoreOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			generation := &consoleLocalRuntimeGeneration{
+				reader:     reader,
+				logger:     slog.Default(),
+				commonDeps: commonDeps,
+				bundle:     &consoleLocalRuntimeBundle{taskRuntime: taskRuntime},
+			}
+			rt := &consoleLocalRuntime{
+				store:          store,
+				streamHub:      newConsoleStreamHub(),
+				generation:     generation,
+				workspaceStore: workspace.NewStore(filepath.Join(t.TempDir(), "workspaces.json")),
+			}
+			if daemonruntime.IsSoloTopicID(tc.topicID) {
+				rt.ensureSoloTopic()
+			}
+			trigger := daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef}
+			job, _, err := rt.acceptTask(generation, "", "", "", time.Minute, tc.topicID, "", workspaceDir, tc.refs, trigger)
+			if err != nil {
+				t.Fatalf("acceptTask() error = %v", err)
+			}
+			stored, ok := store.Get(job.TaskID)
+			if !ok || stored == nil || stored.Task != "" {
+				t.Fatalf("stored task = %+v, want empty Task", stored)
+			}
+
+			final, _, err := rt.runTask(context.Background(), job.ConversationKey, job, nil, nil, nil)
+			if err != nil {
+				t.Fatalf("runTask() error = %v", err)
+			}
+			if final == nil || strings.TrimSpace(fmt.Sprint(final.Output)) == "" {
+				t.Fatalf("final = %+v, want non-empty output", final)
+			}
+			storedAfter, _ := store.Get(job.TaskID)
+			if storedAfter == nil || storedAfter.Task != "" {
+				t.Fatalf("storedAfter.Task = %q, want empty", storedAfter.Task)
+			}
+
+			if len(reqs) != 1 {
+				t.Fatalf("len(client.requests) = %d, want 1", len(reqs))
+			}
+			rawJSON, err := json.Marshal(reqs[0].Messages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(rawJSON), "## Task File References") || !strings.Contains(string(rawJSON), `\"path\":\"report.pdf\"`) {
+				t.Fatalf("LLM request missing file reference prompt block: %s", string(rawJSON))
+			}
+			hasImagePart := false
+			for _, msg := range reqs[0].Messages {
+				for _, part := range msg.Parts {
+					if part.Type == llm.PartTypeImageBase64 {
+						hasImagePart = true
+					}
+				}
+			}
+			if hasImagePart != tc.wantImage {
+				t.Fatalf("hasImagePart = %v, want %v", hasImagePart, tc.wantImage)
+			}
+		})
+	}
+
+	// Both empty is still rejected at runTask and submitTaskWithGeneration.
+	store, err := daemonruntime.NewConsoleFileStore(daemonruntime.ConsoleFileStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := &consoleLocalRuntimeGeneration{reader: reader}
+	rt := &consoleLocalRuntime{store: store, generation: generation}
+	if _, _, err := rt.runTask(context.Background(), "console:topic_empty", consoleLocalTaskJob{
+		TaskID:          "task_empty",
+		TopicID:         "topic_empty",
+		ConversationKey: "console:topic_empty",
+		WorkspaceDir:    workspaceDir,
+		Task:            "   ",
+		Generation:      generation,
+	}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "empty console task") {
+		t.Fatalf("runTask(empty) error = %v, want empty console task", err)
+	}
+	generation.acquire()
+	if _, err := rt.submitTaskWithGeneration(context.Background(), generation, daemonruntime.SubmitTaskRequest{Task: "   "}); err == nil || !strings.Contains(err.Error(), "missing task") {
+		t.Fatalf("submitTaskWithGeneration(empty) error = %v, want missing task", err)
+	}
+}
+
+func tinyConsoleTestPNG() []byte {
+	return []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+		0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+		0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99,
+		0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+		0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+}

@@ -868,3 +868,40 @@ test("a reload takes from the snapshot what the rows on screen do not have", asy
   const [stored] = keepLiveTaskState(current, [{ ...fresh[0], insights: ["Stored."] }], snapshot);
   assert.deepEqual(stored.insights, ["Stored."]);
 });
+
+test("attachment-only tasks keep their user row with empty text and normalized files", async () => {
+  const { taskListHistoryItems } = await import("./chat-task-history.js");
+  const rows = taskListHistoryItems(
+    [
+      {
+        id: "task-files",
+        task: "",
+        status: "done",
+        topic_id: "topic-1",
+        created_at: "2026-12-01T10:00:00Z",
+        finished_at: "2026-12-01T10:00:05Z",
+        file_references: [{ dir_name: "file_cache_dir", path: "shared/screenshot.png" }],
+        result: { final: { output: "Looks good." } },
+      },
+      {
+        id: "task-synthetic",
+        task: "",
+        status: "done",
+        topic_id: "topic-1",
+        created_at: "2026-12-01T10:01:00Z",
+        finished_at: "2026-12-01T10:01:02Z",
+        result: { final: { output: "Background output." } },
+      },
+    ],
+    (key) => key,
+    { endpointRef: "ep_local" },
+  );
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.role, row.text, (row.files ?? []).map((f) => f.name)]),
+    [
+      ["task-files:user", "user", "", ["screenshot.png"]],
+      ["task-files:agent", "agent", "Looks good.", []],
+      ["task-synthetic:agent", "agent", "Background output.", []],
+    ],
+  );
+});

@@ -1040,8 +1040,13 @@ export function ChatComposer(props: ChatComposerProps) {
   // one whatever the draft, and a press ends it. The mic recording or transcribing, it is not
   // offered: the button is Send.
   const sendBusy = () => !!props.sending;
-  const sendEmpty = computed(() => trimmedEmpty() && !(props.fileItems ?? []).length);
-  const talks = computed(() => !sendBusy() && (talkOn() || (!!props.talkAvailable && sendEmpty() && !voiceActive())));
+  const hasFiles = computed(() => (props.fileItems ?? []).length > 0);
+  const hasReadyFiles = computed(() => {
+    const items = props.fileItems ?? [];
+    return items.some((item) => item.status === "ready") && !items.some((item) => item.status !== "ready");
+  });
+  const sendEmpty = computed(() => trimmedEmpty() && !hasReadyFiles());
+  const talks = computed(() => !sendBusy() && (talkOn() || (!!props.talkAvailable && trimmedEmpty() && !hasFiles() && !voiceActive())));
   // On touch screens a tap on Send lowers the keyboard, as messaging apps do, so the reply is not
   // under it; the draft stays the parent's to clear or keep. The parent is told, so that it does not
   // give the field the focus back after the send, whatever the window's width (a tablet lays the

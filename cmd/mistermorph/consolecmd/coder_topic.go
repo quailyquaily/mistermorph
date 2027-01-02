@@ -250,7 +250,11 @@ func formatDirectCoderPromptWithFiles(prompt string, references []daemonruntime.
 	if len(lines) == 0 {
 		return prompt, nil
 	}
-	return prompt + "\n\nAttached local files:\n" + strings.Join(lines, "\n"), nil
+	attached := "Attached local files:\n" + strings.Join(lines, "\n")
+	if prompt == "" {
+		return attached, nil
+	}
+	return prompt + "\n\n" + attached, nil
 }
 
 func parseCoderToolInputArgs(raw string) map[string]any {
@@ -307,7 +311,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	if op.Kind == chatcommands.Think {
 		taskText = op.Input
 	}
-	if taskText == "" {
+	if taskText == "" && len(job.FileReferences) == 0 {
 		return nil, nil, fmt.Errorf("empty console task")
 	}
 
@@ -330,6 +334,9 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	validatedFileReferences, err := validateConsoleFileReferences(job.FileReferences, cwd, fileCacheDir)
 	if err != nil {
 		return nil, nil, err
+	}
+	if taskText == "" && len(validatedFileReferences) == 0 {
+		return nil, nil, fmt.Errorf("empty console task")
 	}
 	// The role's prompt goes in after /clear and /think are handled, so they still work in a role's
 	// thread, and before the attached files, which stay at the end of what the CLI reads. The task
