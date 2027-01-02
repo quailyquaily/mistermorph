@@ -5,34 +5,35 @@
   "id": "com.mistermorph.image-studio",
   "title": "Image Studio",
   "version": "0.1.0",
-  "description": "Image generation and editing tools (image_generate, image_edit) backed by the runtime LLM image route/profile, with a native Console gallery tracking image lineage and revised prompts.",
+  "logo": "logo.png",
+  "description": "Generate and edit images with a Console gallery for prompt history and edits.",
   "capabilities": ["image"],
   "tools": {
     "entry": "tools.js",
-    "description": "Generates and edits local images via the configured LLM image route (image_generate, image_edit).",
+    "description": "Generate new images and edit existing images.",
     "on_demand": true
   },
   "config": [
     {
       "key": "generate_enabled",
-      "label": "Enable image_generate",
+      "label": "Image Generation",
       "type": "boolean",
       "default": true,
-      "description": "Allow generating new images when a task expresses image intent or references $image_generate."
+      "description": "Allow the agent to generate new images."
     },
     {
       "key": "edit_enabled",
-      "label": "Enable image_edit",
+      "label": "Image Editing",
       "type": "boolean",
       "default": true,
-      "description": "Allow editing local or active session images when a task expresses edit intent or references $image_edit."
+      "description": "Allow the agent to edit local and session images."
     },
     {
       "key": "profile",
-      "label": "LLM Profile Override",
+      "label": "Model Profile",
       "type": "string",
-      "placeholder": "Leave empty to use llm.routes.image",
-      "description": "Optional profile name from llm.profiles. When empty, uses llm.routes.image (or the default LLM profile)."
+      "placeholder": "Default Image route",
+      "description": "Leave empty to use the Image route in Settings > Models."
     }
   ],
   "canvas": {

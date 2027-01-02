@@ -5,10 +5,11 @@
   "id": "com.mistermorph.web-search-ext",
   "title": "Web Search Providers",
   "version": "0.1.0",
-  "description": "Commercial API-keyed search providers (Tavily, Brave Search, Exa API, Serper) upgrading web_search when configured and providing on-demand domain/freshness filtered search.",
+  "logo": "logo.png",
+  "description": "Web search via Tavily, Brave, Exa, and Serper with domain and recency filters.",
   "tools": {
     "entry": "tools.js",
-    "description": "API-keyed web search across Tavily, Brave Search, Exa, and Serper with domain and freshness filters.",
+    "description": "Search the web via Tavily, Brave, Exa, or Serper with domain and freshness filters.",
     "on_demand": true,
     "tool_search": {
       "enabled": true
@@ -21,44 +22,40 @@
       "type": "string",
       "default": "tavily,brave,exa,serper",
       "placeholder": "tavily,brave,exa,serper",
-      "description": "Comma-separated priority order of configured API-keyed search providers."
+      "description": "Order in which configured providers are tried, separated by commas."
     },
     {
       "key": "fallback_to_public",
       "label": "Fallback to Public Search",
       "type": "boolean",
       "default": true,
-      "description": "When enabled, web_search falls back to built-in zero-config search providers if all configured API-keyed providers fail."
+      "description": "Fall back to built-in public search if configured providers fail."
     },
     {
       "key": "tavily_api_key",
       "label": "Tavily API Key",
       "type": "secret",
       "env": "TAVILY_API_KEY",
-      "placeholder": "tvly-...",
-      "description": "Optional Tavily Search API key (api.tavily.com)."
+      "placeholder": "tvly-..."
     },
     {
       "key": "brave_api_key",
       "label": "Brave Search API Key",
       "type": "secret",
       "env": "BRAVE_SEARCH_API_KEY",
-      "placeholder": "BSA...",
-      "description": "Optional Brave Search API subscription token (api.search.brave.com)."
+      "placeholder": "BSA..."
     },
     {
       "key": "exa_api_key",
       "label": "Exa API Key",
       "type": "secret",
-      "env": "EXA_API_KEY",
-      "description": "Optional Exa Search API key (api.exa.ai)."
+      "env": "EXA_API_KEY"
     },
     {
       "key": "serper_api_key",
       "label": "Serper API Key",
       "type": "secret",
-      "env": "SERPER_API_KEY",
-      "description": "Optional Serper Google Search API key (google.serper.dev)."
+      "env": "SERPER_API_KEY"
     }
   ]
 }

@@ -4,9 +4,11 @@
   "id": "com.mistermorph.lead",
   "title": "Lead",
   "version": "1.0.0",
+  "logo": "logo.png",
   "description": "One brain, many hands: a conversation becomes a Lead that plans and coordinates but is physically unable to change files (write tools are taken away and every shell command must be read-only), and hands the work to squads of worker conversations, each in a Git worktree of its own, on the agent's engine or on different coding CLIs. Workers' stops reach the Lead as one batched report; what a worker asks is the owner's to answer (Needs you). A scan of the project's packages, test commands and 30 days of Git churn proposes the areas and their objectives; Standing Orders hold a USD budget with a circuit-breaker, a plan the owner confirms, and an objective debrief by test exit codes; failed pull request checks go back to their worker three times at most.",
   "files": [
     "README.md",
+    "logo.png",
     "hooks.js",
     "tools.js",
     "service.js",

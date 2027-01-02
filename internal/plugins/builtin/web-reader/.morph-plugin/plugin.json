@@ -5,24 +5,25 @@
   "id": "com.mistermorph.web-reader",
   "title": "Web Reader",
   "version": "0.1.0",
-  "description": "Site-specific Markdown reader and article extractor for url_fetch: extracts WeChat public-account articles (#js_content) to clean Markdown with metadata and routes social/share pages through Defuddle and Jina Markdown readers.",
+  "logo": "logo.png",
+  "description": "Extracts clean Markdown from WeChat articles, social posts, and shared web pages.",
   "reader": {
     "entry": "reader.js"
   },
   "config": [
     {
       "key": "wechat_article_extractor",
-      "label": "Extract WeChat Articles",
+      "label": "WeChat Articles",
       "type": "boolean",
       "default": true,
-      "description": "Extract WeChat public-account articles (mp.weixin.qq.com/s) into structured Markdown with title, account name, publish date, cover image, and lazy-loaded images."
+      "description": "Convert WeChat Official Account articles into clean Markdown with metadata."
     },
     {
       "key": "external_markdown_readers",
-      "label": "Use External Markdown Readers (Defuddle / Jina)",
+      "label": "External Markdown Readers",
       "type": "boolean",
       "default": true,
-      "description": "Route allowlisted social, video, and AI share links (X/Twitter, Reddit, YouTube, Bilibili, Medium, Substack, LinkedIn, Threads, ChatGPT/Claude/Gemini/Grok shares) through defuddle.md and r.jina.ai before direct fetch."
+      "description": "Read social, video, and AI share links through Defuddle and Jina."
     }
   ]
 }

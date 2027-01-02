@@ -5,7 +5,8 @@
   "id": "com.mistermorph.models",
   "title": "Models",
   "version": "0.1.0",
-  "description": "Interactive price map and per-request cost estimator for priced LLM chat models across providers, long-context tiers, and cache shares.",
+  "logo": "logo.png",
+  "description": "Compare model pricing and estimate per-request costs across providers.",
   "capabilities": ["models"],
   "canvas": {
     "entry": "canvas/Page.tsx",
