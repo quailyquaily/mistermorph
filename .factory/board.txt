@@ -1,18 +1,20 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 3 with the agent | 401 done | 123 sent back
-Drawn Jan 2, 20:12 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 4 with the agent | 401 done | 123 sent back
+Drawn Jan 2, 20:19 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (0)                                 never built
     Nothing here
 
-NEW (3)                                     avg stay 1h
-    FT423   31m  Redesign Image Studio Canvas with real image previews and
+NEW (4)                                     avg stay 1h
+    FT423   39m  Redesign Image Studio Canvas with real image previews and
                  standalone generate/edit workflows
-    FT424   31m  Allow attachment-only sends in AI composer and leave file-only
+    FT424   39m  Allow attachment-only sends in AI composer and leave file-only
                  incoming shares blank
-    FT425    1m  Extend mobile standalone plugin Canvas full-height behind
+    FT425    7m  Extend mobile standalone plugin Canvas full-height behind
                  floating bottom nav with bottom inset clearance
+    FT426    1m  Upgrade morph/ui controls to match Console UI (Input, Select,
+                 SagRule Tabs, Button) and adopt across native plugins
 
 REVIEW (0)                                  avg stay 8m
     Nothing here
@@ -24,12 +26,12 @@ READY (3) [!]                               avg stay 3h
   * FT421    1h  Restore Mixin encrypted-only policy and guide plain senders
                  with APP_CARD
                  > Check, then ship
-  * FT422    6m  Add missing full-bleed plugin logos, fix circular/cut-corner
+  * FT422   14m  Add missing full-bleed plugin logos, fix circular/cut-corner
                  logos, and tighten verbose plugin config copy
                  > Check, then ship
 
 DONE (401)
-    FT419   18h  WeCom 4/4 — Switch Console to built-in channel-wecom and retire
+    FT419   19h  WeCom 4/4 — Switch Console to built-in channel-wecom and retire
                  the Go transport (round 3)
     FT416    1d  WeCom 1/4 — Simplify owner pairing in the authenticated Console
     FT417    1d  WeCom 2/4 — Implement the JavaScript channel transport against
